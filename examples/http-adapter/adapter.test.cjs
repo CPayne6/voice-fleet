@@ -135,3 +135,31 @@ test('provider-private fields and error details never enter the v1 response', as
   assert.equal(failure.status, 503);
   assert.deepEqual(await failure.json(), {});
 });
+
+test('guarded writes require explicit support and verify generation again on retry', async t => {
+  const { client, provider, grant } = await setup(t);
+  const command = { ...input, expectedGeneration: 'original' };
+  const scope = grant.sessions[0];
+  await assert.rejects(client.sendFollowUp(target, command), { code: 'denied' });
+  scope.requireGeneration = true;
+  await assert.rejects(client.sendFollowUp(target, input), { code: 'denied' });
+  const guarded = provider.acceptIfGeneration;
+  delete provider.acceptIfGeneration;
+  await assert.rejects(client.sendFollowUp(target, command), { code: 'denied' });
+  assert.deepEqual(provider.deliveries, []);
+  provider.acceptIfGeneration = guarded;
+  provider.loseNextReply = true;
+  await assert.rejects(client.sendFollowUp(target, command), { code: 'unavailable' });
+  const receipt = await client.sendFollowUp(target, command);
+  assert.equal(receipt.generation, command.expectedGeneration);
+  assert.equal(receipt.requestId, provider.deliveries[0].requestId);
+  await assert.rejects(client.sendFollowUp(target, { ...command, message: 'different' }), { code: 'conflict' });
+
+  // Even unchanged retries may not report success for a different conversation.
+  provider.rows.get(target).generation = 'Original';
+  await assert.rejects(client.sendFollowUp(target, command), { code: 'conflict' });
+  scope.generation = 'Original';
+  await assert.rejects(client.sendFollowUp(target, command), { code: 'conflict' });
+  await assert.rejects(client.sendFollowUp(target, { ...command, expectedGeneration: 'Original' }), { code: 'conflict' });
+  assert.equal(provider.deliveries.length, 1);
+});

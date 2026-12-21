@@ -19,12 +19,24 @@ function mockProvider(grant, ids) {
       assert.ok(scopes.every(scope => scope.grantId === grant.grantId));
       return [...rows.values()];
     },
-    acceptIfRunning({ accountId, grantId, sessionId, generation, message, idempotencyKey, noRevive }) {
+    acceptIfGeneration(command) {
+      if (!command.requireGeneration || command.expectedGeneration !== command.generation) return { kind: 'denied' };
+      return this.admit(command);
+    },
+    acceptIfRunning(command) {
+      if (command.expectedGeneration !== undefined) return { kind: 'denied' };
+      return this.admit(command);
+    },
+    admit({ accountId, grantId, sessionId, generation, message, idempotencyKey, noRevive, expectedGeneration }) {
       const scope = grant.sessions.find(item => item.sessionId === sessionId);
       if (!this.authorized || accountId !== grant.accountId || grantId !== grant.grantId ||
-          scope?.allowFollowUp !== true || scope.generation !== generation || noRevive !== true) {
+          scope?.allowFollowUp !== true || scope.generation !== generation || noRevive !== true ||
+          (scope.requireGeneration ?? false) !== (expectedGeneration !== undefined)) {
         return { kind: 'denied' };
       }
+      const row = rows.get(sessionId);
+      if (!row || row.accountId !== accountId) return { kind: 'not-found' };
+      if (row.generation !== generation) return { kind: 'conflict' };
       const key = JSON.stringify([accountId, grantId, idempotencyKey]);
       const prior = receipts.get(key);
       if (prior) {
@@ -33,9 +45,7 @@ function mockProvider(grant, ids) {
         }
         return { ...prior, kind: 'replayed' };
       }
-      const row = rows.get(sessionId);
-      if (!row || row.accountId !== accountId) return { kind: 'not-found' };
-      if (row.generation !== generation || row.state !== 'running' || row.ignored !== false ||
+      if (row.state !== 'running' || row.ignored !== false ||
           row.canFollowUp !== true) return { kind: 'conflict' };
       const receipt = { sessionId, generation, message, idempotencyKey, requestId: randomUUID() };
       deliveries.push({ sessionId, generation, message, requestId: receipt.requestId });

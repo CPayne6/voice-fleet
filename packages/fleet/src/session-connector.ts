@@ -16,11 +16,13 @@ export interface ExternalSessionProgress {
 }
 
 export interface FollowUp {
+  expectedGeneration?: string;
   message: string;
   idempotencyKey: string;
 }
 
 export interface FollowUpReceipt {
+  generation?: string;
   sessionId: string;
   idempotencyKey: string;
   requestId: string;
@@ -182,21 +184,23 @@ export class HttpSessionConnector implements SessionConnector {
   }
 
   async sendFollowUp(sessionId: string, followUp: FollowUp, options?: ConnectorRequestOptions): Promise<FollowUpReceipt> {
-    const { message, idempotencyKey } = followUp;
-    if (!id(sessionId) || !text(message, MAX_MESSAGE_LENGTH) || typeof idempotencyKey !== 'string' ||
+    const { message, idempotencyKey, expectedGeneration } = followUp;
+    const guarded = expectedGeneration !== undefined;
+    if ((guarded && !id(expectedGeneration)) || !id(sessionId) || !text(message, MAX_MESSAGE_LENGTH) || typeof idempotencyKey !== 'string' ||
         idempotencyKey.trim() !== idempotencyKey || !KEY_PATTERN.test(idempotencyKey)) {
       throw new SessionConnectorError('invalid-request');
     }
-    const url = new URL('v1/sessions/follow-ups', this.#base);
+    const url = new URL(guarded ? 'v1/sessions/guarded-follow-ups' : 'v1/sessions/follow-ups', this.#base);
     const response = object(await this.#request(url, 202, options, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({ sessionId, message }),
+      body: JSON.stringify({ sessionId, message, expectedGeneration }),
     }));
-    if (response.sessionId !== sessionId || response.idempotencyKey !== idempotencyKey || !id(response.requestId)) {
+    if ((guarded && response.generation !== expectedGeneration) ||
+        response.sessionId !== sessionId || response.idempotencyKey !== idempotencyKey || !id(response.requestId)) {
       invalidResponse();
     }
-    return { sessionId, idempotencyKey, requestId: response.requestId };
+    return { sessionId, idempotencyKey, requestId: response.requestId, ...(guarded ? { generation: expectedGeneration } : {}) };
   }
 
   async #request(url: URL, status: number, options?: ConnectorRequestOptions, init?: RequestInit): Promise<unknown> {

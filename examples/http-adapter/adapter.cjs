@@ -26,7 +26,7 @@ function reply(res, status, value = {}) {
   res.end(oversized ? '{}' : body);
 }
 
-async function input(req) {
+async function input(req, guarded) {
   if (header(req, 'content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
       req.headersDistinct['content-encoding'] || Number(req.headers['content-length']) > maxBody) return;
   const parts = [];
@@ -38,7 +38,9 @@ async function input(req) {
   }
   try {
     const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts)));
-    if (data && Object.keys(data).length === 2 && Object.hasOwn(data, 'sessionId') &&
+    if (data && Object.keys(data).length === (guarded ? 3 : 2) &&
+        (!guarded || (Object.hasOwn(data, 'expectedGeneration') && id(data.expectedGeneration))) &&
+        Object.hasOwn(data, 'sessionId') &&
         Object.hasOwn(data, 'message') && id(data.sessionId) && text(data.message, 8192)) return data;
   } catch { /* malformed JSON or UTF-8 */ }
 }
@@ -48,10 +50,10 @@ function scopeOf(grant) {
   const { accountId, grantId, sessions } = grant;
   if (!id(accountId) || !id(grantId) || !Array.isArray(sessions) || sessions.length > 1000) throw Error();
   const scope = new Map();
-  for (const { sessionId, generation, name, allowFollowUp = false } of sessions) {
+  for (const { sessionId, generation, name, allowFollowUp = false, requireGeneration = false } of sessions) {
     if (!id(sessionId) || !id(generation) || !id(name) || typeof allowFollowUp !== 'boolean' ||
-        scope.has(sessionId)) throw Error();
-    scope.set(sessionId, { accountId, grantId, sessionId, generation, name, allowFollowUp });
+        typeof requireGeneration !== 'boolean' || scope.has(sessionId)) throw Error();
+    scope.set(sessionId, { accountId, grantId, sessionId, generation, name, allowFollowUp, ...(requireGeneration ? { requireGeneration } : {}) });
   }
   return scope;
 }
@@ -65,7 +67,7 @@ function visible(scope, rows, writable) {
         row.ignored !== false || !states.has(row.state)) continue;
     if (seen.has(row.sessionId)) throw Error();
     seen.add(row.sessionId);
-    const canFollowUp = writable && target.allowFollowUp && row.state === 'running' && row.canFollowUp === true;
+    const canFollowUp = writable(target) && target.allowFollowUp && row.state === 'running' && row.canFollowUp === true;
     // Deliberately omit raw titles, tool output, history and provider fields.
     result.push({ id: target.sessionId, name: target.name, state: row.state, canFollowUp });
   }
@@ -81,7 +83,9 @@ function createAdapter({ authenticate, provider }) {
       const grant = await authenticate(token);
       if (!grant) return reply(res, 401);
       const scope = scopeOf(grant);
-      const writable = typeof provider.acceptIfRunning === 'function';
+      const writable = target => target.requireGeneration
+        ? typeof provider.acceptIfGeneration === 'function'
+        : typeof provider.acceptIfRunning === 'function';
       if (req.method === 'GET' && req.url === '/v1/sessions') {
         const rows = scope.size ? await provider.read([...scope.values()]) : [];
         return reply(res, 200, { sessions: visible(scope, rows, writable) });
@@ -98,25 +102,33 @@ function createAdapter({ authenticate, provider }) {
         if (!row) return reply(res, 404);
         return reply(res, 200, { sessionId, state: row.state, canFollowUp: row.canFollowUp });
       }
-      if (req.method !== 'POST' || req.url !== '/v1/sessions/follow-ups') return reply(res, 404);
+      const guarded = req.url === '/v1/sessions/guarded-follow-ups';
+      if (req.method !== 'POST' || (!guarded && req.url !== '/v1/sessions/follow-ups')) return reply(res, 404);
       const idempotencyKey = header(req, 'idempotency-key');
       if (!idempotencyKey || !keyPattern.test(idempotencyKey)) return reply(res, 400);
-      const data = await input(req);
+      const data = await input(req, guarded);
       if (!data) return reply(res, 400);
       const { sessionId, message } = data;
       const target = scope.get(sessionId);
       if (!target) return reply(res, 404);
-      if (!target.allowFollowUp || !writable) return reply(res, 403);
+      if (guarded !== (target.requireGeneration === true) || !target.allowFollowUp || !writable(target)) return reply(res, 403);
+      if (guarded && data.expectedGeneration !== target.generation) return reply(res, 409);
 
       // One atomic provider operation. Never implement as read() followed by send().
-      const result = await provider.acceptIfRunning({ ...target, message, idempotencyKey, noRevive: true });
+      const command = { ...target, message, idempotencyKey, noRevive: true };
+      const result = guarded
+        ? await provider.acceptIfGeneration({ ...command, expectedGeneration: data.expectedGeneration })
+        : await provider.acceptIfRunning(command);
       if (result.kind === 'denied') return reply(res, 403);
       if (result.kind === 'not-found') return reply(res, 404);
       if (result.kind === 'conflict') return reply(res, 409);
       if (!['accepted', 'replayed'].includes(result.kind) || result.sessionId !== sessionId ||
           result.generation !== target.generation || result.idempotencyKey !== idempotencyKey ||
           !id(result.requestId)) return reply(res, 503);
-      return reply(res, 202, { sessionId, idempotencyKey, requestId: result.requestId });
+      return reply(res, 202, {
+        sessionId, idempotencyKey, requestId: result.requestId,
+        ...(guarded ? { generation: result.generation } : {}),
+      });
     } catch {
       // No automatic retries. A failed response can follow a committed admission.
       return reply(res, 503);
