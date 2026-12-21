@@ -1,0 +1,26 @@
+name: Private proxy fixture
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/private-proxy.yml
+      - docs/examples/nginx-private.conf
+      - infra/check-postgres/private-proxy.cjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  private-proxy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: docker pull nginx:1.28-alpine
+      - run: node infra/check-postgres/private-proxy.cjs

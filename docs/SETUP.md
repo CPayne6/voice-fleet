@@ -22,6 +22,26 @@ Use two private hostnames on a domain you control, such as `fleet.private.exampl
 
 6. **Verify before enabling voice.** Follow the [private-only deployment checks](DEPLOYMENT.md#verify-the-private-only-route). Keep the desktop trial at dashboard-only until the Access and network checks pass.
 
+### Optional NGINX reverse proxy
+
+The bundled [standalone NGINX example](examples/nginx-private.conf) has one
+private HTTPS listener and two exact virtual hosts. Copy it to a private
+configuration directory. Replace every `192.0.2.10` with the host's private
+`FLEET_LAN_IP`, replace the two example hostnames throughout, and set the paths
+to the matching certificate chains and protected private keys. Provision and
+renew the certificates independently. The example has no HTTP listener or
+automatic certificate issuance.
+
+Validate the dedicated file with `nginx -t -c /absolute/path/to/nginx-private.conf`.
+Use it as the configuration of the intended NGINX instance and check actual
+listeners for stray default sites. It forwards WebSocket upgrades on both
+hostnames, rejects unknown TLS names and mismatched HTTP Host headers, and
+passes the Access assertion and dashboard cookie only to Control. The
+signaling request still carries the LiveKit room credential. Request and
+request-error logs are disabled because signaling URLs can contain room
+tokens. Keep upstream and connector logging free of headers and URLs that
+contain credentials. [NGINX TLS server selection](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_reject_handshake) · [NGINX WebSocket proxying](https://nginx.org/en/docs/http/websocket.html)
+
 ### Android compatibility gate
 
 The standalone APK signs in through its own WebView, then uses the resulting `CF_Authorization` cookie in a native HTTPS request to `POST /api/voice/token`. Its LiveKit SDK opens a separate WSS connection using the room JWT. The stock APK targets Android API 35 and uses platform certificate trust, which excludes Android **user** certificates. For the private Access trial, follow the [optional local owner build instructions](ANDROID.md#optional-private-access-build) to scope the account's Gateway CA to the exact dashboard hostname. Before voice testing, follow the [private Android guide](ANDROID-PRIVATE.md) to verify that both WebView sign-in and native token fetch succeed with the configured identity provider. Keep certificate verification and Fleet's Access JWT requirement in place. [Android platform certificate trust](https://developer.android.com/privacy-and-security/security-config) · [Cloudflare device certificate deployment](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/user-side-certificates/manual-deployment/)
