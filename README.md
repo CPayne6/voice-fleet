@@ -66,7 +66,7 @@ For a registry deployment with the packaged host runner, follow the [coordinated
 */5 * * * * cd /opt/voice-fleet && bash infra/host/update.sh
 ```
 
-To roll back, set `FLEET_TAG=<full commit SHA>` in `.env` and run the same updater. Set the tag to `main` to resume tracking releases.
+For a local-build or registry rollback, follow the [deployment rollback guide](docs/DEPLOYMENT.md). It covers the PostgreSQL backup, Compose project and overrides, paired control and Whisper services, matching runner, and authenticated phone checks. Keep the known-good tag pinned until you are ready to upgrade again.
 
 ## Cloudflare Tunnel
 
