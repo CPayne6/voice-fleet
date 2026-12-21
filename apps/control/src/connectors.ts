@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { AoeSessionConnector } from '@fleet/core/dist/aoe-connector';
 import {
   HttpSessionConnector, SessionConnectorError, type SessionConnector,
 } from '@fleet/core/dist/session-connector';
@@ -50,12 +51,12 @@ function readPrivateConfig(file: string): unknown {
   }
 }
 
-function scopes(entries: unknown): ReadonlyMap<string, SessionScope> {
+function scopes(entries: unknown, followUps: boolean): ReadonlyMap<string, SessionScope> {
   if (!Array.isArray(entries) || !entries.length) invalidConfig();
   const byId = new Map<string, SessionScope>();
   const aliases = new Set<string>();
   for (const entry of entries) {
-    const { id, alias, allowFollowUp = false } = settings(entry, ['id', 'alias', 'allowFollowUp']);
+    const { id, alias, allowFollowUp = false } = settings(entry, followUps ? ['id', 'alias', 'allowFollowUp'] : ['id', 'alias']);
     if (typeof id !== 'string' || !id.trim() || id.length > 256 || INVALID_ID.test(id) ||
         !slug(alias) || typeof allowFollowUp !== 'boolean' || byId.has(id) || aliases.has(alias)) invalidConfig();
     byId.set(id, { alias, allowFollowUp });
@@ -116,12 +117,21 @@ export function loadConnectors(): ReadonlyMap<string, SessionConnector> {
     const { connectors } = settings(readPrivateConfig(file), ['connectors']);
     if (!Array.isArray(connectors)) invalidConfig();
     for (const entry of connectors) {
-      const { name, driver, baseUrl, token, timeoutMs, sessions } = settings(entry, [
-        'name', 'driver', 'baseUrl', 'token', 'timeoutMs', 'sessions',
+      const config = settings(entry, [
+        'name', 'driver', 'baseUrl', 'token', 'socketPath', 'timeoutMs', 'sessions',
       ]);
-      if (!slug(name) || result.has(name) || driver !== 'http' || typeof baseUrl !== 'string' ||
-          typeof token !== 'string' || (timeoutMs !== undefined && typeof timeoutMs !== 'number')) invalidConfig();
-      result.set(name, scoped(new HttpSessionConnector({ baseUrl, token, timeoutMs }), scopes(sessions)));
+      const { name, driver, baseUrl, token, socketPath, timeoutMs, sessions } = config;
+      if (!slug(name) || result.has(name) || (timeoutMs !== undefined && typeof timeoutMs !== 'number')) invalidConfig();
+      if (driver === 'http') {
+        if ('socketPath' in config || typeof baseUrl !== 'string' || typeof token !== 'string') invalidConfig();
+        result.set(name, scoped(new HttpSessionConnector({ baseUrl, token, timeoutMs }), scopes(sessions, true)));
+      } else if (driver === 'aoe') {
+        if ('baseUrl' in config || 'token' in config || typeof socketPath !== 'string') invalidConfig();
+        const aliases = Array.from(scopes(sessions, false), ([id, { alias }]) => ({ id, alias }));
+        result.set(name, new AoeSessionConnector({ socketPath, sessions: aliases, timeoutMs }));
+      } else {
+        invalidConfig();
+      }
     }
     return result;
   } catch {

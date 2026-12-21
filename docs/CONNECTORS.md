@@ -6,7 +6,7 @@ Construct `HttpSessionConnector({ baseUrl, token, timeoutMs })` in a trusted ser
 
 ## Operator configuration
 
-Control startup can inject the map returned by `loadConnectors()` into its external-session router. The loader returns an empty map when `FLEET_CONNECTORS_FILE` is unset. To configure it, set the variable to the absolute path of a regular JSON file owned by the account that reads it, with mode 600 or 400. In a container, mount it read-only and ensure the file's owner maps to the control process UID. Keep it outside the repository, release bundle and client configuration. An invalid file or entry fails the load. The loader accepts up to 64 KiB and refuses symlinks and group- or world-accessible files.
+Control loads connector settings at startup and passes them to its voice router. With no `FLEET_CONNECTORS_FILE`, external connectors are off. To configure them, set the variable to the absolute path of a regular JSON file, with mode 600 or 400, readable by the control process. Keep it outside the repository, release bundle and client configuration. An invalid file or entry prevents startup. The loader accepts up to 64 KiB and refuses symlinks and group- or world-accessible files.
 
 Use this shape in the private file, replacing the example origin, credential and opaque IDs.
 
@@ -31,7 +31,40 @@ Names and aliases start with a lowercase ASCII letter and use at most 32 lowerca
 
 Read access is the default. Use `allowFollowUp: true` only with a trusted adapter that atomically verifies the exact session is still running, honors its existing authorization and approval gates, and refuses to revive or queue work for an inactive session. Fleet checks for `running` and `canFollowUp` before handing off the message and blocks explicit approval and destructive instructions. The adapter must enforce its policy when accepting the request because state can change after the check. Approval and revival have no connector operation.
 
-A future AoE driver can use the same exact ID-to-alias scope with an operator-configured, owner-authenticated Unix socket. It will begin read-only and require a separate supported driver. The current HTTP loader rejects other driver values.
+For Compose with an HTTP adapter, add a private local override to the existing file set. This mounts only the operator's configuration file and grants access only to the control process. Set `FLEET_CONNECTORS_HOST_FILE` to the absolute host path and ensure the file's owner maps to the control container UID. The adapter URL must be reachable from control. A loopback address inside the container refers to the container itself.
+
+```yaml
+services:
+  control:
+    environment:
+      FLEET_CONNECTORS_FILE: /run/fleet/connectors.json
+    volumes:
+      - type: bind
+        source: ${FLEET_CONNECTORS_HOST_FILE:?Set the private host file path}
+        target: /run/fleet/connectors.json
+        read_only: true
+        bind:
+          create_host_path: false
+```
+
+### Private read-only AoE process
+
+Use the `aoe` driver with the Agent of Empires v1.30.0 Unix API only when the control process is private and runs under the daemon owner's Linux UID. Set `socketPath` to the absolute socket path inside a directory owned by that UID with mode 700. The socket must have mode 600 and the path must resolve without symlinks. Fleet reads the live session snapshot and maps only the configured IDs. Follow-ups are disabled and the AoE schema rejects `allowFollowUp`, `token` and `baseUrl`.
+
+```json
+{
+  "connectors": [{
+    "name": "local",
+    "driver": "aoe",
+    "socketPath": "/run/user/1000/aoe/api.sock",
+    "sessions": [{ "id": "<opaque-aoe-id>", "alias": "review" }]
+  }]
+}
+```
+
+Keep the raw AoE daemon socket out of publicly reachable containers, including control behind a public Access hostname. A read-only file mount does not restrict requests through a Unix socket. For a containerized or public-facing control service, use a trusted, separately hosted HTTP adapter that exposes only the intended session operations. The bundled deployment adds no connector or daemon socket mounts.
+
+With a configured connector, say “list sessions on work” or “check session review on work” using the configured names. “Tell session build on work to check the tests” requires an opted-in, running HTTP session.
 
 ## Wire protocol
 
