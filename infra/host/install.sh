@@ -36,17 +36,12 @@ fi
 node infra/host/preflight.cjs
 image=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).FLEET_IMAGE")
 tag=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).FLEET_TAG || 'main'")
-# Preflight reads .env without shell overrides. Use the same tunnel selection at startup.
-profiles=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).COMPOSE_PROFILES || ''")
-tunnel_token=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).TUNNEL_TOKEN || ''")
-export FLEET_IMAGE="$image" FLEET_TAG="$tag" COMPOSE_PROFILES="$profiles" TUNNEL_TOKEN="$tunnel_token"
-compose=(docker compose --env-file .env -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml)
 if [[ $image == voice-fleet-local ]]; then
   [[ $tag == "$revision" ]] || { echo 'Set the local FLEET_TAG to the revision in REVISION.' >&2; exit 1; }
   docker build -t "$image:$tag" -f infra/host/Dockerfile runner
 fi
-"${compose[@]}" up -d --wait --wait-timeout 150
+node infra/host/compose.cjs up -d --wait --wait-timeout 150
 curl --fail --silent --show-error http://127.0.0.1:3210/health
-"${compose[@]}" exec -T control node - < infra/host/voice-ready.cjs
+node infra/host/compose.cjs exec -T control node - < infra/host/voice-ready.cjs
 echo
 echo 'Core services started. Follow docs/RUNNER.md for the separate Linux worker.'

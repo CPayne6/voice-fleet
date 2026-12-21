@@ -47,6 +47,10 @@ If the phone reports the voice agent unavailable, check the server voice service
 
 ## Optional private Access build
 
+Run the owner build from a Fleet source checkout at the matching release
+revision. The Linux deployment bundle includes this guide but omits the
+Android SDK build scripts.
+
 The stock APK uses Android system trust. A dashboard reached through inspected
 Cloudflare private Access needs an owner-specific build to trust the account's
 Gateway CA. Use an exact dashboard hostname and the public PEM for one currently

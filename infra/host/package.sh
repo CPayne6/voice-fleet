@@ -23,7 +23,7 @@ cp -r docs "$release/"
 for dir in host runner worker gateway; do
   mkdir "$release/infra/$dir"
 done
-cp infra/host/{preflight.cjs,inventory.cjs,readiness.cjs,smoke.cjs,voice-ready.cjs,runner.cjs,repo-access.cjs,recover-patch.cjs,backup.sh,Dockerfile,install.sh,update.sh} "$release/infra/host/"
+cp infra/host/{compose.cjs,preflight.cjs,inventory.cjs,readiness.cjs,smoke.cjs,voice-ready.cjs,runner.cjs,repo-access.cjs,recover-patch.cjs,backup.sh,Dockerfile,install.sh,update.sh} "$release/infra/host/"
 cp infra/runner/{runner.env.example,voice-fleet-runner.service} "$release/infra/runner/"
 cp infra/worker/{Dockerfile,Dockerfile.browser,browser.cjs} "$release/infra/worker/"
 cp infra/gateway/{Dockerfile,README.md,server.js,server.test.js,compose.yaml,disabled.key} "$release/infra/gateway/"

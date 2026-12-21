@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { parseEnv } = require('node:util');
 const { spawnSync } = require('node:child_process');
+const { composeFiles, composeInvocation } = require('./compose.cjs');
 const EXPECTED_MODEL = 'a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002';
 const REQUIRED = ['FLEET_IMAGE', 'POSTGRES_PASSWORD', 'CF_ACCESS_TEAM', 'CF_ACCESS_AUD', 'CF_ACCESS_OWNER', 'FLEET_LAN_IP', 'LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'WHISPER_MODEL_DIR'];
 function validate(env, addresses) {
@@ -43,7 +44,7 @@ async function preflight(dir = process.cwd()) {
   const checks = hostChecks();
   const errors = checks.filter(check => !check.ok).map(check => 'Required: ' + check.label);
   if (!checks[1].ok) return errors;
-  for (const file of ['compose.yaml', 'compose.voice.yaml', 'compose.runner.yaml']) {
+  for (const file of composeFiles) {
     try { if (!fs.statSync(path.join(dir, file)).isFile()) throw Error(); } catch { errors.push(`Missing ${file}`); }
   }
   let env;
@@ -64,9 +65,8 @@ async function preflight(dir = process.cwd()) {
     } catch { errors.push('Cannot read ggml-base.en.bin in WHISPER_MODEL_DIR'); }
   }
   if (!errors.length) {
-    const result = spawnSync('docker', ['compose', '--env-file', path.join(dir, '.env'), '-f', 'compose.yaml', '-f', 'compose.voice.yaml', '-f', 'compose.runner.yaml', 'config', '--quiet'], {
-      cwd: dir, env: { PATH: process.env.PATH || '/usr/bin:/bin', HOME: process.env.HOME || '/' }, stdio: 'ignore', timeout: 30000,
-    });
+    const { args, options } = composeInvocation(dir, ['config', '--quiet']);
+    const result = spawnSync('docker', args, { ...options, stdio: 'ignore', timeout: 30000 });
     if (result.error || result.status !== 0) errors.push('Docker Compose configuration check failed or Docker Compose is unavailable');
   }
   return errors;
