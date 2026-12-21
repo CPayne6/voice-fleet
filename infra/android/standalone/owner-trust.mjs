@@ -1,6 +1,7 @@
 import { X509Certificate } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { domainToASCII } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const dnsLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -9,7 +10,7 @@ const certificatePem = /^-----BEGIN CERTIFICATE-----\r?\n([A-Za-z0-9+/=\r\n]+)\r
 function validateHost(host) {
   const labels = host.split('.');
   if (host !== host.trim() || host.length > 253 || labels.length < 2 || !/^[a-z]/.test(labels.at(-1)) ||
-      labels.some(label => !dnsLabel.test(label))) {
+      labels.some(label => !dnsLabel.test(label)) || domainToASCII(host) !== host) {
     throw new Error('Owner host must be one exact lowercase DNS name');
   }
 }

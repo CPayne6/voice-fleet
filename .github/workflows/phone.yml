@@ -30,7 +30,9 @@ jobs:
           set -o pipefail
           fixture="$(mktemp -d)"
           trap 'rm -f "$fixture/ca.pem" "$fixture/key.pem"; rmdir "$fixture"' EXIT
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 +            -subj '/CN=Fleet disposable Gateway CA' -addext basicConstraints=critical,CA:TRUE +            -keyout "$fixture/key.pem" -out "$fixture/ca.pem" 2>/dev/null
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj '/CN=Fleet disposable Gateway CA' -addext basicConstraints=critical,CA:TRUE \
+            -keyout "$fixture/key.pem" -out "$fixture/ca.pem"
           node infra/android/standalone/build.mjs --owner-host fleet.example.test --owner-ca "$fixture/ca.pem"
           aapt="$(find artifacts/phone -name aapt2 -type f -print -quit)"
           node infra/android/standalone/check-owner-apk.mjs "$aapt" "$fixture/ca.pem"

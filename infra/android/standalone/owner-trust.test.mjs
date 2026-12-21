@@ -34,7 +34,8 @@ test('owner trust validates an exact host and one current root CA', t => {
   assert.throws(() => ownerTrust(['--unexpected']), /Unknown option/);
   for (const bad of ['*.example.test', 'Fleet.example.test', 'https://fleet.example.test',
     'fleet.example.test:443', 'fleet.example.test.', 'fleet..test', '127.0.0.1', '[::1]', 'localhost',
-    '-fleet.example.test', 'fleet_example.test', 'fleet.example.test</domain>', 'fleet.example.test\n', 'a'.repeat(64) + '.test']) {
+    '-fleet.example.test', 'fleet_example.test', 'fleet.example.test</domain>', 'fleet.example.test\n',
+    'xn--0.example.test', 'a'.repeat(64) + '.test']) {
     assert.throws(() => ownerTrust(args(bad)), /exact lowercase DNS name/);
   }
   assert.throws(() => ownerTrust(args(host, 'relative.pem')), /valid self-signed CA/);
