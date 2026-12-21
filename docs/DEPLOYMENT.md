@@ -4,7 +4,7 @@ CI builds the container and starts it with a private PostgreSQL service and disp
 
 ## Verify the private-only route
 
-Use these checks for first activation and after any update or rollback of a [private-only installation](SETUP.md#private-only-cloudflare-trial). Keep the private DNS, private connector, Access audience, origin TLS and device policy consistent with the intended deployment. Keep `COMPOSE_PROFILES=` and `TUNNEL_TOKEN=` empty in the restored deployment settings and unset them in the shell before running manual Compose commands or the updater. Profile changes do not stop a previously running connector, so inspect actual service state before resuming traffic.
+Use these checks for first activation and after any update or rollback of a [private-only installation](SETUP.md#private-only-cloudflare-trial). Keep the private DNS, private connector, Access audience, origin TLS and device policy consistent with the intended deployment. Keep `COMPOSE_PROFILES=` and `TUNNEL_TOKEN=` empty in the restored deployment settings. Profile changes do not stop a previously running connector, so inspect actual service state before resuming traffic.
 
 | Where | Expected result |
 | --- | --- |
@@ -28,11 +28,12 @@ Record pass, fail or unverified for each row. Capture status and transport only.
 - **Local build or a manual registry rollback.** Use the verified target bundle and its matching Compose files and overrides. For a local build, set `FLEET_IMAGE=voice-fleet-local` and set `FLEET_TAG` to the target bundle's `REVISION`. For a manual registry rollback, use the image and immutable tag in the target bundle's `image.env.example` and pull that specific image. Stop the packaged runner before changing its files. Install the matching runner from the target bundle and point `active-runner` to it while the service is stopped. Review any changes to the packaged systemd unit and reload systemd if the unit changes. Keep the production database and private config in place. From the production path, run `node infra/host/preflight.cjs` against the preserved settings and Whisper model. For a local build, use `docker build -t "voice-fleet-local:$(cat REVISION)" -f infra/host/Dockerfile runner`, as in the bundle's installer. Keep PostgreSQL and existing dependencies running. Recreate control and Whisper together so Whisper joins the replacement control container's network namespace.
 
   ```sh
-  docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml \
+  node infra/host/compose.cjs config --quiet
+  node infra/host/compose.cjs \
     up -d --force-recreate --no-deps --pull never --wait --wait-timeout 150 control whisper
   ```
 
-  This command and the registry updater target only control and Whisper with `--no-deps`. Before a full stack restart, check the intended profile and active services as described in [private-only setup](SETUP.md#private-only-cloudflare-trial). Include any site-specific override files in the original order before `up`. Run `config --quiet` with the same file list to validate the configuration without printing private values. Keep other services on known-good images and avoid pulling mutable dependency tags during recovery.
+  This command and the registry updater target only control and Whisper with `--no-deps`. Both use the bundled Compose file set and read Fleet settings from the private `.env`. When rolling back to a bundle predating `compose.cjs`, keep the current helper and run it from the installation directory containing the target Compose files. For installations that require site-specific Compose overlays, use the established site procedure with its reviewed file order and a clean shell, and validate with `config --quiet` before activation. Before a full stack restart, check the intended profile and active services as described in [private-only setup](SETUP.md#private-only-cloudflare-trial). Keep other services on known-good images and avoid pulling mutable dependency tags during recovery.
 
 A registry updater run covers the control image and its packaged runner. If the rollback also crosses changes to Compose files, LiveKit, Whisper, the systemd unit, gateway, or worker images, restore the previously verified versions of those parts of the deployment as well. For provider jobs, use the runner account's existing rootless Docker daemon and internal network. Restore the compatible pinned worker image and gateway configuration, preserve the mounted private credential files, and confirm gateway health before starting the matching runner. Start the service again if you stopped it for manual activation and this deployment uses it. See [runner setup](RUNNER.md) and the [gateway guide](../infra/gateway/README.md).
 

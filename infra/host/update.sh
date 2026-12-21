@@ -8,7 +8,7 @@ unit=voice-fleet-runner.service
 [[ -L active-runner ]] || { echo "Missing packaged active-runner link" >&2; exit 1; }
 systemctl is-active --quiet "$unit" || { echo "Host runner must be active" >&2; exit 1; }
 systemctl show "$unit" -p ExecStart --value | grep -q '/active-runner/dist/worker-main.js' || exit 1
-compose=(docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml)
+compose=(node infra/host/compose.cjs)
 image=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).FLEET_IMAGE")
 tag=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).FLEET_TAG || 'main'")
 [[ $image =~ ^ghcr.io/[a-z0-9_.-]+/[a-z0-9_.-]+$ && $tag =~ ^(main|[a-f0-9]{40})$ ]] || exit 1
@@ -40,7 +40,7 @@ fi
 activate() {
   local ref=$1 link=$2
   docker tag "$ref" "voice-fleet-release:${ref#sha256:}" || return 1
-  FLEET_IMAGE=voice-fleet-release FLEET_TAG="${ref#sha256:}" "${compose[@]}" up -d --force-recreate --no-deps --pull never --wait --wait-timeout 150 control whisper || return 1
+  "${compose[@]}" --release-image-id "$ref" up -d --force-recreate --no-deps --pull never --wait --wait-timeout 150 control whisper || return 1
   curl -fsS http://127.0.0.1:3210/health >/dev/null || return 1
   "${compose[@]}" exec -T control node - < infra/host/voice-ready.cjs || return 1
   ln -s "$link" ".next-runner-$$" || return 1
