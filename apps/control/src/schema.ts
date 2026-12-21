@@ -1,8 +1,18 @@
 import type { Provider } from './runner';
 import { sql } from 'drizzle-orm';
-import { bigint, check, index, integer, jsonb, pgSchema, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, index, integer, jsonb, pgSchema, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 export const operations = pgSchema('operations');
+export const sessions = operations.table('sessions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sessionNumber: integer('session_number').generatedAlwaysAsIdentity().notNull().unique(),
+  name: text('name').notNull().unique(),
+  project: text('project'),
+  parentSessionId: uuid('parent_session_id').references((): AnyPgColumn => sessions.id),
+}, table => [
+  check('sessions_name_check', sql`length(${table.name}) <= 32 AND ${table.name} ~ '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'`),
+]);
+
 export const jobs = operations.table('jobs', {
   id: uuid('id').primaryKey().defaultRandom(),
   requestId: text('request_id').notNull().unique(),
@@ -15,12 +25,16 @@ export const jobs = operations.table('jobs', {
   agentProvider: text('agent_provider').$type<Provider>(),
   instructionSequence: bigint('instruction_sequence', { mode: 'bigint' }).notNull().default(0n),
   taskNumber: integer('task_number').generatedAlwaysAsIdentity().notNull().unique('jobs_task_number_unique'),
+  sessionId: uuid('session_id').references(() => sessions.id),
 }, table => [
   check('jobs_status_check', sql`${table.status} IN ('queued','running','waiting','verifying','publishing','completed','failed','cancelled')`),
   check('jobs_agent_provider_check', sql`${table.agentProvider} IN ('fixture','claude','codex')`),
   check('jobs_lease_pair', sql`(${table.leaseId} IS NULL) = (${table.leaseExpiresAt} IS NULL)`),
   index('jobs_queue').on(table.status, table.createdAt),
   index('jobs_expired_leases').on(table.leaseExpiresAt).where(sql`${table.status} = 'running'`),
+  index('jobs_session_history').on(table.sessionId, table.taskNumber.desc()),
+  uniqueIndex('jobs_one_active_session_turn').on(table.sessionId)
+    .where(sql`${table.sessionId} IS NOT NULL AND ${table.status} IN ('queued','running','waiting','verifying','publishing')`),
 ]);
 
 export const events = operations.table('events', {
@@ -61,4 +75,13 @@ export const migrations = operations.table('migrations', {
   version: integer('version').primaryKey(),
   appliedAt: timestamp('applied_at', { withTimezone: true }).notNull().defaultNow(),
 });
-export const schema = { jobs, events, approvals, runners, migrations };
+export const sessionLimits = operations.table('session_limits', {
+  singleton: boolean('singleton').primaryKey(),
+  runningJobs: integer('running_jobs').notNull(),
+  savedSessions: integer('saved_sessions').notNull(),
+}, table => [
+  check('session_limits_singleton_check', sql`${table.singleton}`),
+  check('session_limits_running_jobs_check', sql`${table.runningJobs} >= 0`),
+  check('session_limits_saved_sessions_check', sql`${table.savedSessions} >= 0`),
+]);
+export const schema = { jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };
