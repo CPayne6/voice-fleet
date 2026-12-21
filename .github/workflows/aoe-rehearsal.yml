@@ -6,6 +6,7 @@ on:
       - .github/workflows/aoe-rehearsal.yml
       - infra/check-aoe/**
       - packages/fleet/src/aoe-connector*.ts
+      - apps/control/src/connectors.ts
 permissions:
   contents: read
 jobs:
@@ -22,7 +23,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec tsc -b packages/fleet
+      - run: pnpm exec tsc -b apps/control
       - run: node --test packages/fleet/dist/aoe-connector.test.js
       - name: Verify the pinned upstream Linux release
         run: |
@@ -31,13 +32,16 @@ jobs:
           curl --proto '=https' --proto-redir '=https' --fail --location --retry 3 --max-time 120 \
             -o aoe.tar.gz https://github.com/agent-of-empires/agent-of-empires/releases/download/v1.30.0/aoe-linux-amd64.tar.gz
           echo 'b2cc831c25da954bd5ed3328aff923a3b311010159012d86aa987dfc3cc5e566  aoe.tar.gz' | sha256sum -c -
-          tar -xOf aoe.tar.gz --wildcards --no-anchored aoe > aoe
+          tar -xzf aoe.tar.gz aoe-linux-amd64 LICENSE THIRD_PARTY_NOTICES.md licenses
+          mv aoe-linux-amd64 aoe
           chmod 755 aoe
       - name: Build a disposable host with the compiled connector
         run: |
           fixture="$RUNNER_TEMP/aoe-check"
           cp infra/check-aoe/{Dockerfile,run.cjs} "$fixture"
-          cp packages/fleet/dist/{aoe-connector,session-connector,commands}.js "$fixture"
+          cp apps/control/dist/connectors.js "$fixture"
+          mkdir "$fixture/core"
+          cp packages/fleet/dist/{aoe-connector,session-connector,commands}.js "$fixture/core"
           docker build -t aoe-check:ci "$fixture"
       - name: Read two real daemon snapshots without a network or credentials
         timeout-minutes: 2

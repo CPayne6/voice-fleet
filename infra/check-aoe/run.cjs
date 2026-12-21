@@ -6,7 +6,7 @@ const { channel } = require('node:diagnostics_channel');
 const fs = require('node:fs');
 const http = require('node:http');
 const { setTimeout: delay } = require('node:timers/promises');
-const { AoeSessionConnector } = require('./aoe-connector');
+const { loadConnectors } = require('./connectors');
 
 const socketPath = '/home/node/.config/agent-of-empires/daemon/api.sock';
 const path = '/api/sessions?state=live';
@@ -75,7 +75,13 @@ async function main() {
     const target = sessions.find(row => row.title === 'private-title');
     const decoy = sessions.find(row => row.title === 'atlas');
     assert.ok(target?.id && decoy?.id && target.id !== decoy.id);
-    const connector = new AoeSessionConnector({ socketPath, sessions: [{ id: target.id, alias: 'Atlas' }] });
+    stage = 'load operator configuration';
+    process.env.FLEET_CONNECTORS_FILE = '/home/node/connectors.json';
+    fs.writeFileSync(process.env.FLEET_CONNECTORS_FILE, JSON.stringify({
+      connectors: [{ name: 'local', driver: 'aoe', socketPath, sessions: [{ id: target.id, alias: 'atlas' }] }],
+    }), { mode: 0o600, flag: 'wx' });
+    const connector = loadConnectors().get('local');
+    assert.ok(connector);
 
     // Observe the real HTTP client without replacing the socket or upstream.
     const calls = [];
