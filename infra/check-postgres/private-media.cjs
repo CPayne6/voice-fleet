@@ -28,22 +28,30 @@ function containsTone(samples) {
     && 2 * (sine ** 2 + cosine ** 2) > 0.65 * samples.length * power;
 }
 
-function usesPrivateMedia(stats, address, sending) {
+function privateMediaProblem(stats, address, sending) {
   const entries = stats.map(report => report.stats);
   const values = type => entries.filter(entry => entry.case === type).map(entry => entry.value);
   const rtp = sending ? values('outboundRtp') : values('inboundRtp');
-  return rtp.some(report => {
-    const packets = sending ? report.sent?.packetsSent : report.received?.packetsReceived;
-    if (report.stream?.kind !== 'audio' || !report.stream.transportId || !(packets >= 10)) return false;
-    const transport = values('transport').find(entry => entry.rtc?.id === report.stream.transportId);
-    const pairId = transport?.transport?.selectedCandidatePairId;
-    if (!pairId) return false;
-    const pair = values('candidatePair').find(entry => entry.rtc?.id === pairId);
-    const remoteId = pair?.candidatePair?.remoteCandidateId;
-    if (!remoteId) return false;
-    const remote = values('remoteCandidate').find(entry => entry.rtc?.id === remoteId)?.candidate;
-    return remote?.address === address && remote.port === 7882 && remote.protocol === 'udp';
-  });
+  const audio = rtp.find(report => report.stream?.kind === 'audio');
+  if (!audio) return 'audio report missing';
+  const packets = sending ? audio.sent?.packetsSent : audio.received?.packetsReceived;
+  if (!(packets >= 10)) return 'insufficient audio packets';
+  if (!audio.stream.transportId) return 'audio transport identifier missing';
+  const transport = values('transport').find(entry => entry.rtc?.id === audio.stream.transportId);
+  if (!transport) return 'audio transport report missing';
+  const pairId = transport.transport?.selectedCandidatePairId;
+  if (!pairId) return 'selected pair identifier missing';
+  const pair = values('candidatePair').find(entry => entry.rtc?.id === pairId);
+  if (!pair) return 'selected pair report missing';
+  const remoteId = pair.candidatePair?.remoteCandidateId;
+  if (!remoteId) return 'remote candidate identifier missing';
+  const remote = values('remoteCandidate').find(entry => entry.rtc?.id === remoteId)?.candidate;
+  if (!remote) return 'remote candidate report missing';
+  if (!remote.address) return 'remote address missing';
+  if (remote.address !== address) return 'remote address differs';
+  if (remote.protocol !== 'udp') return 'remote protocol differs';
+  if (remote.port !== 7882) return 'remote port differs';
+  return null;
 }
 
 async function main() {
@@ -117,8 +125,18 @@ async function main() {
 
     stage = 'verify selected publisher and subscriber ICE paths';
     const [sent, received] = await Promise.all([publisher.getRtcStats(), subscriber.getRtcStats()]);
-    assert.ok(usesPrivateMedia(sent.publisherStats, address, true));
-    assert.ok(usesPrivateMedia(received.subscriberStats, address, false));
+    stage = 'verify publisher private ICE path';
+    const publisherProblem = privateMediaProblem(sent.publisherStats, address, true);
+    if (publisherProblem) {
+      stage += ' ' + publisherProblem;
+      throw Error(stage);
+    }
+    stage = 'verify subscriber private ICE path';
+    const subscriberProblem = privateMediaProblem(received.subscriberStats, address, false);
+    if (subscriberProblem) {
+      stage += ' ' + subscriberProblem;
+      throw Error(stage);
+    }
   } finally {
     await reader?.cancel().catch(() => {});
     await decode;

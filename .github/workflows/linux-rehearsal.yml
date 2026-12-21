@@ -75,6 +75,12 @@ jobs:
               *) echo "Expected anonymous access denial for $endpoint, got HTTP $status"; exit 1 ;;
             esac
           done
+      - name: Rehearse the packaged two-slot fixture runner
+        timeout-minutes: 2
+        run: |
+          cd "$RUNNER_TEMP/fleet-rehearsal"
+          node infra/host/runner.cjs fixture
+          node "$GITHUB_WORKSPACE/infra/check-postgres/bundle-runner.cjs"
       - name: Rehearse private LiveKit media with synthetic audio
         shell: bash
         timeout-minutes: 2
@@ -87,12 +93,6 @@ jobs:
               /^Synthetic audio crossed the installed LiveKit service using its private LAN UDP media port\.$/ { print; verified = 1 }
               END { exit !verified }
             '
-      - name: Rehearse the packaged two-slot fixture runner
-        timeout-minutes: 2
-        run: |
-          cd "$RUNNER_TEMP/fleet-rehearsal"
-          node infra/host/runner.cjs fixture
-          node "$GITHUB_WORKSPACE/infra/check-postgres/bundle-runner.cjs"
       - name: Remove the disposable stack and its database volume
         if: always()
         run: |
