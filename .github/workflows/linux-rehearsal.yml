@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/linux-rehearsal.yml
       - infra/check-postgres/bundle-runner.cjs
+      - infra/check-postgres/private-media.cjs
 
 permissions:
   contents: read
@@ -80,6 +81,26 @@ jobs:
           cd "$RUNNER_TEMP/fleet-rehearsal"
           node infra/host/runner.cjs fixture
           node "$GITHUB_WORKSPACE/infra/check-postgres/bundle-runner.cjs"
+      - name: Rehearse private LiveKit media with synthetic audio
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          cd "$RUNNER_TEMP/fleet-rehearsal"
+          set -o pipefail
+          control=$(docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml ps -q control)
+          image=$(docker inspect --format '{{.Image}}' "$control")
+          probe="$GITHUB_WORKSPACE/infra/check-postgres/private-media.cjs"
+          # The probe must reach the published LAN address from outside the Compose bridge.
+          timeout 90s docker run --rm --init --network bridge --user "$(id -u):$(id -g)" \
+            --env GITHUB_ACTIONS --env COMPOSE_PROJECT_NAME --env RUNNER_TEMP \
+            --volume "$PWD:$PWD:ro" --workdir "$PWD" \
+            --volume "$probe:/private-media.cjs:ro" \
+            --entrypoint node "$image" /private-media.cjs 2>&1 |
+            awk '
+              /^Private media rehearsal failed: [a-zA-Z ]+$/ { print }
+              /^Synthetic audio crossed the installed LiveKit service using its private LAN UDP media port\.$/ { print; verified = 1 }
+              END { exit !verified }
+            '
       - name: Remove the disposable stack and its database volume
         if: always()
         run: |
