@@ -56,11 +56,20 @@ async function scriptedSession(provider,signal,bundle,_settings,gatewayOnly=fals
   let history=false;
   let calls=0;
   const issued=new Set();
+  const diagnostics = new Set();
+  function classify(value) {
+    if (/bubblewrap|\bbwrap\b/i.test(value)) diagnostics.add('bubblewrap');
+    if (/operation not permitted/i.test(value)) diagnostics.add('operation-not-permitted');
+    if (/no such file or directory|\bENOENT\b/i.test(value)) diagnostics.add('missing-executable-or-file');
+    if (/permission denied|\bEACCES\b/i.test(value)) diagnostics.add('permission-denied');
+    if (/tool.{0,30}(failed|error)|(?:failed|error).{0,30}tool/i.test(value)) diagnostics.add('failed-tool-call');
+  }
   const path=join(gatewayOnly?'/workspace/project':cwd,'fixture.txt');
   const upstream=http.createServer(async (req,res)=>{
     const parts=[];
     for await (const part of req) parts.push(part);
     const body=Buffer.concat(parts).toString();
+    classify(body);
     const expected=claude ? req.headers['x-api-key'] : req.headers.authorization;
     if (expected!==(claude?'fixture-key':'Bearer fixture-key')) {res.writeHead(401).end();return;}
     if (req.url.includes('count_tokens')) {res.end('{"input_tokens":10}');return;}
@@ -116,10 +125,23 @@ async function scriptedSession(provider,signal,bundle,_settings,gatewayOnly=fals
       child.stdin.on('error',()=>{});
       child.stdin.end((resume?'second-turn-849: ':'first-turn-283: ')+prompt);
       const [code]=await once(child,'close');
-      if(code!==0) throw Error(provider+' exit '+code+' after '+calls+' local requests. '+errors.slice(-300));
+      classify(errors); classify(output);
+      if(code!==0) throw Error(provider+' exit '+code+' after '+calls+' local requests; diagnostics: '+[...diagnostics].join(', '));
       const result=parseResult(provider,output);
       assert.equal(result,resume?'correction received':'first reply');
-      assert.equal((await readFile(path,'utf8')).trim(),resume?'corrected':'original');
+      let file;
+      try { file = await readFile(path,'utf8'); }
+      catch {
+        // Only report event categories, never command output, prompts or credentials.
+        const events = output.split('\n').flatMap(line => {
+          try {
+            const item = JSON.parse(line);
+            return [String(item.type || 'unknown') + (item.item?.type ? ':' + String(item.item.type) : '')];
+          } catch { return []; }
+        }).filter(value => /^[a-z_.:]+$/.test(value)).slice(-20);
+        throw Error(provider+' did not produce the expected fixture file; event categories: '+events.join(', ')+'; diagnostics: '+[...diagnostics].join(', '));
+      }
+      assert.equal(file.trim(),resume?'corrected':'original');
       if (resume) assert.equal(history,true,'Follow-up did not carry original context');
       resume=true;
       git('add','--','fixture.txt');
