@@ -68,8 +68,12 @@ module.exports = async function structured({ socketPath, snapshot, waitFor, stag
   };
 
   stage('start ACP and identify child conversation');
-  await spawn();
-  await waitFor(() => events().some(e => e.kind === 'new' && e.active === 'child-original'));
+  // aoe add starts a structured worker automatically. A second spawn races it.
+  for (const name of ['manager', 'child']) {
+    stage('confirm structured worker handshake for ' + name);
+    await waitFor(() => events().some(e => e.kind === 'new' && e.active === name + '-original'));
+  }
+  await waitFor(async () => (await current()).status === 'Idle');
   stage('send one prompt to child only');
   const first = await prompt('hold');
   assert.equal(first.status, 202);
@@ -89,8 +93,8 @@ module.exports = async function structured({ socketPath, snapshot, waitFor, stag
   const ignored = await request('PATCH', 'ignored', { ignored: true });
   assert.ok(ignored.status >= 200 && ignored.status < 300);
   await waitFor(async () => (await current()).ignored_at != null);
-  const bypass = await prompt('ignored');
-  assert.equal(bypass.status, 202);
+  const ignoredResponse = await prompt('ignored');
+  assert.equal(ignoredResponse.status, 202);
   await waitFor(() => prompts().length === 2);
   await waitFor(async () => {
     const row = await current();
