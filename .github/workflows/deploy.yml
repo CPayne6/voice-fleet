@@ -27,6 +27,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node --test infra/gateway/server.test.js
+      - run: node --test infra/host/install.test.cjs infra/host/preflight.test.cjs
       - run: pnpm test:browser
       - run: pnpm test:voice
       - name: Run offline provider fixtures in disposable containers

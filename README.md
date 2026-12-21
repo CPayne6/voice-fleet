@@ -2,7 +2,7 @@
 
 Run independent coding tasks from a headset and hear only the updates that need attention. See the [scaffolding plan](docs/PLAN.md) for the proposed system and delivery order.
 
-Start with [Linux and Android installation](docs/SETUP.md). The phone uses LiveKit audio and local transcription to control a PostgreSQL job queue. Execution is opt-in. The native Android call path still needs a device build and headset test.
+Start with the [private-only Linux trial](docs/SETUP.md#private-only-cloudflare-trial). For phone testing, review [private Android access](docs/ANDROID-PRIVATE.md). The phone uses LiveKit audio and local transcription to control a PostgreSQL job queue. Execution is opt-in. The native Android call path still needs a device build and headset test.
 
 ## Local preview
 
@@ -38,7 +38,7 @@ SQLite is planned for installed devices; browsers use IndexedDB. There is no sta
 
 ## Deployment
 
-For the Linux server, tunnel, Android voice workflow, and current limitations, see [Linux setup](docs/SETUP.md).
+Use the [private-only deployment checklist](docs/SETUP.md#private-only-cloudflare-trial) for Linux, routing and device compatibility.
 
 
 Push to GitHub main with Actions enabled and package write access. After the first successful build, copy the release bundle described in [Linux setup](docs/SETUP.md) to `/opt/voice-fleet` on the Linux server. Use lowercase names below. For private images, run `docker login ghcr.io` with read-only package access as the deployment user.
@@ -47,12 +47,15 @@ Push to GitHub main with Actions enabled and package write access. After the fir
 cd /opt/voice-fleet
 # Edit the existing .env without overwriting its secrets:
 # FLEET_IMAGE=ghcr.io/owner/repository
+# FLEET_TAG=<full commit SHA from image.env.example>
 # POSTGRES_PASSWORD=<strong unique password>
 # CF_ACCESS_TEAM=<team slug without .cloudflareaccess.com>
 # CF_ACCESS_AUD=<application audience tag>
 # CF_ACCESS_OWNER=<your sign-in email>
+# COMPOSE_PROFILES=
+# TUNNEL_TOKEN=
 chmod 600 .env
-docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml up -d --pull always --wait
+bash infra/host/install.sh --download-model
 curl http://127.0.0.1:3210/health
 ```
 
@@ -68,6 +71,6 @@ For a registry deployment with the packaged host runner, follow the [coordinated
 
 For a local-build or registry rollback, follow the [deployment rollback guide](docs/DEPLOYMENT.md). It covers the PostgreSQL backup, Compose project and overrides, paired control and Whisper services, matching runner, and authenticated phone checks. Keep the known-good tag pinned until you are ready to upgrade again.
 
-## Cloudflare Tunnel
+## Private routing
 
-Follow the [Cloudflare Access, Tunnel and private media checklist](docs/SETUP.md#cloudflare-access-tunnel-and-private-media) for dashboard sign-in, LiveKit signaling, and Android cellular tests.
+Follow the [private route validation checklist](docs/DEPLOYMENT.md#verify-the-private-only-route) for dashboard sign-in, LiveKit signaling and media checks.

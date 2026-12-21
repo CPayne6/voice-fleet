@@ -11,7 +11,7 @@ const key=()=>crypto.randomBytes(32).toString('hex');
 fs.writeFileSync('.env',[
   'FLEET_IMAGE=voice-fleet-local','FLEET_TAG='+process.argv[2],
   'POSTGRES_PASSWORD='+key(), 'CF_ACCESS_TEAM=', 'CF_ACCESS_AUD=', 'CF_ACCESS_OWNER=',
-  'COMPOSE_PROFILES=tunnel', 'TUNNEL_TOKEN=', 'FLEET_LAN_IP=', 'LIVEKIT_URL=',
+  'COMPOSE_PROFILES=', 'TUNNEL_TOKEN=', 'FLEET_LAN_IP=', 'LIVEKIT_URL=',
   'LIVEKIT_API_KEY='+key().slice(0,24), 'LIVEKIT_API_SECRET='+key(),
   'WHISPER_MODEL_DIR='+process.cwd()+'/models',''
 ].join('\n'),{mode:0o600,flag:'wx'});
@@ -36,13 +36,17 @@ fi
 node infra/host/preflight.cjs
 image=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).FLEET_IMAGE")
 tag=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).FLEET_TAG || 'main'")
-export FLEET_IMAGE="$image" FLEET_TAG="$tag"
+# Preflight reads .env without shell overrides. Use the same tunnel selection at startup.
+profiles=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).COMPOSE_PROFILES || ''")
+tunnel_token=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).TUNNEL_TOKEN || ''")
+export FLEET_IMAGE="$image" FLEET_TAG="$tag" COMPOSE_PROFILES="$profiles" TUNNEL_TOKEN="$tunnel_token"
+compose=(docker compose --env-file .env -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml)
 if [[ $image == voice-fleet-local ]]; then
   [[ $tag == "$revision" ]] || { echo 'Set the local FLEET_TAG to the revision in REVISION.' >&2; exit 1; }
   docker build -t "$image:$tag" -f infra/host/Dockerfile runner
 fi
-docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml up -d --wait --wait-timeout 150
+"${compose[@]}" up -d --wait --wait-timeout 150
 curl --fail --silent --show-error http://127.0.0.1:3210/health
-docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml exec -T control node - < infra/host/voice-ready.cjs
+"${compose[@]}" exec -T control node - < infra/host/voice-ready.cjs
 echo
 echo 'Core services started. Follow docs/RUNNER.md for the separate Linux worker.'
