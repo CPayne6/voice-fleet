@@ -100,7 +100,7 @@ A failed check exits with status 1 and prints only check labels and results. The
 
 Run **Linux bundle rehearsal** from GitHub Actions to build the Linux archive from the selected ref, verify its checksum and install it on a disposable Ubuntu runner. The workflow downloads and verifies the production Whisper model, checks the running Compose stack and confirms that anonymous dashboard and jobs requests are denied. The containers and database volume are removed at the end of the run.
 
-The rehearsal uses generated local settings with the tunnel disabled. It covers the core installation through the local readiness check. Access sign-in, the private phone route and the optional job runner require separate verification.
+The rehearsal also starts the packaged runner in fixture mode with two slots. It checks PostgreSQL heartbeat updates, concurrent job claims, completion evidence and a follow-up in the same workspace. It verifies that the runner removes its heartbeat on shutdown. The rehearsal uses generated local settings with the tunnel disabled. Access sign-in, the private phone route, runner systemd setup and provider execution require separate verification.
 
 ## Coordinated registry updates
 

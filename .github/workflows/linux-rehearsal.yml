@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/linux-rehearsal.yml
+      - infra/check-postgres/bundle-runner.cjs
 
 permissions:
   contents: read
@@ -73,6 +74,12 @@ jobs:
               *) echo "Expected anonymous access denial for $endpoint, got HTTP $status"; exit 1 ;;
             esac
           done
+      - name: Rehearse the packaged two-slot fixture runner
+        timeout-minutes: 2
+        run: |
+          cd "$RUNNER_TEMP/fleet-rehearsal"
+          node infra/host/runner.cjs fixture
+          node "$GITHUB_WORKSPACE/infra/check-postgres/bundle-runner.cjs"
       - name: Remove the disposable stack and its database volume
         if: always()
         run: |
