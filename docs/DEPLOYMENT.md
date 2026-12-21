@@ -2,6 +2,20 @@
 
 CI builds the container and starts it with a private PostgreSQL service and disposable Access settings. It waits for health, then checks that unauthenticated requests to the dashboard, demo, jobs API, and approvals API are rejected. A separate job runs the headless Chrome browser and simulated voice checks. Publishing runs only on pushes to main after both jobs pass.
 
+## Verify the private-only route
+
+Use these checks for first activation and after any update or rollback of a [private-only installation](SETUP.md#private-only-cloudflare-trial). Keep the private DNS, private connector, Access audience, origin TLS and device policy consistent with the intended deployment.
+
+| Where | Expected result |
+| --- | --- |
+| Linux deployment directory | `node infra/host/readiness.cjs` passes. The Compose service list and running containers have no bundled `tunnel` service. Control binds TCP 3210 to loopback, and LiveKit publishes only on the intended private IP. |
+| Outside the private network, WARP disconnected | Neither Fleet hostname has a public address or CNAME; neither endpoint can be reached. Review the tunnel's configured routes and WAN port forwarding as well. |
+| Enrolled client, signed out or authenticated as a different account | Dashboard, `/api/jobs` and `POST /api/voice/token` require login or deny access. Wrong-account access is denied. Separately confirm that an unauthorized device cannot reach the signaling or ICE routes. |
+| Authorized enrolled desktop browser | Valid HTTPS at the exact dashboard origin, owner login, and a successful dashboard and jobs view. Check the dashboard's live updates or reconnect behavior through its same-origin connection. |
+| Authorized device, later voice trial | WebView login completes in the Android app if testing Android, the native token request succeeds, and the room establishes WSS with valid TLS and no Access redirect. Check ICE reaches the advertised private address and media works in both directions. To verify UDP, inspect the selected ICE transport or Gateway network logs for UDP 7882. TCP 7881 is a fallback. |
+
+Record pass, fail or unverified for each row. Capture status and transport only. Keep cookies, tokens, authorization headers and credential-bearing URLs out of logs, screenshots and bug reports. A successful HTTPS load of the signaling hostname does not test a WebSocket upgrade or audio. The Linux bundle rehearsal exercises disposable local services and synthetic UDP 7882 media. It does not verify private Access JWT forwarding, WARP, client TLS, an Android sign-in or a headset.
+
 ## Prepare the rollback
 
 1. Pause scheduled updates and new submissions. Let active jobs and phone sessions finish before changing the runtime. Record the running release, Compose project name, and image IDs for control, PostgreSQL, LiveKit, Whisper and any gateway or worker images. Keep the current and rollback bundles available.
@@ -26,4 +40,4 @@ A registry updater run covers the control image and its packaged runner. If the 
 
 Check `curl --fail http://127.0.0.1:3210/health` and run `node infra/host/readiness.cjs` from the live deployment directory. If using the runner and gateway, check the runner's systemd status and run the readiness tool with `--runner` for runner checks or `--gateway` for runner and gateway checks. Confirm the protected dashboard and `/api/jobs` reject unauthenticated requests, then sign in through Access and verify the dashboard and a disposable job when the runner is enabled.
 
-Internal readiness checks cover service health and voice dependencies. For the first authenticated phone session after rollback, connect the phone to the private WARP route, enter the trusted app origin, sign in through Access, and follow the [Android guide](ANDROID.md). Verify the headset route and readiness announcement before saying “Fleet, check status,” tap **Send**, then end the call from the notification. Check application and runner logs before resuming submissions or automatic updates if any check fails.
+For a private-only installation, repeat the [private route checks](#verify-the-private-only-route) before resuming traffic. Internal readiness checks cover service health and voice dependencies. For the first authenticated phone session after rollback, connect the phone to the private WARP route, enter the trusted app origin, sign in through Access, and follow the [Android guide](ANDROID.md). Verify the headset route and readiness announcement before saying “Fleet, check status,” tap **Send**, then end the call from the notification. Check application and runner logs before resuming submissions or automatic updates if any check fails.
