@@ -1,0 +1,55 @@
+name: Smart Turn CPU feasibility
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/smart-turn-eval.yml
+      - tools/voice-eval/**
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/voice-eval/requirements-smart-turn.txt
+      - name: Fetch pinned model and install evaluation-only dependencies
+        run: |
+          eval_dir="$RUNNER_TEMP/smart-turn"
+          install -d -m 700 "$eval_dir"
+          python -m venv "$eval_dir/venv"
+          "$eval_dir/venv/bin/python" -m pip install -r tools/voice-eval/requirements-smart-turn.txt
+          if ! ffmpeg -hide_banner -filters 2>/dev/null | grep ' flite ' >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --max-time 60 --output "$eval_dir/smart-turn-v3.2-cpu.onnx" \
+            https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx
+          (cd "$eval_dir" && echo '2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f  smart-turn-v3.2-cpu.onnx' | sha256sum --check)
+      - name: Measure synthetic fixtures in an isolated network namespace
+        run: |
+          eval_dir="$RUNNER_TEMP/smart-turn"
+          lscpu | awk '/^Model name:/ { print }'
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --init-groups \
+            "$eval_dir/venv/bin/python" tools/voice-eval/smart_turn.py --model "$eval_dir/smart-turn-v3.2-cpu.onnx" \
+            | tee "$eval_dir/result.json"
+          {
+            echo '### Synthetic Smart Turn CPU feasibility'
+            echo '```json'
+            cat "$eval_dir/result.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
