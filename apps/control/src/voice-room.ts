@@ -1,10 +1,10 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { AccessToken } from 'livekit-server-sdk';
 import { randomUUID } from 'node:crypto';
-import type { Job, JobStore } from './jobs';
+import type { Job, JobStore, Session } from './jobs';
 import type { ApprovalStore } from './approvals';
 import { allowedProject, projectSummary } from './projects';
-import { Announcements, taskStatus } from '@fleet/core';
+import { Announcements, normalizeSessionName, taskStatus, type SessionSelector } from '@fleet/core';
 
 type Room = Awaited<ReturnType<typeof import('@fleet/voice').joinVoice>>;
 export async function queueAcknowledgement(job: Job, embedded: boolean, runners: () => Promise<unknown[]>): Promise<string> {
@@ -32,6 +32,21 @@ export async function steerVoice(jobs: Pick<JobStore, 'list' | 'steer'>, notify:
 function projectLabel(project: string | null | undefined): string {
   if (project == null) return 'default project';
   return allowedProject(project) ? 'project '+project : 'project unavailable';
+}
+
+function sessionLabel(session: Pick<Session,'sessionNumber'|'name'|'project'>): string {
+  return 'Session '+session.sessionNumber+', '+session.name+' for '+projectLabel(session.project)+'.';
+}
+
+function visibleSession(session: Session): boolean {
+  return normalizeSessionName(session.name) === session.name
+    && Number.isSafeInteger(session.sessionNumber) && session.sessionNumber > 0
+    && (session.project === null || allowedProject(session.project));
+}
+
+function taskBelongsToSession(job: Job, session: Session): boolean {
+  return job.taskNumber === session.taskNumber && job.sessionNumber === session.sessionNumber
+    && job.sessionName === session.name && job.project === session.project;
 }
 
 export function activeStatus(jobs: ReadonlyArray<Pick<Job,'taskNumber'|'status'|'project'>>): string | null {
@@ -73,6 +88,66 @@ export class VoiceRoom {
       text:'Task '+job.taskNumber+' needs approval'+reason+'. Review it on your phone.' };
   }
 
+  private async startNamedSession(id: string, name: string, goal: string, project?: string): Promise<string> {
+    if (normalizeSessionName(name) !== name) return 'Choose a short session name.';
+    if (project !== undefined && !allowedProject(project)) return 'Unknown project. No session started.';
+    if (!goal.trim() || goal.length > 2000) return 'Describe the work for the session.';
+    try {
+      const job = await this.jobs.createSession(id, name, goal.trim(), project);
+      if (job.sessionNumber === undefined || job.sessionName !== name) throw Error('Missing session identity');
+      this.notify();
+      const label = sessionLabel({sessionNumber:job.sessionNumber,name:job.sessionName,project:job.project});
+      if (job.status === 'waiting') return label+' Task '+job.taskNumber+' needs approval. Review it on your phone.';
+      return label+' '+await queueAcknowledgement(job, this.embedded, () => this.jobs.runners());
+    } catch (error) {
+      if (error instanceof ConflictException) return 'That session name is already in use. Choose a new name.';
+      throw error;
+    }
+  }
+
+  private async listNamedSessions(): Promise<string> {
+    const sessions = (await this.jobs.listSessions()).filter(visibleSession);
+    if (!sessions.length) return 'No sessions found.';
+    const summaries = sessions.slice(0, 5).map(session => sessionLabel(session)+' '+taskStatus(session.taskNumber,[session]));
+    return summaries.join(' ')+(sessions.length > 5 ? ' There are '+sessions.length+' sessions in total.' : '');
+  }
+
+  private async resolveNamedSession(selector: SessionSelector): Promise<Session | undefined> {
+    const matches = (await this.jobs.listSessions()).filter(session => visibleSession(session)
+      && ('name' in selector ? selector.name === session.name : selector.sessionNumber === session.sessionNumber));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  private async checkNamedSession(selector: SessionSelector): Promise<string> {
+    const session = await this.resolveNamedSession(selector);
+    if (!session) return 'No session matches that name or number.';
+    if (session.status === 'waiting') {
+      const jobs = await this.jobs.list();
+      const job = jobs.find(item => taskBelongsToSession(item, session) && item.status === 'waiting');
+      if (!job) return 'Session status changed. Check the session again.';
+      const approval = await this.approvalPrompt(job);
+      return sessionLabel(session)+' '+(approval?.text ?? 'Task '+session.taskNumber+' has no active approval request.');
+    }
+    return sessionLabel(session)+' '+taskStatus(session.taskNumber,[session]);
+  }
+
+  private async steerNamedSession(id: string, selector: SessionSelector, message: string): Promise<string> {
+    const session = await this.resolveNamedSession(selector);
+    if (!session) return 'No session matches that name or number. No instruction queued.';
+    const label = sessionLabel(session);
+    if (session.status !== 'running' && session.status !== 'queued') return label+' There is no queued or running task in this session.';
+    const matches = (await this.jobs.list()).filter(job => taskBelongsToSession(job, session) && (job.status === 'queued' || job.status === 'running'));
+    if (matches.length !== 1) return label+' There is no queued or running task in this session.';
+    try {
+      await this.jobs.steer(matches[0].id, id, message);
+    } catch (error) {
+      if (error instanceof ConflictException || error instanceof NotFoundException) return 'Instruction could not be queued. Check the task status or submit a new task for approval.';
+      throw error;
+    }
+    this.notify();
+    return label+' Instruction queued for task '+session.taskNumber+'.';
+  }
+
   async issue(tapOnly = false, expiresAt = Date.now()+86400000) {
     const { LIVEKIT_API_KEY: key, LIVEKIT_API_SECRET: secret, LIVEKIT_URL: url,
       LIVEKIT_INTERNAL_URL: internal, FLEET_LOCAL_STT: speech } = process.env;
@@ -107,6 +182,10 @@ export class VoiceRoom {
           return this.updates.mode === 'digest' ? 'Digest mode.' : 'Live mode.';
         },
         projects: async () => projectSummary(),
+        createSession: (id, name, goal, project) => this.startNamedSession(id, name, goal, project),
+        listSessions: () => this.listNamedSessions(),
+        sessionStatus: selector => this.checkNamedSession(selector),
+        steerSession: (id, selector, message) => this.steerNamedSession(id, selector, message),
         queue: async (id, goal, project) => {
           if (project !== undefined && !allowedProject(project)) return 'Unknown project. No task queued.';
           if (!goal.trim() || goal.length > 2000) throw Error('Invalid task');

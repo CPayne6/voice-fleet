@@ -51,10 +51,12 @@ async function check() {
       // A named instruction must not target a sole unrelated active task.
       const routing = await browser.newPage();
       let instructions = 0;
+      let queueRequests = 0;
       await routing.route('**/api/jobs/*/instructions', async route => { instructions++; await route.abort(); });
       await routing.route('**/api/jobs', async route => {
         if (route.request().method() === 'GET') return route.fulfill({json:[{id:'00000000-0000-4000-8000-000000000001',taskNumber:99,goal:'Unrelated task',status:'running',project:'other',agentProvider:'codex',createdAt:new Date().toISOString()}]});
-        return route.continue();
+        queueRequests++;
+        return route.abort();
       });
       await routing.goto(url);
       const agentRow = routing.getByRole('button',{name:/Task #99 Unrelated task/});
@@ -66,6 +68,12 @@ async function check() {
       await routing.getByRole('button',{name:'Send',exact:true}).click();
       await routing.locator('.command-result').getByText('Use the native headset call for named projects.').waitFor();
       if (instructions !== 0) throw Error('Named steering sent an instruction to an unrelated task');
+      for (const command of ['start session login on project atlas to review the form', 'list sessions', 'check session login', 'tell session login to check the layout']) {
+        await routing.getByLabel('Type a command').fill(command);
+        await routing.getByRole('button',{name:'Send',exact:true}).click();
+        await routing.locator('.command-result').getByText('Use Join voice or the native headset call for named sessions.').waitFor();
+      }
+      if (instructions !== 0 || queueRequests !== 0) throw Error('Named sessions fell through to ordinary task routes');
       await routing.close();
 
       await first.getByRole('button',{name:'Test approval',exact:true}).click();
