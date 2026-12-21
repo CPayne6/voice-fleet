@@ -19,6 +19,7 @@ test('offline signer validates metadata, verifies output and never overwrites',(
       calls.push({exe,args,interactive});
       if(exe===options.aapt2) return "package: name='com.voicefleet.app' versionCode='1' versionName='0.1'";
       if(args[0]==='sign') { assert.equal(interactive,true); fs.writeFileSync(args[args.indexOf('--out')+1],'signed'); return ''; }
+      assert.deepEqual(args.slice(0,5), ['verify','--min-sdk-version','24','--verbose','--print-certs']);
       return `Verified using v2 scheme (APK Signature Scheme v2): true\nVerified using v3 scheme (APK Signature Scheme v3): true\nSigner #1 certificate SHA-256 digest: ${cert}\n`;
     };
     assert.throws(()=>signing({...options,alias:undefined},run),/metadata/);

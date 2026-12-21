@@ -52,7 +52,8 @@ function signing(options, run = command) {
     // Omit password options: apksigner prompts on its controlling terminal.
     run(apksigner,['sign','--ks',keystore,'--ks-key-alias',alias,'--out',temp,original],true);
     identity(temp);
-    const verify = run(apksigner,['verify','--verbose','--print-certs',temp]);
+    // API 24 is the first version that uses v2. Include it to verify both schemes.
+    const verify = run(apksigner,['verify','--min-sdk-version','24','--verbose','--print-certs',temp]);
     const fingerprints = [...verify.matchAll(/Signer #\d+ certificate SHA-256 digest:\s*([a-f0-9:]+)/gi)].map(x=>x[1].replaceAll(':','').toLowerCase());
     if (fingerprints.length !== 1 || fingerprints[0] !== cert.toLowerCase() || !/Verified using v2 scheme[^:]*:\s*true/i.test(verify) || !/Verified using v3 scheme[^:]*:\s*true/i.test(verify)) throw Error('Signature or certificate mismatch');
     const data = fs.readFileSync(temp);
