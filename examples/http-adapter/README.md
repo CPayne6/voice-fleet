@@ -86,6 +86,23 @@ Keep the bearer credential in the provider and Fleet backend only. Exclude
 request headers, query strings, bodies and upstream errors from logs. Apply
 normal request timeouts and rate limits at your existing ingress.
 
+## Require generation checks on writes
+
+For each pinned grant entry set `requireGeneration: true`, `allowFollowUp: true`
+and an immutable `generation`. Configure the same value as `expectedGeneration`
+in Fleet. Implement `provider.acceptIfGeneration(command)` for the separate
+`POST /v1/sessions/guarded-follow-ups` route. A pinned grant denies ordinary
+writes. Unpinned grants retain the existing API and reject guarded requests.
+
+Apply the same atomic rules as above. Inside the transaction, compare
+`command.expectedGeneration` exactly with the authenticated grant generation
+and the actual provider conversation before both new acceptance and receipt
+replay. Refuse stale bindings even if a previous receipt exists. Keep the
+original generation with every receipt and reject key reuse for a different
+generation. Return the accepted generation from that receipt. Never copy the
+requested value into a receipt without validation. The HTTP adapter's initial
+check alone cannot prevent a race during handoff.
+
 ## Offline conformance check
 
 From the repository root after installing dependencies, run

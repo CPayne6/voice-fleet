@@ -102,10 +102,10 @@ test('duplicate connector names or aliases fail at setup, while separate namespa
 test('revocation or replacement after the final read refuses delivery without retry or fallback', async t => {
   const { cloud, lab, settings } = await pair(t);
   const { provider, row } = cloud;
-  const accept = provider.acceptIfRunning.bind(provider);
+  const accept = provider.acceptIfGeneration.bind(provider);
   const attempts = [];
   let revoke = true;
-  provider.acceptIfRunning = request => {
+  provider.acceptIfGeneration = request => {
     attempts.push([request.sessionId, request.message]);
     if (revoke) provider.authorized = false;
     else row.generation = 'replacement';
@@ -121,4 +121,24 @@ test('revocation or replacement after the final read refuses delivery without re
   assert.deepEqual(attempts, [['same/id', 'First'], ['same/id', 'Second']]);
   assert.deepEqual(provider.deliveries, []);
   assert.deepEqual(lab.provider.deliveries, []);
+});
+
+test('a rebound grant cannot transfer steering to a replacement or another provider on reconnect', async t => {
+  const { cloud, lab, settings } = await pair(t);
+  const [config] = settings;
+  for (const expectedGeneration of [null, false, '', ' ', 'line\nbreak', 'x'.repeat(257)]) {
+    const sessions = [{ ...config.sessions[0], expectedGeneration }];
+    assert.throws(() => connect([{ ...config, sessions }]), { code: 'invalid-config' });
+  }
+  const ask = connect(settings);
+  assert.equal(await ask('tell session atlas on cloud to First'), 'Instruction accepted for atlas on cloud.');
+  cloud.row.generation = cloud.grant.sessions[0].generation = 'NEW';
+  const reconnected = connect(settings);
+  // Rebinding is invisible to unchanged v1 reads. Only the pinned write must fail.
+  assert.equal(await reconnected('check session atlas on cloud'), 'Session atlas on cloud is running.');
+  assert.match(await reconnected('tell session atlas on cloud to Second'), /^Delivery could not be confirmed\./);
+  assert.deepEqual(cloud.provider.deliveries.map(d => [d.generation, d.message]), [['original', 'First']]);
+  assert.deepEqual(lab.provider.deliveries, []);
+  assert.equal(await reconnected('tell session atlas on lab to Third'), 'Instruction accepted for atlas on lab.');
+  assert.deepEqual(lab.provider.deliveries.map(d => d.message), ['Third']);
 });

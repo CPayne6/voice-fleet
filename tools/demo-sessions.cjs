@@ -18,7 +18,7 @@ function backend(name, sessionId, state) {
   const token = randomBytes(32).toString('base64url');
   const grant = {
     accountId: name, grantId: 'demo',
-    sessions: [{ sessionId, name: 'atlas', generation: 'original', allowFollowUp: true }],
+    sessions: [{ sessionId, name: 'atlas', generation: 'original', allowFollowUp: true, requireGeneration: true }],
   };
   const provider = mockProvider(grant, [sessionId]);
   const row = provider.rows.get(sessionId);
@@ -28,13 +28,13 @@ function backend(name, sessionId, state) {
   // Avoid stale pooled sockets when piped commands immediately follow /reconnect.
   server.maxRequestsPerSocket = 1;
   return {
-    name, row, server, provider,
+    name, row, server, provider, grant,
     async start() {
       server.listen(0, '127.0.0.1');
       await once(server, 'listening');
       return {
         name, driver: 'http', token, baseUrl: 'http://127.0.0.1:' + server.address().port,
-        sessions: [{ id: sessionId, alias: 'atlas', allowFollowUp: true }],
+        sessions: [{ id: sessionId, alias: 'atlas', allowFollowUp: true, expectedGeneration: 'original' }],
       };
     },
   };

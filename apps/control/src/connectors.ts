@@ -10,6 +10,7 @@ const SLUG = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const INVALID_ID = /[\u0000-\u001f\u007f\uD800-\uDFFF]/u;
 
 interface SessionScope {
+  expectedGeneration?: string;
   alias: string;
   allowFollowUp: boolean;
 }
@@ -56,10 +57,13 @@ function scopes(entries: unknown, followUps: boolean): ReadonlyMap<string, Sessi
   const byId = new Map<string, SessionScope>();
   const aliases = new Set<string>();
   for (const entry of entries) {
-    const { id, alias, allowFollowUp = false } = settings(entry, followUps ? ['id', 'alias', 'allowFollowUp'] : ['id', 'alias']);
+    const { id, alias, allowFollowUp = false, expectedGeneration } = settings(entry,
+      followUps ? ['id', 'alias', 'allowFollowUp', 'expectedGeneration'] : ['id', 'alias']);
+    if (expectedGeneration !== undefined && (!allowFollowUp || typeof expectedGeneration !== 'string' ||
+        !expectedGeneration.trim() || expectedGeneration.length > 256 || INVALID_ID.test(expectedGeneration))) invalidConfig();
     if (typeof id !== 'string' || !id.trim() || id.length > 256 || INVALID_ID.test(id) ||
         !slug(alias) || typeof allowFollowUp !== 'boolean' || byId.has(id) || aliases.has(alias)) invalidConfig();
-    byId.set(id, { alias, allowFollowUp });
+    byId.set(id, { alias, allowFollowUp, expectedGeneration });
     aliases.add(alias);
   }
   return byId;
@@ -98,12 +102,13 @@ function scoped(connector: SessionConnector, byId: ReadonlyMap<string, SessionSc
       const scope = scopeFor(sessionId);
       const message = followUp?.message;
       const idempotencyKey = followUp?.idempotencyKey;
-      if (!scope.allowFollowUp || typeof message !== 'string' || approvalSensitive(message)) {
+      if ((followUp?.expectedGeneration !== undefined && followUp.expectedGeneration !== scope.expectedGeneration) ||
+          !scope.allowFollowUp || typeof message !== 'string' || approvalSensitive(message)) {
         throw new SessionConnectorError('denied');
       }
       const progress = await connector.inspectProgress(sessionId, options);
       if (progress.state !== 'running' || !progress.canFollowUp) throw new SessionConnectorError('denied');
-      return connector.sendFollowUp(sessionId, { message, idempotencyKey }, options);
+      return connector.sendFollowUp(sessionId, { message, idempotencyKey, expectedGeneration: scope.expectedGeneration }, options);
     },
   };
 }

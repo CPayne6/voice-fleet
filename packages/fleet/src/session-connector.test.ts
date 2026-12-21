@@ -170,3 +170,23 @@ test('accepts HTTPS and literal loopback only, rejecting credentials in URLs and
   await assert.rejects(connector.sendFollowUp(opaqueId, { message: 'Check', idempotencyKey: 'bad\nheader' }), errorCode('invalid-request'));
   await assert.rejects(connector.sendFollowUp(opaqueId, { message: ' '.repeat(8), idempotencyKey: 'valid' }), errorCode('invalid-request'));
 });
+
+test('generation checks never fall back to ordinary writes or accept an unbound receipt', async t => {
+  const paths: string[] = [];
+  const baseUrl = await serve(t, (req, res) => {
+    paths.push(req.url!);
+    req.resume();
+    if (paths.length === 1) return json(res, 404, {});
+    json(res, 202, {
+      sessionId: opaqueId, requestId: 'receipt', idempotencyKey: 'turn',
+      generation: paths.length === 2 ? undefined : 'wrong',
+    });
+  });
+  const client = new HttpSessionConnector({ baseUrl, token });
+  const command = { message: 'review', idempotencyKey: 'turn', expectedGeneration: 'original' };
+  await assert.rejects(client.sendFollowUp(opaqueId, { ...command, expectedGeneration: '' }), errorCode('invalid-request'));
+  await assert.rejects(client.sendFollowUp(opaqueId, command), errorCode('not-found', 404));
+  await assert.rejects(client.sendFollowUp(opaqueId, command), errorCode('invalid-response'));
+  await assert.rejects(client.sendFollowUp(opaqueId, command), errorCode('invalid-response'));
+  assert.deepEqual(paths, Array(3).fill('/v1/sessions/guarded-follow-ups'));
+});

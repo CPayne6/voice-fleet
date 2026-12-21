@@ -33,6 +33,20 @@ Names and aliases start with a lowercase ASCII letter and use at most 32 lowerca
 
 Read access is the default. Use `allowFollowUp: true` only with a trusted adapter that atomically verifies the exact session is still running, honors its existing authorization and approval gates, and refuses to revive or queue work for an inactive session. Fleet checks for `running` and `canFollowUp` before handing off the message and blocks explicit approval and destructive instructions. The adapter must enforce its policy when accepting the request because state can change after the check. Approval and revival have no connector operation.
 
+### Pin a conversation for writes
+
+For providers that support guarded follow-ups, add the exact provider-issued generation to the private HTTP session entry. A generation identifies one conversation and workspace. Obtain it through a trusted operator interface. Never derive it from the latest session listing or a spoken command.
+
+```json
+{ "id": "<opaque-id>", "alias": "build", "allowFollowUp": true, "expectedGeneration": "<opaque-generation>" }
+```
+
+Enable `requireGeneration: true` in the corresponding [example adapter grant](../examples/http-adapter/README.md) first. The grant then rejects ordinary writes. Change the private Fleet setting and restart control. Until both ends agree, writes fail closed. Updating a pin for a replacement is an explicit operator action. Keep old requests bound to their original generation.
+
+List and progress still describe the currently authorized ID. A running status can refer to a replacement. The generation check applies to writes, including retries. Without a pin, existing v1 integrations keep their ordinary write contract. Use that mode only when the provider guarantees immutable targets. Otherwise keep access read-only. AoE remains read-only.
+
+### Compose
+
 For Compose with an HTTP adapter, add a private local override to the existing file set. This mounts only the operator's configuration file and grants access only to the control process. Set `FLEET_CONNECTORS_HOST_FILE` to the absolute host path and ensure the file's owner maps to the control container UID. The adapter URL must be reachable from control. A loopback address inside the container refers to the container itself.
 
 ```yaml
@@ -77,6 +91,9 @@ Paths below are relative to the configured prefix. Every request carries `Author
 | List visible sessions | `GET /v1/sessions` | HTTP 200 with `{ sessions: [{ id, name, state, canFollowUp }] }` |
 | Inspect progress | `GET /v1/sessions/progress?sessionId=<encoded ID>` | HTTP 200 with `{ sessionId, state, canFollowUp, summary? }` |
 | Submit a follow-up | `POST /v1/sessions/follow-ups` with JSON `{ sessionId, message }` and an `Idempotency-Key` header | HTTP 202 with `{ sessionId, idempotencyKey, requestId }` |
+| Submit a guarded follow-up | `POST /v1/sessions/guarded-follow-ups` with JSON `{ sessionId, message, expectedGeneration }` and an `Idempotency-Key` header | HTTP 202 with `{ sessionId, generation, idempotencyKey, requestId }` |
+
+The guarded request requires a nonblank generation up to 256 UTF-16 code units, without control characters or unpaired surrogates. Compare it exactly and echo the accepted value in `generation`. Fleet rejects missing or mismatched echoes and never retries on the ordinary route. Return 409 on a generation mismatch. A receipt mismatch can follow actual acceptance, so inspect the original provider before considering another instruction.
 
 Use the listed opaque `id` unchanged. It is unique within a connector. Display names can be ambiguous. A caller that selects a session by name must resolve a unique match within the explicitly selected connector before using its ID. Progress and follow-up responses must echo the exact ID. Follow-up receipts must also echo the key.
 

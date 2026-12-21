@@ -23,7 +23,7 @@ Both simulated providers have an `atlas`. Lab initially refuses the instruction 
 
 To try a stale target, type `/replace cloud`, then `/reconnect`, then `tell session atlas on cloud to check the build`. The simulator creates fresh Fleet clients with the same grants. The replacement keeps its name and opaque ID, but its generation has changed. The adapter hides it and `/log` stays unchanged. Restart the demo to restore both sessions.
 
-The HTTP v1 adapter must bind each grant to a specific generation and enforce it again when accepting a message. Fleet cannot detect a provider silently reassigning both a grant and its session ID to a replacement. Keep that provider read-only.
+The simulator uses [generation-pinned follow-ups](docs/CONNECTORS.md#pin-a-conversation-for-writes). Even if a provider reassigns both the grant and the ID, the guarded endpoint must refuse a different conversation. This depends on the provider checking the binding atomically.
 
 This exercises the transcript parser, voice routing, connector policy and [HTTP adapter](examples/http-adapter/) on two disposable loopback ports. The providers record deliveries in memory until exit. The simulator ignores Fleet configuration, disables local jobs and uses no microphone, LiveKit connection, database or external agent.
 
