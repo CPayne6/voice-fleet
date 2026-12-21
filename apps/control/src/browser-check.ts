@@ -73,6 +73,9 @@ async function check() {
         await routing.getByRole('button',{name:'Send',exact:true}).click();
         await routing.locator('.command-result').getByText('Use Join voice or the native headset call for named sessions.').waitFor();
       }
+      await routing.getByLabel('Type a command').fill('tell session atlas on cloud to check the layout');
+      await routing.getByRole('button',{name:'Send',exact:true}).click();
+      await routing.locator('.command-result').getByText('Use Join voice or the native headset call for configured connector sessions.').waitFor();
       if (instructions !== 0 || queueRequests !== 0) throw Error('Named sessions fell through to ordinary task routes');
       await routing.close();
 

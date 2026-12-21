@@ -1,12 +1,21 @@
 import { ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { AccessToken } from 'livekit-server-sdk';
 import { randomUUID } from 'node:crypto';
-import type { Job, JobStore, Session } from './jobs';
+import { destructiveIntent, type Job, type JobStore, type Session } from './jobs';
 import type { ApprovalStore } from './approvals';
 import { allowedProject, projectSummary } from './projects';
 import { Announcements, normalizeSessionName, taskStatus, type SessionSelector } from '@fleet/core';
+import { SessionConnectorError, type ExternalSession, type ExternalSessionState, type SessionConnector } from '@fleet/core/dist/session-connector';
+import type { ControlTransport } from '@fleet/voice/dist/commands';
 
 type Room = Awaited<ReturnType<typeof import('@fleet/voice').joinVoice>>;
+type ConnectorVoiceControls = Pick<ControlTransport, 'listConnectorSessions' | 'connectorSessionStatus' | 'steerConnectorSession'>;
+type ResolvedConnectorSession = { connector: SessionConnector; session: ExternalSession } | { message: string };
+
+const externalStatus: Record<ExternalSessionState, string> = {
+  idle: 'is idle', running: 'is running', waiting: 'is waiting', completed: 'finished',
+  failed: 'failed', cancelled: 'was cancelled',
+};
 export async function queueAcknowledgement(job: Job, embedded: boolean, runners: () => Promise<unknown[]>): Promise<string> {
   const online = embedded || (await runners().catch(() => [])).length > 0;
   return 'Task '+job.taskNumber+' queued'+(job.project ? ' for '+job.project : '')+'.'+(online ? '' : ' No runner is reporting in yet.');
@@ -72,7 +81,8 @@ export class VoiceRoom {
   }
 
   constructor(private readonly jobs: JobStore, private readonly notify: () => void, private readonly embedded = false,
-    private readonly approvals?: Pick<ApprovalStore,'pending'>) {}
+    private readonly approvals?: Pick<ApprovalStore,'pending'>,
+    private readonly connectors: ReadonlyMap<string, SessionConnector> = new Map()) {}
 
   private async approvalPrompt(job: Job, pending?: ReturnType<ApprovalStore['pending']>) {
     const approval = (await (pending ?? this.approvals?.pending()))?.find(item => item.jobId === job.id);
@@ -148,6 +158,93 @@ export class VoiceRoom {
     return label+' Instruction queued for task '+session.taskNumber+'.';
   }
 
+  private connectorVoiceControls(): ConnectorVoiceControls {
+    return {
+      listConnectorSessions: connector => this.listExternalSessions(connector),
+      connectorSessionStatus: (connector, name) => this.checkExternalSession(connector, name),
+      steerConnectorSession: (id, connector, name, message) => this.steerExternalSession(id, connector, name, message),
+    };
+  }
+
+  private externalConnector(key: string): SessionConnector | undefined {
+    return normalizeSessionName(key) === key ? this.connectors.get(key) : undefined;
+  }
+
+  private async listExternalSessions(key: string): Promise<string> {
+    const connector = this.externalConnector(key);
+    if (!connector) return 'Unknown connector.';
+    try {
+      const counts = new Map<string, number>();
+      for (const session of await connector.listSessions()) {
+        if (normalizeSessionName(session.name) === session.name) counts.set(session.name, (counts.get(session.name) ?? 0) + 1);
+      }
+      const aliases = [...counts].filter(([, count]) => count === 1).map(([name]) => name).sort();
+      if (!aliases.length) return 'No unambiguous session names on '+key+'.';
+      return 'Sessions on '+key+': '+aliases.slice(0,5).join(', ')+'.'
+        +(aliases.length > 5 ? ' More sessions are available.' : '');
+    } catch {
+      return 'Could not list sessions on '+key+'.';
+    }
+  }
+
+  private async resolveExternalSession(key: string, name: string): Promise<ResolvedConnectorSession> {
+    const connector = this.externalConnector(key);
+    if (!connector) return { message: 'Unknown connector.' };
+    if (normalizeSessionName(name) !== name) return { message: 'Use an exact session name.' };
+    try {
+      const matches = (await connector.listSessions()).filter(session => session.name === name);
+      if (!matches.length) return { message: 'No session named '+name+' on '+key+'.' };
+      if (matches.length > 1) return { message: 'Session name '+name+' is ambiguous on '+key+'.' };
+      return { connector, session: matches[0] };
+    } catch {
+      return { message: 'Could not list sessions on '+key+'.' };
+    }
+  }
+
+  private async checkExternalSession(key: string, name: string): Promise<string> {
+    const target = await this.resolveExternalSession(key, name);
+    if ('message' in target) return target.message;
+    try {
+      const progress = await target.connector.inspectProgress(target.session.id);
+      if (progress.sessionId !== target.session.id || !Object.hasOwn(externalStatus, progress.state)) {
+        return 'Could not check session '+name+' on '+key+'.';
+      }
+      const readOnly = !target.session.canFollowUp || !progress.canFollowUp;
+      return 'Session '+name+' on '+key+' '+externalStatus[progress.state]+'.'+(readOnly ? ' Follow-ups are disabled.' : '');
+    } catch {
+      return 'Could not check session '+name+' on '+key+'.';
+    }
+  }
+
+  private async steerExternalSession(id: string, key: string, name: string, message: string): Promise<string> {
+    if (!message.trim() || message.length > 2000 || destructiveIntent(message)) {
+      return 'This instruction cannot be sent as a connector follow-up.';
+    }
+    const target = await this.resolveExternalSession(key, name);
+    if ('message' in target) return target.message;
+    const { connector, session } = target;
+    if (!session.canFollowUp) return 'Follow-ups are disabled for '+name+' on '+key+'.';
+    try {
+      const progress = await connector.inspectProgress(session.id);
+      if (progress.sessionId !== session.id) return 'Could not check session '+name+' on '+key+'.';
+      if (!progress.canFollowUp) return 'Follow-ups are disabled for '+name+' on '+key+'.';
+      if (progress.state !== 'running') return 'Session '+name+' on '+key+' is not running.';
+    } catch {
+      return 'Could not check session '+name+' on '+key+'.';
+    }
+    const unconfirmed = 'Delivery could not be confirmed. Check session '+name+' on '+key+' before sending again.';
+    try {
+      const receipt = await connector.sendFollowUp(session.id, { message: message.trim(), idempotencyKey: id });
+      if (receipt.sessionId !== session.id || receipt.idempotencyKey !== id) return unconfirmed;
+      return 'Instruction accepted for '+name+' on '+key+'.';
+    } catch (error) {
+      if (error instanceof SessionConnectorError && (error.code === 'denied' || error.code === 'not-found' || error.code === 'invalid-request')) {
+        return 'The connector rejected the follow-up for '+name+' on '+key+'.';
+      }
+      return unconfirmed;
+    }
+  }
+
   async issue(tapOnly = false, expiresAt = Date.now()+86400000) {
     const { LIVEKIT_API_KEY: key, LIVEKIT_API_SECRET: secret, LIVEKIT_URL: url,
       LIVEKIT_INTERNAL_URL: internal, FLEET_LOCAL_STT: speech } = process.env;
@@ -182,6 +279,7 @@ export class VoiceRoom {
           return this.updates.mode === 'digest' ? 'Digest mode.' : 'Live mode.';
         },
         projects: async () => projectSummary(),
+        ...this.connectorVoiceControls(),
         createSession: (id, name, goal, project) => this.startNamedSession(id, name, goal, project),
         listSessions: () => this.listNamedSessions(),
         sessionStatus: selector => this.checkNamedSession(selector),
