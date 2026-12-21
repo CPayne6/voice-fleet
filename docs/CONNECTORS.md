@@ -4,6 +4,8 @@ Fleet can query existing sessions through a trusted backend adapter. The adapter
 
 Construct `HttpSessionConnector({ baseUrl, token, timeoutMs })` in a trusted server process from operator-controlled configuration. Keep the bearer token server-side and restrict it to the allowed account and sessions. The configured URL may include a deployment path prefix. Fleet uses normal HTTPS certificate validation. Plain HTTP is limited to the literal loopback addresses `127.0.0.1` and `[::1]`. User input and backend responses must never supply the backend URL or token.
 
+To connect a different sandbox, start with the [Node HTTP adapter example and offline tests](https://github.com/CPayne6/voice-fleet/tree/main/examples/http-adapter). It plugs into an existing backend and defaults to read-only access.
+
 ## Operator configuration
 
 Control loads connector settings at startup and passes them to its voice router. With no `FLEET_CONNECTORS_FILE`, external connectors are off. To configure them, set the variable to the absolute path of a regular JSON file, with mode 600 or 400, readable by the control process. Keep it outside the repository, release bundle and client configuration. An invalid file or entry prevents startup. The loader accepts up to 64 KiB and refuses symlinks and group- or world-accessible files.

@@ -1,0 +1,101 @@
+# Connect an existing sandbox to Voice Fleet
+
+Use [adapter.cjs](adapter.cjs) inside your trusted Node 22 backend. It is a
+[Node HTTP request listener](https://nodejs.org/api/http.html#httpcreateserveroptions-requestlistener).
+It does not open a port. Your sandbox keeps its existing workspaces, history,
+approvals and execution policy.
+
+## Start with status only
+
+1. Mount the handler in your existing authenticated HTTPS backend. Strip the
+   configured path prefix before dispatch so it receives `/v1/sessions` and
+   its subpaths. Use a raw Node request stream before any body parser.
+2. Supply a verifier for a dedicated server-to-server bearer credential. Use
+   your existing authentication library. Resolve each credential to a grant
+   covering one account and a short list of specific session IDs.
+3. Connect your provider's read operation. Leave out `acceptIfRunning` to
+   keep writes disabled. Set [Fleet's private connector file](../../docs/CONNECTORS.md#operator-configuration)
+   to use the same IDs, credential and HTTPS prefix. Give Fleet a spoken
+   alias for each session.
+4. Say “list sessions on work” or “check session review on work” with the
+   example connector and alias names.
+
+```js
+const { createAdapter } = require('./adapter.cjs');
+
+const handler = createAdapter({
+  authenticate: token => identity.verifyFleetGrant(token),
+  provider: {
+    read: targets => sandbox.readAuthorizedSnapshots(targets),
+  },
+});
+```
+
+Here `identity` and `sandbox` are your backend's integrations. The verifier
+returns null for an invalid, expired or revoked token. A valid grant has this
+shape, with all values supplied by your trusted backend.
+
+```json
+{
+  "accountId": "team-one",
+  "grantId": "fleet-reader",
+  "sessions": [
+    { "sessionId": "opaque-id", "generation": "original-binding", "name": "review" }
+  ]
+}
+```
+
+Each read target contains the account and grant IDs plus the session fields
+and a boolean `allowFollowUp` that defaults to false. Recheck access and return
+an array of authorized snapshots. Each row needs `accountId`, `sessionId`,
+`generation`, a [v1 state](../../docs/CONNECTORS.md#wire-protocol),
+`ignored: false` and `canFollowUp`. Omit unavailable sessions. Progress
+returns state only. The adapter never sends raw provider titles or history.
+
+Use an immutable binding for each conversation and workspace. Pin its
+`generation` in the grant. Never derive it from whatever is currently running.
+If your provider recycles IDs, issue a new opaque Fleet ID for each generation.
+Give replacements a new grant entry and update Fleet's allowlist explicitly.
+
+## Enable follow-ups only with atomic provider support
+
+Add `allowFollowUp: true` on both sides and implement
+`provider.acceptIfRunning(command)` only if the provider can meet these rules.
+The command includes the same target fields as a read, plus `message`,
+`idempotencyKey` and `noRevive: true`.
+
+- Recheck the grant and the provider's own authorization and approval rules.
+  A follow-up cannot grant an approval.
+- In one provider transaction, reserve the key within the account and grant.
+  Compare the exact ID, generation and message. Replay an existing receipt
+  without delivering again, even after a lost response. Conflicting input
+  must fail. Keep receipts durable across restarts and replicas.
+- For new work, require the exact active conversation, running and accepting
+  messages, with no ignore, stop or approval hold. Commit the receipt and
+  provider handoff together. If delivery is delayed, check the binding,
+  access and state again before delivery. Never launch, resume, switch
+  sessions or send commands to a terminal.
+
+Return `{ kind, sessionId, generation, idempotencyKey, requestId }` with kind
+`accepted` or `replayed`. The same key and input get the same request ID.
+For refusals return `{ kind }` with `denied`, `not-found` or `conflict`.
+A 202 response confirms acceptance only. If your API offers only a status
+read followed by an unconditional send, keep it read-only.
+
+Keep the bearer credential in the provider and Fleet backend only. Exclude
+request headers, query strings, bodies and upstream errors from logs. Apply
+normal request timeouts and rate limits at your existing ingress.
+
+## Offline conformance check
+
+From the repository root after installing dependencies, run
+
+```sh
+pnpm exec tsc -b apps/control
+node --test examples/http-adapter/adapter.test.cjs
+```
+
+[The tests](adapter.test.cjs) run the production client over temporary
+loopback HTTP. The mock provider models atomic admission in one synchronous
+step. Its in-memory receipts disappear when the process exits. Do not use
+that fixture as a production queue or receipt store.

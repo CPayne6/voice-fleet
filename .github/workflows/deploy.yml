@@ -29,6 +29,7 @@ jobs:
       - run: node --test infra/gateway/server.test.js
       - run: pnpm test:browser
       - run: pnpm test:voice
+      - run: node --test examples/http-adapter/adapter.test.cjs
       - name: Run offline provider fixtures in disposable containers
         run: |
           docker build -t fleet-check:ci infra/check-worker
