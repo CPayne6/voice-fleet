@@ -121,6 +121,29 @@ test('rejects invalid and ambiguous operator scope without disclosing configurat
   assert.throws(loadConnectors, { code: 'invalid-config', message: 'Invalid session connector configuration' });
 });
 
+test('AoE configuration allows only a private socket and read-only aliases', linux, async t => {
+  const fixture = fileFixture(t);
+  configure(t, fixture.file);
+  const entry = {
+    name: 'private-aoe', driver: 'aoe',
+    socketPath: '/private/aoe/api.sock', sessions: [{ id: 'opaque', alias: 'worker' }],
+  };
+  for (const invalid of [
+    { ...entry, token },
+    { ...entry, baseUrl: 'https://backend.example.invalid' },
+    { ...entry, socketPath: '/private/../aoe/api.sock' },
+    { ...entry, sessions: [{ ...entry.sessions[0], allowFollowUp: false }] },
+    { ...entry, sessions: [{ ...entry.sessions[0], allowFollowUp: true }] },
+  ]) {
+    fixture.write({ connectors: [invalid] });
+    assert.throws(loadConnectors, { code: 'invalid-config' });
+  }
+  fixture.write({ connectors: [entry] });
+  const connector = loadConnectors().get('private-aoe');
+  assert.ok(connector);
+  await assert.rejects(connector.sendFollowUp('opaque', { message: 'fixture', idempotencyKey: 'one' }), denied);
+});
+
 test('exposes only exact configured IDs and aliases and allows opt-in follow-up only for running work', linux, async t => {
   const config = fileFixture(t);
   configure(t, config.file);

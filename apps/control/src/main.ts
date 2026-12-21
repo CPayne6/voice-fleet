@@ -11,6 +11,7 @@ import { migrate } from './database';
 import { createAccessVerifier } from './access';
 import { JobStore } from './jobs';
 import { ApprovalStore } from './approvals';
+import { loadConnectors } from './connectors';
 import { allowedProject } from './projects';
 import { VoiceRoom } from './voice-room';
 import { attachLive } from './live';
@@ -83,6 +84,7 @@ async function listenForWorkerChanges(app: NestExpressApplication, io: ReturnTyp
 }
 export async function createApp(store?: JobStore, verify?: (token: string) => Promise<string>, mode: Mode = 'disabled', approvals?: ApprovalStore) {
   if (!store && mode !== 'disabled') throw Error('Workers require a database');
+  const connectors = loadConnectors();
   let stop: (() => Promise<void>) | undefined;
   let voice: VoiceRoom | undefined;
   @Controller('api/worker')
@@ -183,7 +185,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   const io = attachLive(app.getHttpServer(), verify);
   if (store) {
     const notify = () => io.emit('jobs:changed');
-    voice = new VoiceRoom(store, notify, mode !== 'disabled', approvals);
+    voice = new VoiceRoom(store, notify, mode !== 'disabled', approvals, connectors);
     const quit = supervise(store, mode, notify);
     let pendingExpiry: Promise<void> | undefined;
     const expireApprovals = () => {

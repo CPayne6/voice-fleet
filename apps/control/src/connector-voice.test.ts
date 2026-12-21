@@ -1,10 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { chmod, mkdtemp, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { HttpSessionConnector, type ExternalSession, type SessionConnector } from '@fleet/core/dist/session-connector';
 import { handleTranscript, type ControlTransport } from '@fleet/voice/dist/commands';
 import type { JobStore } from './jobs';
+import { createApp } from './main';
 import { VoiceRoom } from './voice-room';
 
 const token = 'loopback-connector-fixture';
@@ -45,10 +50,10 @@ async function loopbackConnector(rows: ExternalSession[], timeoutMs = 2000) {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
+  const baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
   return {
-    connector: new HttpSessionConnector({
-      baseUrl: 'http://127.0.0.1:'+(server.address() as AddressInfo).port, token, timeoutMs,
-    }),
+    baseUrl,
+    connector: new HttpSessionConnector({ baseUrl, token, timeoutMs }),
     calls, writes, progress, fixture,
     close: () => new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve());
@@ -110,6 +115,114 @@ test('connector voice keeps identical names isolated on actual loopback transpor
     await Promise.all([cloud.close(),lab.close()]);
   }
 });
+
+test('app bootstrap wires private HTTP and read-only Unix connector configuration to authenticated transcripts',
+  { skip: process.platform !== 'linux' }, async t => {
+    const dir = await mkdtemp(join(await realpath(tmpdir()), 'fleet-connector-boot-'));
+    const config = join(dir, 'connectors.json');
+    const socketPath = join(dir, 'snapshot.sock');
+    let aoe: ReturnType<typeof createServer> | undefined;
+    const previous = process.env.FLEET_CONNECTORS_FILE;
+    t.after(async () => {
+      if (previous === undefined) delete process.env.FLEET_CONNECTORS_FILE;
+      else process.env.FLEET_CONNECTORS_FILE = previous;
+      if (aoe?.listening) {
+        const server = aoe;
+        await new Promise<void>((resolve, reject) => {
+          server.close(error => error ? reject(error) : resolve());
+          server.closeAllConnections();
+        });
+      }
+      await rm(config, { force: true });
+      await rm(socketPath, { force: true });
+      await rmdir(dir);
+    });
+
+    const cloudId = 'cloud/opaque';
+    const labId = 'lab/opaque';
+    const aoeId = 'unix/opaque';
+    const cloud = await loopbackConnector([
+      { id: cloudId, name: 'cloud-provider-name', state: 'running', canFollowUp: true },
+      { id: 'cloud-unscoped', name: 'unscoped', state: 'running', canFollowUp: true },
+    ]);
+    t.after(cloud.close);
+    const lab = await loopbackConnector([
+      { id: labId, name: 'lab-provider-name', state: 'running', canFollowUp: true },
+    ]);
+    t.after(lab.close);
+
+    const socketCalls: Array<[string | undefined, string | undefined]> = [];
+    aoe = createServer((req, res) => {
+      socketCalls.push([req.method, req.url]);
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'aoe-runtime-epoch': 'fixture',
+        'aoe-runtime-revision': '1',
+      });
+      res.end(JSON.stringify({ sessions: [
+        { id: aoeId, status: 'Running', title: 'private title', plan_summary: { completed: 1, total: 3 } },
+        { id: 'unix-unscoped', status: 'Idle' },
+      ] }));
+    });
+    aoe.listen(socketPath);
+    await once(aoe, 'listening');
+    await chmod(socketPath, 0o600);
+
+    const settings = { connectors: [
+      { name: 'cloud', driver: 'http', baseUrl: cloud.baseUrl, token, sessions: [{ id: cloudId, alias: 'atlas', allowFollowUp: true }] },
+      { name: 'lab', driver: 'http', baseUrl: lab.baseUrl, token, sessions: [{ id: labId, alias: 'atlas' }] },
+      { name: 'local', driver: 'aoe', socketPath, sessions: [{ id: aoeId, alias: 'atlas' }] },
+    ] };
+    await writeFile(config, JSON.stringify(settings), { mode: 0o600, flag: 'wx' });
+    process.env.FLEET_CONNECTORS_FILE = config;
+    const captured: { transport?: ControlTransport } = {};
+    const unexpected = async () => { throw new Error('Connector transcript fell back to a local action'); };
+    t.mock.method(VoiceRoom.prototype, 'issue', async function (this: VoiceRoom) {
+      captured.transport = { status: unexpected, queue: unexpected, ...this['connectorVoiceControls']() };
+      return { url: 'wss://voice.example.invalid', expiresAt: 0, token: 'fixture-token', readyProbe: true };
+    });
+    const assertion = 'fixture.' + Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 60 })).toString('base64url') + '.unused';
+    const store = { failExpired: async () => 0 } as unknown as JobStore;
+    const { app, io } = await createApp(store, async value => {
+      assert.equal(value, assertion);
+      return 'fixture@example.invalid';
+    });
+    try {
+      await app.listen(0, '127.0.0.1');
+      const url = (await app.getUrl()) + '/api/voice/token';
+      const issue = (token?: string) => fetch(url, {
+        method: 'POST', body: '{}', signal: AbortSignal.timeout(5000),
+        headers: { 'Content-Type': 'application/json', ...(token ? { 'Cf-Access-Jwt-Assertion': token } : {}) },
+      });
+      assert.equal((await issue()).status, 401);
+      assert.equal(captured.transport, undefined);
+      assert.equal((await issue(assertion)).status, 201);
+      const transport = captured.transport;
+      assert.ok(transport);
+      const ask = (phrase: string) => handleTranscript(payload(phrase), transport);
+      assert.equal(await ask('list sessions on cloud'), 'Sessions on cloud: atlas.');
+      assert.equal(await ask('list sessions on lab'), 'Sessions on lab: atlas.');
+      assert.equal(await ask('list sessions on local'), 'Sessions on local: atlas.');
+      assert.equal(await ask('check session atlas on cloud'), 'Session atlas on cloud is running.');
+      assert.equal(await ask('check session atlas on lab'), 'Session atlas on lab is running. Follow-ups are disabled.');
+      assert.equal(await ask('check session atlas on local'), 'Session atlas on local is running. Follow-ups are disabled.');
+      assert.equal(await ask('tell session atlas on local to inspect the layout'), 'Follow-ups are disabled for atlas on local.');
+      assert.equal(await ask('tell session atlas on lab to inspect the layout'), 'Follow-ups are disabled for atlas on lab.');
+      assert.equal(await ask('tell session atlas on cloud to inspect the layout'), 'Instruction accepted for atlas on cloud.');
+      assert.equal(lab.writes.length, 0);
+      assert.equal(cloud.writes.length, 1);
+      assert.equal(cloud.writes[0].sessionId, cloudId);
+      assert.equal(cloud.writes[0].message, 'inspect the layout');
+      assert.match(cloud.writes[0].idempotencyKey!, /^[a-f0-9-]{36}$/);
+      assert.equal(socketCalls.length, 4);
+      assert.ok(socketCalls.every(([method, path]) => method === 'GET' && path === '/api/sessions?state=live'));
+      const invalid = { connectors: [{ ...settings.connectors[2], sessions: [{ id: aoeId, alias: 'atlas', allowFollowUp: false }] }] };
+      await writeFile(config, JSON.stringify(invalid));
+      await assert.rejects(createApp(store), { code: 'invalid-config' });
+    } finally {
+      try { await io.close(); } finally { await app.close(); }
+    }
+  });
 
 test('connector voice rejects ambiguous and denied sessions and never retries an unconfirmed write', async () => {
   const cloud = await loopbackConnector([
