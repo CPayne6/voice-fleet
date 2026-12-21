@@ -103,3 +103,13 @@ test('project steering requires an explicit valid alias and instruction', () => 
   for (const input of ['tell project', 'tell project atlas', 'tell project atlas to ', 'tell project ../bad to fix login', 'tell project atlas fix login', 'tell project atlas to fix login on project web']) assert.deepEqual(parseCommand(input), {kind:'unknown'}, input);
   assert.deepEqual(parseCommand('tell task 2 fix login'), {kind:'steer',task:2,message:'fix login'});
 });
+
+test('wake dashes and project selectors remain unambiguous', () => {
+  const gate = new WakeGate();
+  assert.equal(gate.receive('Fleet\u2014check status', 'Fleet'), 'check status');
+  assert.equal(gate.receive('Fleet\u2013check status', 'Fleet'), 'check status');
+  assert.deepEqual(parseCommand('queue a job to fix login for project atlas'), {kind:'queue',goal:'fix login',project:'atlas'});
+  assert.deepEqual(parseCommand('queue project atlas to fix login on project web'), {kind:'unknown'});
+  assert.deepEqual(parseCommand('queue job for project atlas to fix login for project web'), {kind:'unknown'});
+  assert.deepEqual(parseCommand('queue a job to fix login for project'), {kind:'unknown'});
+});
