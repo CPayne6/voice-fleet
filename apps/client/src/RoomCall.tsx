@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Room, RoomEvent } from 'livekit-client'
 import './room.css'
 
@@ -76,5 +76,5 @@ export function RoomCall() {
     try { await room.localParticipant.setMicrophoneEnabled(muted); setMuted(!muted) }
     catch { setStatus('Could not change microphone state.') }
   }
-  return <section className="room-call" aria-label="Voice room"><div className="room-controls"><strong>Voice room</strong><span role="status">{status}</span>{joined ? <><button type="button" onClick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</button><button type="button" onClick={leave}>Leave</button></> : status === 'Joining…' ? <button type="button" onClick={leave}>Cancel</button> : <button type="button" onClick={() => void join()}>Join voice</button>}<button type="button" onClick={() => window.speechSynthesis?.cancel()}>Stop speech</button></div>{response && <p className="room-response">{response}</p>}</section>
+  return <section className="room-call" aria-label="Voice room"><div className="room-controls"><span className={status === "Voice disconnected" ? "sr-only" : "call-status"} role="status">{status}</span>{joined ? <><button type="button" onClick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</button><button type="button" onClick={leave}>Leave</button></> : status === 'Joining…' ? <button type="button" onClick={leave}>Cancel</button> : <button className="join-voice" type="button" onClick={() => void join()}><span className="voice-signal" aria-hidden="true"><i/><i/><i/><i/></span>Join voice</button>}{(joined || response) && <button type="button" onClick={() => window.speechSynthesis?.cancel()}>Stop speech</button>}</div>{response && <details className="room-reply"><summary>Last reply</summary><p className="room-response">{response}</p></details>}</section>
 }
