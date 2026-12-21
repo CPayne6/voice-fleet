@@ -1,8 +1,10 @@
 import {execFileSync} from 'node:child_process';
-import {existsSync, mkdirSync, readFileSync, readdirSync, mkdtempSync, chmodSync, copyFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, readdirSync, mkdtempSync, chmodSync, copyFileSync, writeFileSync} from 'node:fs';
 import {join, resolve, delimiter} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {ownerTrust, ownerTrustXml} from './owner-trust.mjs';
 
+const trust=ownerTrust(process.argv.slice(2));
 const src=fileURLToPath(new URL('.',import.meta.url));
 const base=resolve(src,'../../../artifacts/phone');
 const work=mkdtempSync(join(base,'build-'));
@@ -35,9 +37,27 @@ for (const [i,aar] of files(libs,'.aar').entries()) {
     overlays.push('-R',zip);
   }
 }
+let manifest=join(src,'AndroidManifest.xml');
 run(aapt,['compile','--dir',join(src,'res'),'-o','app.zip']);
-run(aapt,['link','-I',platform,'--manifest',join(src,'AndroidManifest.xml'),'--auto-add-overlay',
-  '--java','generated','--extra-packages',packages.join(':'),'-o','resources.apk',...overlays,'-R','app.zip']);
+overlays.push('-R','app.zip');
+if (trust) {
+  const ownerRes=join(work,'owner-res');
+  mkdirSync(join(ownerRes,'xml'),{recursive:true});
+  mkdirSync(join(ownerRes,'raw'));
+  writeFileSync(join(ownerRes,'xml','fleet_owner_trust.xml'),ownerTrustXml(trust.host));
+  writeFileSync(join(ownerRes,'raw','fleet_owner_gateway_ca.cer'),trust.certificate);
+  run(aapt,['compile','--dir',ownerRes,'-o','owner.zip']);
+  overlays.push('-R','owner.zip');
+  const stockManifest=readFileSync(manifest,'utf8');
+  if (!stockManifest.includes('<application ') || stockManifest.includes('android:networkSecurityConfig')) {
+    throw new Error('Unable to add owner trust to the stock manifest');
+  }
+  manifest=join(work,'AndroidManifest.xml');
+  writeFileSync(manifest,stockManifest.replace('<application ',
+    '<application android:networkSecurityConfig="@xml/fleet_owner_trust" '));
+}
+run(aapt,['link','-I',platform,'--manifest',manifest,'--auto-add-overlay',
+  '--java','generated','--extra-packages',packages.join(':'),'-o','resources.apk',...overlays]);
 const sources=readdirSync(join(work,'generated'),{recursive:true}).filter(f=>f.endsWith('R.java')).map(f=>join('generated',f));
 run('javac',['--release','11','-d','rclasses',...sources]);
 run('jar',['cf','resources.jar','-C','rclasses','.']);
@@ -56,4 +76,4 @@ if (!existsSync(signing)) run('keytool',['-genkeypair','-storetype','PKCS12','-k
   '-storepass','android','-alias','fleet','-keyalg','RSA','-keysize','3072','-validity','3650','-dname','CN=Voice Fleet Local Debug']);
 run('java',['-cp',tool('apksig-'),join(src,'PackagePhone.java'),signing,...native,'--',...jars]);
 run(aapt,['dump','badging','signed.apk']);
-copyFileSync(join(work,'signed.apk'),join(base,'voice-fleet-arm64.apk'));
+copyFileSync(join(work,'signed.apk'),join(base,trust?'voice-fleet-owner-arm64.apk':'voice-fleet-arm64.apk'));

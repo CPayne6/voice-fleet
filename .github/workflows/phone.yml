@@ -18,12 +18,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test infra/android/history.test.cjs infra/android/standalone/local-sign.test.cjs
+      - run: node --test infra/android/history.test.cjs infra/android/standalone/local-sign.test.cjs infra/android/standalone/owner-trust.test.mjs
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
       - run: gradle --no-daemon -p infra/android/standalone resolvePhone
       - run: node infra/android/standalone/build.mjs
+      - name: Verify Android trust in compiled stock and owner APKs
+        shell: bash
+        run: |
+          set -o pipefail
+          fixture="$(mktemp -d)"
+          trap 'rm -f "$fixture/ca.pem" "$fixture/key.pem"; rmdir "$fixture"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 +            -subj '/CN=Fleet disposable Gateway CA' -addext basicConstraints=critical,CA:TRUE +            -keyout "$fixture/key.pem" -out "$fixture/ca.pem" 2>/dev/null
+          node infra/android/standalone/build.mjs --owner-host fleet.example.test --owner-ca "$fixture/ca.pem"
+          aapt="$(find artifacts/phone -name aapt2 -type f -print -quit)"
+          node infra/android/standalone/check-owner-apk.mjs "$aapt" "$fixture/ca.pem"
       - run: cd artifacts/phone && sha256sum voice-fleet-arm64.apk > voice-fleet-arm64.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
