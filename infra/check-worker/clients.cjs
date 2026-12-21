@@ -63,6 +63,12 @@ async function scriptedSession(provider,signal,bundle,_settings,gatewayOnly=fals
     if (/no such file or directory|\bENOENT\b/i.test(value)) diagnostics.add('missing-executable-or-file');
     if (/permission denied|\bEACCES\b/i.test(value)) diagnostics.add('permission-denied');
     if (/tool.{0,30}(failed|error)|(?:failed|error).{0,30}tool/i.test(value)) diagnostics.add('failed-tool-call');
+    if (/user namespace|unprivileged.{0,30}namespace|newuidmap|newgidmap/i.test(value)) diagnostics.add('user-namespace');
+    if (/seccomp|sandbox.{0,30}(denied|failed|unavailable)/i.test(value)) diagnostics.add('sandbox-failure');
+    if (/read.only file system|\bEROFS\b/i.test(value)) diagnostics.add('read-only-filesystem');
+    if (/no passwd entry|user not found|unknown user|failed to get user/i.test(value)) diagnostics.add('unknown-user');
+    if (/failed to apply patch|invalid patch|patch.{0,30}(failed|rejected)/i.test(value)) diagnostics.add('patch-rejected');
+    if (/os error 2|executable file not found|not found in \$PATH/i.test(value)) diagnostics.add('missing-executable-or-file');
   }
   const path=join(gatewayOnly?'/workspace/project':cwd,'fixture.txt');
   const upstream=http.createServer(async (req,res)=>{
@@ -136,10 +142,13 @@ async function scriptedSession(provider,signal,bundle,_settings,gatewayOnly=fals
         const events = output.split('\n').flatMap(line => {
           try {
             const item = JSON.parse(line);
-            return [String(item.type || 'unknown') + (item.item?.type ? ':' + String(item.item.type) : '')];
+const status = ['failed','completed','in_progress'].includes(item.item?.status) ? ':' + item.item.status : '';
+            return [String(item.type || 'unknown') + (item.item?.type ? ':' + String(item.item.type) : '') + status];
           } catch { return []; }
         }).filter(value => /^[a-z_.:]+$/.test(value)).slice(-20);
-        throw Error(provider+' did not produce the expected fixture file; event categories: '+events.join(', ')+'; diagnostics: '+[...diagnostics].join(', '));
+let user = 'user-unknown';
+        try { require('node:os').userInfo(); user = 'user-present'; } catch { /* Numeric UID has no passwd entry. */ }
+        throw Error(provider+' did not produce the expected fixture file; '+user+'; event categories: '+events.join(', ')+'; diagnostics: '+[...diagnostics].join(', '));
       }
       assert.equal(file.trim(),resume?'corrected':'original');
       if (resume) assert.equal(history,true,'Follow-up did not carry original context');
