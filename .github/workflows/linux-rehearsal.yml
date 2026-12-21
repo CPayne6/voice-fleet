@@ -91,7 +91,7 @@ jobs:
           image=$(docker inspect --format '{{.Image}}' "$control")
           probe="$GITHUB_WORKSPACE/infra/check-postgres/private-media.cjs"
           # The probe must reach the published LAN address from outside the Compose bridge.
-          timeout 90s docker run --rm --network bridge --user "$(id -u):$(id -g)" \
+          timeout 90s docker run --rm --init --network bridge --user "$(id -u):$(id -g)" \
             --env GITHUB_ACTIONS --env COMPOSE_PROJECT_NAME --env RUNNER_TEMP \
             --volume "$PWD:$PWD:ro" --workdir "$PWD" \
             --volume "$probe:/private-media.cjs:ro" \

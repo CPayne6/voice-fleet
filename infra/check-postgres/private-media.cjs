@@ -116,8 +116,9 @@ async function main() {
     const samples = Int16Array.from({ length: frameSamples }, (_, index) =>
       Math.round(10000 * Math.sin(2 * Math.PI * frequency * index / rate)));
     const frame = new AudioFrame(samples, rate, 1, frameSamples);
-    const deadline = performance.now() + 10000;
-    while (performance.now() < deadline && matchedFrames < 10 && !decodeFailed) {
+    const started = performance.now();
+    const deadline = started + 10000;
+    while (performance.now() < deadline && (matchedFrames < 10 || performance.now() - started < 500) && !decodeFailed) {
       await source.captureFrame(frame);
       await delay(10);
     }
@@ -132,7 +133,11 @@ async function main() {
       throw Error(stage);
     }
     stage = 'verify subscriber private ICE path';
-    const subscriberProblem = privateMediaProblem(received.subscriberStats, address, false);
+    // With a shared peer connection the SDK reports inbound tracks with publisher stats.
+    let subscriberProblem = privateMediaProblem(received.subscriberStats, address, false);
+    if (subscriberProblem === 'audio report missing') {
+      subscriberProblem = privateMediaProblem(received.publisherStats, address, false);
+    }
     if (subscriberProblem) {
       stage += ' ' + subscriberProblem;
       throw Error(stage);
