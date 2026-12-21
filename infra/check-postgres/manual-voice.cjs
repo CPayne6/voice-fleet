@@ -40,9 +40,19 @@ async function main() {
   // Count real inference calls without substituting any audio, text or results.
   const request = global.fetch;
   let requests = 0;
+  let recognition = 'no speech inference';
   global.fetch = async (...args) => {
-    if (args[0] === 'http://127.0.0.1:8080/inference') requests++;
-    return request(...args);
+    if (args[0] !== 'http://127.0.0.1:8080/inference') return request(...args);
+    requests++;
+    const response = await request(...args);
+    recognition = 'unavailable inference';
+    if (response.ok) {
+      const text = String((await response.clone().json()).text ?? '').trim();
+      recognition = !/^fleet\b/i.test(text) ? 'wake phrase mismatch'
+        : !/\b(?:queue|cue|q) project atlas\b/i.test(text) ? 'project phrase mismatch'
+        : 'matching project phrase';
+    }
+    return response;
   };
   try {
     stage = 'verify stopped fixture runner';
@@ -78,11 +88,12 @@ async function main() {
     await send();
     const deadline = Date.now() + 35000;
     while (!replies.length && Date.now() < deadline) await delay(50);
-    stage = 'verify real transcription and reply';
+    stage = 'verify inference count';
+    if (requests === 1) stage = 'verify reply for ' + recognition;
     assert.equal(requests, 1);
     assert.equal(replies.length, 1);
     assert.equal(replies[0].type, 'response');
-    assert.match(replies[0].text, /^Task \d+ queued\./);
+    assert.match(replies[0].text, /^Task \d+ queued for atlas\./);
 
     // Retry once more after acknowledgement with the same sequence.
     await send();
@@ -92,8 +103,9 @@ async function main() {
     assert.equal(jobs.length, baseline.length + 1);
     const queued = jobs.filter(job => job.status === 'queued');
     assert.equal(queued.length, 1);
+    assert.equal(queued[0].project, 'atlas');
     assert.match(queued[0].goal, /log[ -]?in form/i);
-    assert.ok(replies[0].text.startsWith('Task ' + queued[0].taskNumber + ' queued.'));
+    assert.ok(replies[0].text.startsWith('Task ' + queued[0].taskNumber + ' queued for atlas.'));
     assert.equal(requests, 1);
     assert.equal(replies.length, 1);
   } finally {
