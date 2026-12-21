@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/linux-rehearsal.yml
       - infra/check-postgres/bundle-runner.cjs
+      - infra/check-postgres/private-media.cjs
 
 permissions:
   contents: read
@@ -74,6 +75,31 @@ jobs:
               *) echo "Expected anonymous access denial for $endpoint, got HTTP $status"; exit 1 ;;
             esac
           done
+      - name: Rehearse private LiveKit media with synthetic audio
+        timeout-minutes: 2
+        run: |
+          cd "$RUNNER_TEMP/fleet-rehearsal"
+          timeout 90s node "$GITHUB_WORKSPACE/infra/check-postgres/private-media.cjs" 2>&1 |
+            grep -E '^(Private media rehearsal failed: [a-zA-Z ]+|Synthetic audio crossed the installed LiveKit service using its private LAN UDP media port\.)
+      - name: Rehearse the packaged two-slot fixture runner
+        timeout-minutes: 2
+        run: |
+          cd "$RUNNER_TEMP/fleet-rehearsal"
+          node infra/host/runner.cjs fixture
+          node "$GITHUB_WORKSPACE/infra/check-postgres/bundle-runner.cjs"
+      - name: Remove the disposable stack and its database volume
+        if: always()
+        run: |
+          directory="$RUNNER_TEMP/fleet-rehearsal"
+          if [ -f "$directory/.env" ]; then
+            cd "$directory"
+            if ! docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml \
+              down --volumes --remove-orphans >/dev/null 2>&1; then
+              echo 'Compose cleanup failed. GitHub discards the hosted runner.'
+              exit 1
+            fi
+          fi
+
       - name: Rehearse the packaged two-slot fixture runner
         timeout-minutes: 2
         run: |
