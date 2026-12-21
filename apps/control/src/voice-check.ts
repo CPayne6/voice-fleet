@@ -39,6 +39,7 @@ async function check() {
       const url = await app.getUrl();
       await page.goto(url);
       await page.locator('.connection.online').waitFor();
+      await page.locator('.tools > summary').click();
       await page.getByLabel('Continuous listening').check();
       await page.getByRole('button', { name: 'Start microphone' }).click();
       const say = async (text: string) => {
@@ -58,8 +59,10 @@ async function check() {
       await page.waitForFunction(() => (window as any).__speech.starts >= 5);
       jobs = await (await page.request.get(`${url}/api/jobs`)).json() as Array<{goal: string}>;
       if (jobs.length !== 1 || jobs[0].goal !== 'Voice test') throw new Error('Voice command did not create exactly one expected job');
-      await page.locator('.job .status-running').waitFor();
+      const voiceTask = page.getByRole('button', { name: /Voice test/ });
+      await voiceTask.locator('.status-running').waitFor();
       await say('Fleet, tell the agent check the second case');
+      await voiceTask.click();
       await page.getByText('Follow-up verified in same workspace',{exact:true}).waitFor();
       const completed = await (await page.request.get(url+'/api/jobs')).json();
       if (completed.length !== 1 || completed[0].status !== 'completed') throw Error('Steering spawned or lost the original job');
@@ -85,13 +88,19 @@ async function check() {
         if (!response.ok() || !Array.isArray(data)) throw new Error('Approvals API did not return an array');
         return data as Approval[];
       };
+      const approvalCard = async (jobId: string) => {
+        const taskList = await (await page.request.get(url+'/api/jobs')).json() as Array<{id:string; taskNumber:number}>;
+        const task = taskList.find(job => job.id === jobId);
+        if (!task) throw new Error('Approval task was not listed');
+        return page.locator('.approval-item').filter({ has: page.getByText('Task #' + task.taskNumber, {exact:true}) });
+      };
       const first = await sample();
       await page.getByRole('button', { name: 'Start microphone' }).click();
       await say('Fleet, approve');
       await page.waitForFunction(() => !!(window as any).__speech.active);
       if (!(await pending()).some(item => item.id === first.id)) throw new Error('Voice approval authorized a request');
       await page.getByRole('button', { name: 'Stop listening' }).click();
-      const firstCard = page.locator('.approval-item').filter({ hasText: first.jobId });
+      const firstCard = await approvalCard(first.jobId);
       await firstCard.getByRole('button', { name: 'Review approval' }).click();
       await firstCard.getByRole('button', { name: 'Confirm approval' }).waitFor();
       if (!(await pending()).some(item => item.id === first.id)) throw new Error('Review alone authorized the request');
@@ -100,7 +109,7 @@ async function check() {
       const retry = await page.request.post(`${url}/api/approvals/${first.id}`, { data: { decision: 'approved' } });
       if (retry.status() !== 409) throw new Error(`Repeated approval returned ${retry.status()}, expected 409`);
       const second = await sample();
-      const secondCard = page.locator('.approval-item').filter({ hasText: second.jobId });
+      const secondCard = await approvalCard(second.jobId);
       await secondCard.getByRole('button', { name: 'Deny' }).click();
       await secondCard.waitFor({ state: 'detached' });
       const afterDeny = await (await page.request.get(`${url}/api/jobs`)).json() as Array<{ id: string; status: string }>;
