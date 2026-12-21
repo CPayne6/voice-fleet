@@ -84,10 +84,22 @@ module.exports = async function structured({ socketPath, snapshot, waitFor, stag
   const retry = await prompt('hold');
   assert.equal(retry.status, 202);
   assert.equal(retry.json.disposition, 'replayed');
-  fs.writeFileSync('/home/node/child/release', '');
-  await waitFor(async () => (await current()).status === 'Idle');
+  stage('queue one follow-up on the active non-steerable worker');
+  await waitFor(async () => (await current()).status === 'Running');
+  const follow = await prompt('follow');
+  assert.equal(follow.status, 202);
+  assert.equal(follow.json.disposition, 'queued');
+  const duplicate = await prompt('follow');
+  assert.equal(duplicate.status, 202);
+  assert.equal(duplicate.json.disposition, 'replayed');
+  assert.equal(duplicate.json.outcome, 'queued');
   assert.deepEqual(prompts(), [['child-original', 'hold']]);
-  console.log('PASS exact ACP child and duplicate prompt ID during active turn.');
+  fs.writeFileSync('/home/node/child/release', '');
+  stage('drain the queued follow-up into the same ACP conversation');
+  await waitFor(() => prompts().length === 2);
+  await waitFor(async () => (await current()).status === 'Idle');
+  assert.deepEqual(prompts(), [['child-original', 'hold'], ['child-original', 'follow']]);
+  console.log('PASS exact ACP child, active follow-up queued and both prompt IDs delivered once.');
 
   stage('characterize the ignored child precondition');
   const ignored = await request('PATCH', 'ignored', { ignored: true });
@@ -95,12 +107,12 @@ module.exports = async function structured({ socketPath, snapshot, waitFor, stag
   await waitFor(async () => (await current()).ignored_at != null);
   const ignoredResponse = await prompt('ignored');
   assert.equal(ignoredResponse.status, 202);
-  await waitFor(() => prompts().length === 2);
+  await waitFor(() => prompts().length === 3);
   await waitFor(async () => {
     const row = await current();
     return row.ignored_at == null && row.status === 'Idle';
   });
-  assert.deepEqual(prompts()[1], ['child-original', 'ignored']);
+  assert.deepEqual(prompts()[2], ['child-original', 'ignored']);
   console.log('LIMIT: AoE HTTP no_revive accepted the ignored target and cleared Ignore.');
 
   stage('reject a new prompt after explicit stop');
@@ -112,18 +124,19 @@ module.exports = async function structured({ socketPath, snapshot, waitFor, stag
   assert.equal(replay.status, 202);
   assert.equal(replay.json.disposition, 'replayed');
   await delay(500);
-  assert.equal(prompts().length, 2);
-  assert.equal(events().filter(e => e.project.endsWith('/child')).length, 3);
+  assert.equal(prompts().length, 3);
+  assert.equal(events().filter(e => e.project.endsWith('/child')).length, 4);
   console.log('PASS stopped worker refused a fresh prompt and replayed the prior ID without restarting.');
 
   stage('confirm successful session load preserves identity');
   await spawn();
   await waitFor(() => events().some(e => e.kind === 'loaded' && e.active === 'child-original'));
   assert.equal((await prompt('resumed')).status, 202);
-  await waitFor(() => prompts().length === 3);
-  assert.deepEqual(prompts()[2], ['child-original', 'resumed']);
+  await waitFor(() => prompts().length === 4);
+  assert.deepEqual(prompts()[3], ['child-original', 'resumed']);
   console.log('PASS explicit restart resumed the same ACP conversation.');
 
+  await waitFor(async () => (await current()).status === 'Idle');
   stage('characterize refused load and session replacement');
   await stop();
   fs.writeFileSync('/home/node/child/reject', '');
@@ -131,6 +144,13 @@ module.exports = async function structured({ socketPath, snapshot, waitFor, stag
   await waitFor(() => events().some(e => e.kind === 'rejected' && e.active === 'child-original'));
   await waitFor(() => events().some(e => e.kind === 'new' && e.active === 'child-replacement'));
   assert.equal((await current()).id, child);
-  assert.equal(prompts().length, 3);
-  console.log('LIMIT: refused ACP load created a new conversation under the same AoE ID. No prompt sent to it.');
+  assert.equal(prompts().length, 4);
+  stage('confirm the retained reset event without exposing transcript content');
+  await waitFor(async () => {
+    const result = await request('GET', 'acp/replay?view=retained');
+    assert.equal(result.status, 200);
+    return result.json.frames.some(frame => frame.event?.SessionContextReset);
+  });
+  assert.deepEqual(prompts(), ['hold', 'follow', 'ignored', 'resumed'].map(text => ['child-original', text]));
+  console.log('LIMIT: refused load replaced the conversation under the same AoE ID with a retained reset event.');
 };
