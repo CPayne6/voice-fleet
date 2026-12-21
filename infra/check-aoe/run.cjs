@@ -50,7 +50,8 @@ async function main() {
   // v1.30.0 may choose a built-in provider if a tool is omitted.
   const dir = '/home/node/.config/agent-of-empires';
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(dir + '/config.toml', '[session.custom_agents]\nfleetfixture = "bash --noprofile --norc"\n',
+  fs.writeFileSync(dir + '/config.toml', '[session.custom_agents]\nfleetfixture = "bash --noprofile --norc"\n' +
+    'fleetprobe = "node /check/fixture.cjs"\n[session.agent_acp_cmd]\nfleetprobe = "node /check/fixture.cjs"\n',
     { mode: 0o600, flag: 'wx' });
   stage = 'start the private daemon';
   const daemon = spawn('aoe', ['serve', '--core-only', '--foreground'], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -119,6 +120,7 @@ async function main() {
     const ids = rows => rows.map(row => [row.id, row.title]).sort();
     assert.deepEqual(ids(await snapshot()), ids(sessions));
     console.log('PASS AoE v1.30.0: two shell sessions, exact alias and ID, two GETs and no follow-up.');
+    await require('./structured.cjs')({ socketPath, snapshot, waitFor, stage: value => { stage = value; } });
   } finally {
     daemon.kill('SIGTERM');
   }

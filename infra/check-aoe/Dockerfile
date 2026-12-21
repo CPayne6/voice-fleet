@@ -5,8 +5,8 @@ COPY aoe /usr/local/bin/aoe
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/aoe/
 COPY licenses/ /usr/share/doc/aoe/licenses/
 WORKDIR /check
-COPY connectors.js run.cjs ./
+COPY connectors.js run.cjs structured.cjs fixture.cjs ./
 COPY core/ ./node_modules/@fleet/core/dist/
 USER node
 ENV HOME=/home/node USER=node LANG=C.UTF-8 SHELL=/bin/bash TERM=xterm-256color
-CMD ["timeout", "75s", "node", "run.cjs"]
+CMD ["timeout", "165s", "node", "run.cjs"]
