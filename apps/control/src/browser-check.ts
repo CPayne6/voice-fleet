@@ -1,20 +1,89 @@
-import { chromium } from 'playwright-core';
+import { chromium, type Browser } from 'playwright-core';
 import { PGlite } from '@electric-sql/pglite';
+import { EventEmitter, once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
 import { createApp } from './main';
 import { migrate } from './database';
 import { JobStore } from './jobs';
 import { ApprovalStore } from './approvals';
 
+const voiceSocket = 'wss://voice.example.invalid:8443';
+const voiceHttps = 'https://voice.example.invalid:8443';
+
+async function checkVoicePolicy(browser: Browser, origin: string) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  try {
+    const signaling = new EventEmitter();
+    await page.route(url => url.origin !== origin, route => {
+      const url = new URL(route.request().url());
+      if (url.origin === voiceHttps && url.pathname === '/rtc/validate') {
+        return route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': origin } });
+      }
+      return route.abort();
+    });
+    await page.route('**/api/voice/token', route => route.fulfill({ json: {
+      url: voiceSocket, token: 'fixture-only', expiresAt: Date.now() + 60000,
+    } }));
+    await page.routeWebSocket(url => url.host !== new URL(origin).host, route => {
+      if (new URL(route.url()).origin === voiceSocket) signaling.emit('open');
+      // Never forward the voice WebSocket to a real server.
+      return route.close({ code: 1000, reason: 'Signaling fixture' });
+    });
+    await page.addInitScript(() => {
+      const probe = { microphones: 0, violations: [] as string[] };
+      Object.defineProperty(window, '__fleetPolicyProbe', { value: probe });
+      document.addEventListener('securitypolicyviolation', event => {
+        probe.violations.push(event.effectiveDirective + ' ' + event.blockedURI);
+      });
+      if (navigator.mediaDevices) {
+        navigator.mediaDevices.getUserMedia = async () => {
+          probe.microphones++;
+          throw Error('Fixture forbids opening a microphone');
+        };
+      }
+    });
+    const socket = page.waitForEvent('websocket', { predicate: connection =>
+      new URL(connection.url()).host === new URL(origin).host && new URL(connection.url()).pathname === '/socket.io/',
+    });
+    await page.goto(origin);
+    await page.locator('.connection.online').waitFor();
+    await socket;
+    const open = once(signaling, 'open', { signal: AbortSignal.timeout(8000) });
+    await Promise.all([open, page.getByRole('button', { name: 'Join voice' }).click()]);
+    const validate = await page.evaluate(url => fetch(url).then(response => response.ok),
+      voiceHttps + '/rtc/validate');
+    if (!validate) throw Error('Configured HTTPS signaling endpoint was blocked');
+    const permitted = await page.evaluate(() => Reflect.get(window, '__fleetPolicyProbe') as {
+      microphones: number; violations: string[];
+    });
+    if (permitted.microphones || permitted.violations.length) throw Error('Unexpected microphone attempt or CSP violation');
+
+    await page.evaluate(() => {
+      void fetch('https://unlisted.example.invalid/').catch(() => {});
+    });
+    await page.waitForFunction(() => Reflect.get(window, '__fleetPolicyProbe').violations.some(
+      (violation: string) => violation.replace(/\/$/, '') === 'connect-src https://unlisted.example.invalid',
+    ));
+    console.log('PASS: Built dashboard, same-origin WebSocket and exact voice signaling work under CSP');
+  } finally { await page.close(); }
+}
+
 async function check() {
   const db = new PGlite();
   await migrate(sql => db.exec(sql));
-  const {app, io} = await createApp(new JobStore(db), undefined, 'fixture', new ApprovalStore(db));
+  const previous = process.env.LIVEKIT_URL;
+  process.env.LIVEKIT_URL = voiceSocket;
+  const { app, io } = await createApp(new JobStore(db), undefined, 'fixture', new ApprovalStore(db)).finally(() => {
+    if (previous === undefined) delete process.env.LIVEKIT_URL;
+    else process.env.LIVEKIT_URL = previous;
+  });
   await app.listen(0,'127.0.0.1');
   try {
     const browser = await chromium.launch({channel:'chrome', headless:true});
     try {
       const url = await app.getUrl();
+      await checkVoicePolicy(browser, url);
       const first = await browser.newPage({viewport:{width:1280,height:900}});
       const second = await browser.newPage({viewport:{width:390,height:844}});
       await mkdir('artifacts',{recursive:true});

@@ -12,6 +12,7 @@ import { createAccessVerifier } from './access';
 import { JobStore } from './jobs';
 import { ApprovalStore } from './approvals';
 import { loadConnectors } from './connectors';
+import { securityHeaders } from './security-headers';
 import { allowedProject } from './projects';
 import { VoiceRoom } from './voice-room';
 import { attachLive } from './live';
@@ -182,6 +183,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   @Module({ controllers: [DemoController, JobsController, WorkerController, ApprovalsController, VoiceController] })
   class FleetModule {}
   const app = await NestFactory.create<NestExpressApplication>(FleetModule);
+  app.use(securityHeaders());
   const io = attachLive(app.getHttpServer(), verify);
   if (store) {
     const notify = () => io.emit('jobs:changed');
@@ -200,11 +202,11 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
     stop = async () => { clearInterval(expiry); await Promise.all([quit(), pendingExpiry]); };
   }
   app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (req.method === 'POST' && (!req.is('application/json') ||
         (req.headers.origin && !['https://' + req.headers.host, 'http://' + req.headers.host].includes(req.headers.origin)))) {
       return res.sendStatus(403);
     }
-    res.setHeader('Cache-Control', 'private, no-store');
     next();
   });
   if (verify) {
