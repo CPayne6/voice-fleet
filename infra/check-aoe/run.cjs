@@ -47,6 +47,11 @@ async function main() {
   stage = 'verify release executable';
   const version = execFileSync('aoe', ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   assert.match(version, /\b1\.30\.0\b/);
+  // v1.30.0 may choose a built-in provider if a tool is omitted.
+  const dir = '/home/node/.config/agent-of-empires';
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(dir + '/config.toml', '[session.custom_agents]\nfleetfixture = "bash --noprofile --norc"\n',
+    { mode: 0o600, flag: 'wx' });
   stage = 'start the private daemon';
   const daemon = spawn('aoe', ['serve', '--core-only', '--foreground'], { stdio: ['ignore', 'ignore', 'pipe'] });
   daemon.stderr.on('data', diagnostic);
@@ -60,13 +65,15 @@ async function main() {
     assert.equal(fs.statSync(socketPath).uid, process.getuid());
     assert.deepEqual(await snapshot(), []);
 
-    // Only the upstream CLI writes fixture state. No --tool, --cmd or prompt:
+    // Only the upstream CLI creates sessions. The fixed custom tool is a shell:
     // both terminal rows run empty local shells in private scratch directories.
     for (const title of ['private-title', 'atlas']) {
       stage = 'create empty shell fixtures';
       const project = process.env.HOME + '/' + title;
       fs.mkdirSync(project);
-      execFileSync('aoe', ['--no-autostart', 'add', project, '--title', title, '--terminal-view', '--launch'],
+      execFileSync('git', ['init', '-q', '-b', 'main', project]);
+      execFileSync('aoe', ['--no-autostart', 'add', project, '--tool', 'fleetfixture',
+        '--title', title, '--terminal-view', '--launch'],
         { stdio: ['ignore', 'ignore', 'pipe'], timeout: 12000 });
     }
     stage = 'wait for two live shell sessions';
@@ -74,6 +81,7 @@ async function main() {
       const rows = await snapshot();
       return rows.length === 2 && rows.every(row => ['Idle', 'Running', 'Waiting'].includes(row.status)) && rows;
     });
+    assert.ok(sessions.every(row => row.tool === 'fleetfixture'));
     const target = sessions.find(row => row.title === 'private-title');
     const decoy = sessions.find(row => row.title === 'atlas');
     assert.ok(target?.id && decoy?.id && target.id !== decoy.id);
@@ -122,7 +130,10 @@ function diagnostic(data) {
   for (const phrase of ['Permission denied', 'Read-only file system', 'No such file or directory',
     'Resource temporarily unavailable', 'Operation not permitted', 'invalid argument', 'unexpected argument',
     'failed to bind', 'not a git repository', 'not initialized', 'not installed', 'database is locked',
-    'cannot be used with', 'panicked at', 'failed to start', 'not found', 'unsafe', 'tmux', 'trust']) {
+    'cannot be used with', 'panicked at', 'failed to start', 'not found', 'unsafe', 'tmux', 'trust', 'Unknown tool',
+    'daemon runtime unavailable', 'daemon does not permit', 'incompatible', 'requires a', 'command',
+    'not supported', 'not confirmed', 'not available', 'unavailable', 'not running', 'failed to connect',
+    'could not', 'unknown profile', 'disabled', 'structured view', 'daemon URL', 'autostart', 'git', 'rejected']) {
     if (text.toLowerCase().includes(phrase.toLowerCase())) console.log('Daemon diagnostic: ' + phrase);
   }
 }
