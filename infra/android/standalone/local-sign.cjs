@@ -13,10 +13,23 @@ function signing(options, run = command) {
   const { apk, output, keystore, alias, checksum, packageName, versionCode, cert, aapt2, apksigner } = options;
   for (const item of [apk,output,keystore,aapt2,apksigner]) if (typeof item !== 'string' || !path.isAbsolute(item) || item.includes('\0')) throw Error('Use absolute paths');
   if (path.resolve(apk) === path.resolve(output) || path.resolve(keystore) === path.resolve(output)) throw Error('Output must differ from inputs');
-  if (!/^[a-f0-9]{64}$/i.test(checksum) || !/^[a-f0-9]{64}$/i.test(cert) || !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(packageName) || !/^[1-9]\d{0,9}$/.test(versionCode) || !/^[A-Za-z0-9_.-]{1,100}$/.test(alias)) throw Error('Invalid expected metadata');
+  if (![alias,checksum,packageName,versionCode,cert].every(value => typeof value === 'string') || !/^[a-f0-9]{64}$/i.test(checksum) || !/^[a-f0-9]{64}$/i.test(cert) || !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(packageName) || !/^[1-9]\d{0,9}$/.test(versionCode) || !/^[A-Za-z0-9_.-]{1,100}$/.test(alias)) throw Error('Invalid expected metadata');
   if (fs.realpathSync(path.dirname(output)) !== path.resolve(path.dirname(output))) throw Error('Output directory must not contain symlinks');
-  const input = fs.readFileSync(apk);
-  if (input.length > 200 * 1024 * 1024) throw Error('Input APK too large');
+  const fd = fs.openSync(apk, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  let input;
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > 200 * 1024 * 1024) throw Error('Input APK too large or not a regular file');
+    input = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < input.length) {
+      const count = fs.readSync(fd, input, length, input.length - length, length);
+      if (!count) break;
+      length += count;
+    }
+    if (length !== stat.size) throw Error('Input APK changed while reading');
+    input = input.subarray(0,length);
+  } finally { fs.closeSync(fd); }
   if (createHash('sha256').update(input).digest('hex') !== checksum.toLowerCase()) throw Error('Input checksum mismatch');
   function identity(file) {
     const info = run(aapt2,['dump','badging',file]);

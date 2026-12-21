@@ -21,6 +21,11 @@ test('offline signer validates metadata, verifies output and never overwrites',(
       if(args[0]==='sign') { assert.equal(interactive,true); fs.writeFileSync(args[args.indexOf('--out')+1],'signed'); return ''; }
       return `Verified using v2 scheme (APK Signature Scheme v2): true\nVerified using v3 scheme (APK Signature Scheme v3): true\nSigner #1 certificate SHA-256 digest: ${cert}\n`;
     };
+    assert.throws(()=>signing({...options,alias:undefined},run),/metadata/);
+    assert.throws(()=>signing({...options,packageName:undefined},run),/metadata/);
+    const large=path.join(dir,'large.apk');
+    const fd=fs.openSync(large,'w'); fs.ftruncateSync(fd,200*1024*1024+1); fs.closeSync(fd);
+    assert.throws(()=>signing({...options,apk:large},run),/too large/);
     const result=signing(options,run);
     assert.equal(fs.readFileSync(output,'utf8'),'signed');
     assert.match(fs.readFileSync(output+'.sha256','utf8'),new RegExp(result.sha256));
