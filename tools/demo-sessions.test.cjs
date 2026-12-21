@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { join } = require('node:path');
 const test = require('node:test');
+const { backend, connect } = require('./demo-sessions.cjs');
 
 function run(commands) {
   const child = spawnSync(process.execPath, [join(__dirname, 'demo-sessions.cjs')], {
@@ -51,4 +52,73 @@ test('ambiguous, local, unconfigured and sensitive requests cannot write, and EO
   assert.match(output, /This instruction cannot be sent/);
   assert.match(output, /No simulated deliveries\.\s*$/);
   assert.doesNotMatch(output, /Delivered |Instruction accepted/);
+});
+
+test('a reconnect does not transfer a grant or replay past messages to a replacement session', () => {
+  const output = run([
+    'tell session atlas on cloud to First',
+    '/replace cloud', '/reconnect', 'list sessions on cloud', 'check session atlas on cloud',
+    'tell session atlas on cloud to Second', '/swap', 'tell session atlas on lab to Third',
+    '/replace lab', '/reconnect', 'tell session atlas on lab to Fourth',
+  ]);
+  assert.match(output, /No unambiguous session names on cloud\./);
+  assert.equal(output.match(/No session named atlas on cloud\./g)?.length, 2);
+  assert.match(output, /No session named atlas on lab\./);
+  assert.deepEqual(output.split(/\r?\n/).filter(line => line.startsWith('Delivered ')), [
+    'Delivered 1 {"connector":"cloud","sessionId":"cloud/atlas-17","message":"First"}',
+    'Delivered 2 {"connector":"lab","sessionId":"lab/atlas-42","message":"Third"}',
+  ]);
+});
+
+async function pair(t) {
+  // Even the opaque ID is identical across the two independently authorized providers.
+  const cloud = backend('cloud', 'same/id', 'running');
+  const lab = backend('lab', 'same/id', 'running');
+  for (const { server } of [cloud, lab]) t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const settings = [await cloud.start(), await lab.start()];
+  return { cloud, lab, settings };
+}
+
+test('duplicate connector names or aliases fail at setup, while separate namespaces stay distinct', async t => {
+  const { cloud, lab, settings } = await pair(t);
+  const [a, b] = settings;
+  const [atlas] = a.sessions;
+  for (const invalid of [
+    [a, { ...b, name: a.name }],
+    [{ ...a, sessions: [atlas, { ...atlas, id: 'other' }] }],
+    [{ ...a, sessions: [atlas, { ...atlas, alias: 'other' }] }],
+  ]) assert.throws(() => connect(invalid), { code: 'invalid-config' });
+
+  const ask = connect(settings);
+  assert.match(await ask('tell session atlas to test'), /Local jobs are disabled/);
+  assert.equal(await ask('tell session atlas on lab to test'), 'Instruction accepted for atlas on lab.');
+  assert.deepEqual(cloud.provider.deliveries, []);
+  assert.deepEqual(lab.provider.deliveries.map(d => [d.sessionId, d.message]), [['same/id', 'test']]);
+});
+
+test('revocation or replacement after the final read refuses delivery without retry or fallback', async t => {
+  const { cloud, lab, settings } = await pair(t);
+  const { provider, row } = cloud;
+  const accept = provider.acceptIfRunning.bind(provider);
+  const attempts = [];
+  let revoke = true;
+  provider.acceptIfRunning = request => {
+    attempts.push([request.sessionId, request.message]);
+    if (revoke) provider.authorized = false;
+    else row.generation = 'replacement';
+    return accept(request);
+  };
+  const ask = connect(settings);
+  assert.equal(await ask('tell session atlas on cloud to First'), 'The connector rejected the follow-up for atlas on cloud.');
+  revoke = false;
+  provider.authorized = true;
+  assert.match(await ask('tell session atlas on cloud to Second'), /^Delivery could not be confirmed\./);
+  const reconnected = connect(settings);
+  assert.equal(await reconnected('tell session atlas on cloud to Third'), 'No session named atlas on cloud.');
+  assert.deepEqual(attempts, [['same/id', 'First'], ['same/id', 'Second']]);
+  assert.deepEqual(provider.deliveries, []);
+  assert.deepEqual(lab.provider.deliveries, []);
 });
