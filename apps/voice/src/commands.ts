@@ -8,10 +8,15 @@ export interface ControlTransport {
   listSessions?(): Promise<string>;
   sessionStatus?(session: SessionSelector): Promise<string>;
   steerSession?(requestId: string, session: SessionSelector, message: string): Promise<string>;
+  listConnectorSessions?(connector: string): Promise<string>;
+  connectorSessionStatus?(connector: string, name: string): Promise<string>;
+  steerConnectorSession?(requestId: string, connector: string, name: string, message: string): Promise<string>;
   queue(requestId: string, goal: string, project?: string): Promise<void | string | null>;
   steer?(requestId: string, message: string, task?: number, project?: string): Promise<boolean | string>;
   updates?(mode: 'digest'|'live'|'batch'|'snooze'): string;
 }
+
+const connectorUnavailable = 'Connector sessions are unavailable here.';
 
 export async function handleTranscript(payload: Uint8Array, control: ControlTransport, interrupt?: () => Promise<void>): Promise<string | null> {
   if (payload.length > 8192) return null;
@@ -28,6 +33,17 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
     }
     if (command.kind === 'ambiguous-project') return 'Choose a task number or say tell project and its name.';
     if (command.kind === 'projects') return control.projects ? await control.projects() : 'Project list unavailable.';
+    if (command.kind === 'connector-session-list') {
+      return control.listConnectorSessions ? await control.listConnectorSessions(command.connector) : connectorUnavailable;
+    }
+    if (command.kind === 'connector-session-status') {
+      return control.connectorSessionStatus ? await control.connectorSessionStatus(command.connector, command.name) : connectorUnavailable;
+    }
+    if (command.kind === 'connector-session-steer') {
+      return control.steerConnectorSession
+        ? await control.steerConnectorSession(randomUUID(), command.connector, command.name, command.message)
+        : connectorUnavailable;
+    }
     if (command.kind === 'session-start') {
       return control.createSession
         ? await control.createSession(randomUUID(), command.name, command.goal, command.project)
