@@ -38,13 +38,13 @@ jobs:
       - name: Build a disposable host with the compiled connector
         run: |
           fixture="$RUNNER_TEMP/aoe-check"
-          cp infra/check-aoe/{Dockerfile,run.cjs} "$fixture"
+          cp infra/check-aoe/{Dockerfile,run.cjs,fixture.cjs,structured.cjs} "$fixture"
           cp apps/control/dist/connectors.js "$fixture"
           mkdir "$fixture/core"
           cp packages/fleet/dist/{aoe-connector,session-connector,commands}.js "$fixture/core"
           docker build -t aoe-check:ci "$fixture"
-      - name: Read two real daemon snapshots without a network or credentials
-        timeout-minutes: 2
+      - name: Verify Fleet reads and probe upstream ACP behavior offline
+        timeout-minutes: 4
         run: |
           docker run --rm --init --network none --cap-drop ALL --security-opt no-new-privileges \
             --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=128m \

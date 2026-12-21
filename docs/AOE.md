@@ -39,7 +39,7 @@ Each read requests the [live session list](https://github.com/agent-of-empires/a
 
 An idle agent may still have unfinished work. Progress includes numeric plan counts when available. Fleet does not read terminal output, transcripts or raw plan titles. Responses exceeding 4 MiB, duplicate IDs and missing runtime cursor headers fail the read. Timeout defaults to five seconds and is configurable from 1 to 30,000 milliseconds.
 
-All rows have `canFollowUp: false`. Follow-ups fail locally without contacting AoE. Before enabling any writes, resolve ownership and authorization at submission time and verify conversation continuity. The [HTTP prompt handler](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/server/api/acp/prompt.rs) can clear an ignored marker and the [ACP connection logic](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/acp/acp_client/connection/establish.rs) can fall back to a fresh conversation if loading fails.
+All rows have `canFollowUp: false`. Follow-ups fail locally without contacting AoE.
 
 ## Verification
 
@@ -48,3 +48,22 @@ Run `pnpm exec tsc -b packages/fleet` and `node --test packages/fleet/dist/aoe-c
 The [hosted Ubuntu rehearsal](../.github/workflows/aoe-rehearsal.yml) verifies the upstream v1.30.0 Linux amd64 archive against the release SHA-256. It starts `aoe serve --core-only --foreground` in a non-root container with an empty temporary home and no external network. The upstream CLI creates two disposable terminal sessions with ordinary shells. No coding provider is installed.
 
 Fleet loads a private configuration that names only one of those IDs. The other session's title matches the spoken alias. The test checks list and progress against the intended ID, rejects lookups by title and hidden ID, and denies a follow-up. It observes the HTTP client during these Fleet operations and requires exactly two GETs to the live endpoint over the owner socket. This covers daemon compatibility for shell sessions. It does not establish provider-backed agent behavior, voice recognition, host deployment or write safety.
+
+## Structured follow-ups remain disabled
+
+A separate [CI-only probe](../infra/check-aoe/structured.cjs) in the same disposable host uses the real daemon with a [scripted ACP v1 worker](../infra/check-aoe/fixture.cjs). The probe calls the upstream Unix API directly. Fleet's connector never issues these writes. There are no provider credentials, terminal keystrokes or model calls. Only the fixture reads retained synthetic events.
+
+| Tested on v1.30.0 | Result |
+| --- | --- |
+| Target one managed child by opaque ID | Only its ACP conversation receives the prompts. |
+| Repeat the same prompt ID during a turn | AoE replays the receipt. The worker sees one delivery. |
+| Send another prompt while busy | This worker has no steering capability. AoE queues the second prompt and delivers it once after the first finishes, including when the queued request is retried. |
+| Send with `no_revive: true` after explicit stop | A fresh ID gets HTTP 409 with `no_revive`. A previously admitted ID gets a replayed HTTP 202 without restarting the worker. |
+| Use that same flag on an ignored child | AoE returns HTTP 202, clears Ignore and delivers the prompt. |
+| Explicitly restart a stopped worker | A successful `session/load` preserves the ACP conversation. A [rejected load](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/acp/acp_client/connection/establish.rs#L690-L733) creates a different ACP conversation under the same AoE ID. The daemon records `SessionContextReset` in retained history. The fixture sends nothing to the replacement. |
+
+These results characterize the pinned version. An HTTP 202 can mean queued or replayed. It does not prove the intended agent acted. The [retry contract](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/docs/api.md) retains only the newest 1,000 delivered or cleared IDs per session, plus unresolved delivery outcomes.
+
+The [HTTP prompt handler](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/server/api/acp/prompt.rs#L164-L173) accepts a retry ID and a no-revival flag. It treats the caller as an owner who may clear Ignore. The [MCP structured send path](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/server/mcp/control.rs#L693-L703) refuses ignored targets but supplies neither a retry ID nor a no-revival guard. The [plugin turn path](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/server/plugin_session_api.rs#L695-L739) permits waking a worker.
+
+None of these operations atomically requires an authorized, active, non-ignored target bound to the expected ACP conversation while deduplicating a caller-supplied ID. An earlier list check can go stale, and a later reset event cannot prevent misdelivery. Keep follow-ups disabled pending an upstream operation that checks all those conditions at admission and again before delayed delivery.
