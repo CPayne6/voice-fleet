@@ -21,7 +21,7 @@ export async function steerVoice(jobs: Pick<JobStore, 'list' | 'steer'>, notify:
   if (project !== undefined && !active.length) return 'No active task for project '+project+'. No instruction sent.';
   if (project !== undefined && active.length > 1) {
     const numbers = active.map(job => job.taskNumber).sort((a,b) => a-b);
-    return 'Project '+project+' has active tasks '+numbers.join(', ')+'. Which task number?';
+    return 'Project '+project+' has '+numbers.length+' active tasks: '+numbers.slice(0,5).join(', ')+(numbers.length > 5 ? ', and others' : '')+'. Repeat the instruction with a task number.';
   }
   if (active.length !== 1) return false;
   await jobs.steer(active[0].id, id, message);
@@ -197,8 +197,3 @@ export class VoiceRoom {
     await room?.disconnect();
   }
 }
-
-
-
-
-

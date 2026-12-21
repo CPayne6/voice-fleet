@@ -107,7 +107,9 @@ test('project steering requires one allowlisted active job and never falls back'
     assert.equal(await steer('missing'),'Unknown project. No instruction sent.');
     assert.equal(await steer('atlas'),'Instruction sent to task 1 for project atlas.');
     active.push({id:'c',taskNumber:3,status:'queued',project:'atlas'});
-    assert.equal(await steer('atlas'),'Project atlas has active tasks 1, 3. Which task number?');
+    assert.equal(await steer('atlas'),'Project atlas has 2 active tasks: 1, 3. Repeat the instruction with a task number.');
+    active.push(...[4,5,6,7,8].map(taskNumber=>({id:String(taskNumber),taskNumber,status:'running',project:'atlas'})));
+    assert.equal(await steer('atlas'),'Project atlas has 7 active tasks: 1, 3, 4, 5, 6, and others. Repeat the instruction with a task number.');
     active = active.filter(job=>job.project !== 'atlas');
     assert.equal(await steer('atlas'),'No active task for project atlas. No instruction sent.');
     assert.deepEqual(calls,['a']);
