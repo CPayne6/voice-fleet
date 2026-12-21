@@ -43,11 +43,13 @@ async function main() {
   assert.deepEqual(fs.readdirSync(process.env.HOME), []);
   assert.deepEqual(fs.readdirSync('/sys/class/net'), ['lo']);
   process.umask(0o077);
+  process.chdir(process.env.HOME);
   stage = 'verify release executable';
   const version = execFileSync('aoe', ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   assert.match(version, /\b1\.30\.0\b/);
   stage = 'start the private daemon';
-  const daemon = spawn('aoe', ['serve', '--core-only', '--foreground'], { stdio: 'ignore' });
+  const daemon = spawn('aoe', ['serve', '--core-only', '--foreground'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  daemon.stderr.on('data', diagnostic);
   try {
     await waitFor(() => {
       assert.equal(daemon.exitCode, null);
@@ -65,7 +67,7 @@ async function main() {
       const project = process.env.HOME + '/' + title;
       fs.mkdirSync(project);
       execFileSync('aoe', ['--no-autostart', 'add', project, '--title', title, '--terminal-view', '--launch'],
-        { stdio: 'ignore', timeout: 12000 });
+        { stdio: ['ignore', 'ignore', 'pipe'], timeout: 12000 });
     }
     stage = 'wait for two live shell sessions';
     const sessions = await waitFor(async () => {
@@ -114,7 +116,19 @@ async function main() {
   }
 }
 
-main().catch(() => {
+function diagnostic(data) {
+  // Never echo daemon logs or other untrusted output into a public build.
+  const text = String(data);
+  for (const phrase of ['Permission denied', 'Read-only file system', 'No such file or directory',
+    'Resource temporarily unavailable', 'Operation not permitted', 'invalid argument', 'unexpected argument',
+    'failed to bind', 'not a git repository', 'not initialized', 'not installed', 'database is locked',
+    'cannot be used with', 'panicked at', 'failed to start', 'not found', 'unsafe', 'tmux', 'trust']) {
+    if (text.toLowerCase().includes(phrase.toLowerCase())) console.log('Daemon diagnostic: ' + phrase);
+  }
+}
+
+main().catch(error => {
+  if (error.stderr) diagnostic(error.stderr);
   console.error('AoE rehearsal failed: ' + stage);
   process.exitCode = 1;
 });

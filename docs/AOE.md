@@ -1,6 +1,6 @@
 # Agent of Empires session status
 
-Fleet can read selected existing sessions from [Agent of Empires v1.30.0](https://github.com/agent-of-empires/agent-of-empires/releases/tag/v1.30.0). AoE manages the sessions, working directories, worker limits and approvals. This adapter is a server-side library. It does not register a connector automatically or start a daemon.
+Fleet can read selected existing sessions from [Agent of Empires v1.30.0](https://github.com/agent-of-empires/agent-of-empires/releases/tag/v1.30.0). AoE manages the sessions, working directories, worker limits and approvals. Control loads the read-only adapter from [private connector settings](CONNECTORS.md#private-read-only-aoe-process) at startup. Without a configuration file it stays off. Fleet never starts a daemon.
 
 ## Trusted host integration
 
@@ -43,4 +43,8 @@ All rows have `canFollowUp: false`. Follow-ups fail locally without contacting A
 
 ## Verification
 
-Run `pnpm exec tsc -b packages/fleet` and `node packages/fleet/dist/aoe-connector.test.js`. The tests use synthetic responses and, on Unix, a temporary socket with a mock HTTP server. No AoE account, real provider, deployment or phone is involved. Compatibility with a running AoE installation remains unverified.
+Run `pnpm exec tsc -b packages/fleet` and `node --test packages/fleet/dist/aoe-connector.test.js` for synthetic responses and, on Unix, a temporary mock socket.
+
+The [hosted Ubuntu rehearsal](../.github/workflows/aoe-rehearsal.yml) verifies the upstream v1.30.0 Linux amd64 archive against the release SHA-256. It starts `aoe serve --core-only --foreground` in a non-root container with an empty temporary home and no external network. The upstream CLI creates two disposable terminal sessions with ordinary shells. No coding provider is installed.
+
+Fleet loads a private configuration that names only one of those IDs. The other session's title matches the spoken alias. The test checks list and progress against the intended ID, rejects lookups by title and hidden ID, and denies a follow-up. It observes the HTTP client during these Fleet operations and requires exactly two GETs to the live endpoint over the owner socket. This covers daemon compatibility for shell sessions. It does not establish provider-backed agent behavior, voice recognition, host deployment or write safety.
