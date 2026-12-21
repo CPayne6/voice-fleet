@@ -5,6 +5,7 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { createServer } = require('node:http');
 const test = require('node:test');
 const { HttpSessionConnector } = require('../../packages/fleet/dist/session-connector');
+const { mockProvider } = require('./fixture.cjs');
 const { createAdapter } = require('./adapter.cjs');
 
 const target = '../X/+ café?#%';
@@ -14,52 +15,6 @@ const hidden = 'hidden';
 const message = 'Check the LOGIN form.\nPreserve spacing  here.';
 const input = { message, idempotencyKey: 'turn-001' };
 
-// Test double only. The synchronous block models ONE provider-owned transaction.
-// The real provider must durably commit its receipt with the exact target handoff.
-function mockProvider(grant) {
-  const rows = new Map([target, other, viewer, hidden].map(sessionId => [sessionId, {
-    accountId: grant.accountId, sessionId, generation: 'original',
-    state: 'running', ignored: false, canFollowUp: true, title: 'private pane title',
-  }]));
-  const deliveries = [];
-  const receipts = new Map();
-  return {
-    rows, deliveries, authorized: true,
-    read(scopes) {
-      // Deliberately return extra rows to test the adapter's output filtering.
-      assert.ok(scopes.every(scope => scope.grantId === grant.grantId));
-      return [...rows.values()];
-    },
-    acceptIfRunning({ accountId, grantId, sessionId, generation, message, idempotencyKey, noRevive }) {
-      const scope = grant.sessions.find(item => item.sessionId === sessionId);
-      if (!this.authorized || accountId !== grant.accountId || grantId !== grant.grantId ||
-          scope?.allowFollowUp !== true || scope.generation !== generation || noRevive !== true) {
-        return { kind: 'denied' };
-      }
-      const key = JSON.stringify([accountId, grantId, idempotencyKey]);
-      const prior = receipts.get(key);
-      if (prior) {
-        if (prior.sessionId !== sessionId || prior.message !== message || prior.generation !== generation) {
-          return { kind: 'conflict' };
-        }
-        return { ...prior, kind: 'replayed' };
-      }
-      const row = rows.get(sessionId);
-      if (!row || row.accountId !== accountId) return { kind: 'not-found' };
-      if (row.generation !== generation || row.state !== 'running' || row.ignored !== false ||
-          row.canFollowUp !== true) return { kind: 'conflict' };
-      const receipt = { sessionId, generation, message, idempotencyKey, requestId: randomUUID() };
-      deliveries.push({ sessionId, generation, message, requestId: receipt.requestId });
-      receipts.set(key, receipt);
-      if (this.loseNextReply) {
-        this.loseNextReply = false;
-        throw Error('Synthetic failure after acceptance');
-      }
-      return { ...receipt, kind: 'accepted' };
-    },
-  };
-}
-
 async function setup(t) {
   const token = randomBytes(32).toString('base64url');
   const grant = {
@@ -68,7 +23,7 @@ async function setup(t) {
       sessionId, name: 'shared', generation: 'original', allowFollowUp: sessionId !== viewer,
     })),
   };
-  const provider = mockProvider(grant);
+  const provider = mockProvider(grant, [target, other, viewer, hidden]);
   const authenticate = value => value === token ? grant : null;
   const server = createServer(createAdapter({ authenticate, provider }));
   await new Promise((resolve, reject) => {

@@ -4,6 +4,25 @@ Run independent coding tasks from a headset and hear only the updates that need 
 
 Start with the [private-only Linux trial](docs/SETUP.md#private-only-cloudflare-trial). For phone testing, review [private Android access](docs/ANDROID-PRIVATE.md). The phone uses LiveKit audio and local transcription to control a PostgreSQL job queue. Execution is opt-in. The native Android call path still needs a device build and headset test.
 
+## Try typed session commands
+
+From the repository root, install dependencies with `pnpm install --frozen-lockfile` and run `pnpm demo:sessions`. Type one transcript per line. Use sample text only because the terminal prints each accepted message verbatim as JSON.
+
+```text
+list sessions on cloud
+check session atlas on lab
+tell session atlas on lab to review the tests
+tell session atlas on cloud to check the login form
+/swap
+tell session atlas on lab to review the tests
+/log
+/quit
+```
+
+Both simulated providers have an `atlas`. Lab initially refuses the instruction while waiting. Cloud accepts it for `cloud/atlas-17`. After `/swap`, lab accepts the next instruction for `lab/atlas-42`. Compare the two entries in `/log`.
+
+This exercises the transcript parser, voice routing, connector policy and [HTTP adapter](examples/http-adapter/) on two disposable loopback ports. The providers record deliveries in memory until exit. The simulator ignores Fleet configuration, disables local jobs and uses no microphone, LiveKit connection, database or external agent.
+
 ## Local preview
 
 Run `pnpm preview` from the repository root and open http://127.0.0.1:3211/. This loopback-only review server uses an in-memory database with sample jobs. New jobs run a fixed fixture, without a provider or cloud connection. Data disappears when the server stops; press Ctrl+C to stop it. Unset `PGHOST` before starting. This preview is for local review, not production.
