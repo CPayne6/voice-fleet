@@ -32,10 +32,17 @@ function validate(env, addresses) {
   if (env.FLEET_EARLY_STT && !['0', '1'].includes(env.FLEET_EARLY_STT)) errors.push('FLEET_EARLY_STT must be 0 or 1');
   return errors;
 }
+function hostChecks({ platform = process.platform, arch = process.arch, nodeVersion = process.versions.node } = {}) {
+  const [major, minor] = nodeVersion.split('.').map(Number);
+  return [
+    { label: 'Linux x86-64 host', ok: platform === 'linux' && arch === 'x64' },
+    { label: 'Node.js 22.17 or newer', ok: typeof parseEnv === 'function' && (major > 22 || major === 22 && minor >= 17) },
+  ];
+}
 async function preflight(dir = process.cwd()) {
-  const errors = [];
-  if (process.platform !== 'linux' || process.arch !== 'x64') errors.push('Host must be Linux x64');
-  if (typeof parseEnv !== 'function') return [...errors, 'Node.js 22.17 or newer is required'];
+  const checks = hostChecks();
+  const errors = checks.filter(check => !check.ok).map(check => 'Required: ' + check.label);
+  if (!checks[1].ok) return errors;
   for (const file of ['compose.yaml', 'compose.voice.yaml', 'compose.runner.yaml']) {
     try { if (!fs.statSync(path.join(dir, file)).isFile()) throw Error(); } catch { errors.push(`Missing ${file}`); }
   }
@@ -64,7 +71,7 @@ async function preflight(dir = process.cwd()) {
   }
   return errors;
 }
-module.exports = { preflight, validate, EXPECTED_MODEL };
+module.exports = { hostChecks, preflight, validate, EXPECTED_MODEL };
 if (require.main === module) {
   if (process.argv.slice(2).includes('--help')) { console.log('Usage: node preflight.cjs\nRun from the extracted Linux bundle directory. Read-only; does not start services.'); }
   else if (process.argv.length !== 2) { console.error('Unknown arguments; use --help'); process.exitCode = 2; }
