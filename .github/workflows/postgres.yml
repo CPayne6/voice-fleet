@@ -36,6 +36,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: node infra/check-postgres/run.cjs
+      - run: node infra/check-postgres/sessions.cjs
       - name: Verify PostgreSQL backup and restore
         env:
           CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}

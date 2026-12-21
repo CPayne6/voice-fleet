@@ -1,16 +1,44 @@
-﻿import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { asc, desc, eq } from 'drizzle-orm';
 import type { Provider } from './runner';
 import { orm } from './orm';
-import { jobs, events } from './schema';
+import { jobs, events, sessions } from './schema';
 
-export interface Job { taskNumber: number; id: string; goal: string; status: string; createdAt: string; project: string | null; agentProvider?: Provider | null }
+export interface Job {
+  taskNumber: number;
+  id: string;
+  goal: string;
+  status: string;
+  createdAt: string;
+  project: string | null;
+  agentProvider?: Provider | null;
+  sessionNumber?: number;
+  sessionName?: string;
+}
+export interface Session {
+  id: string;
+  sessionNumber: number;
+  name: string;
+  project: string | null;
+  parentSessionId: string | null;
+  taskNumber: number;
+  status: string;
+}
 export interface WorkerEvidence { provider: 'fixture' | 'claude' | 'codex'; elapsedMs: number; checks: string[]; changes: 'discarded' | 'retained' | 'none'; outcome: 'completed' | 'failed' }
 export interface JobEvent { sequence: string; kind: string; createdAt: string; detail?: string; evidence?: WorkerEvidence }
 type Database = { query(sql: string, params?: any[]): Promise<{ rows: any[] }> };
 
 function job(row: any): Job {
-  return { taskNumber: row.task_number, id: row.id, goal: row.goal, status: row.status, project: row.project ?? null, agentProvider: row.agent_provider ?? null, createdAt: new Date(row.created_at).toISOString() };
+  return {
+    taskNumber: row.task_number, id: row.id, goal: row.goal, status: row.status,
+    project: row.project ?? null, agentProvider: row.agent_provider ?? null,
+    createdAt: new Date(row.created_at).toISOString(),
+    ...(row.session_number == null ? {} : { sessionNumber: row.session_number, sessionName: row.session_name }),
+  };
+}
+
+function constraint(error: unknown) {
+  return error instanceof Error && 'constraint' in error ? error.constraint : undefined;
 }
 
 // This is an intent safeguard, not an authorization or execution security boundary.
@@ -32,42 +60,96 @@ export class JobStore {
   }
 
   async list(): Promise<Job[]> {
-    const rows = await orm(this.db).select({ id: jobs.id, goal: jobs.goal, status: jobs.status, createdAt: jobs.createdAt, project: jobs.project, agentProvider: jobs.agentProvider, taskNumber: jobs.taskNumber }).from(jobs).orderBy(desc(jobs.createdAt), desc(jobs.id));
-    return rows.map(row => ({ ...row, createdAt: new Date(row.createdAt).toISOString() }));
+    const rows = await orm(this.db).select({
+      id: jobs.id, goal: jobs.goal, status: jobs.status, createdAt: jobs.createdAt,
+      project: jobs.project, agentProvider: jobs.agentProvider, taskNumber: jobs.taskNumber,
+      sessionNumber: sessions.sessionNumber, sessionName: sessions.name,
+    }).from(jobs).leftJoin(sessions, eq(jobs.sessionId, sessions.id)).orderBy(desc(jobs.createdAt), desc(jobs.id));
+    return rows.map(({ sessionNumber, sessionName, ...row }) => ({
+      ...row, createdAt: new Date(row.createdAt).toISOString(),
+      ...(sessionNumber == null || sessionName == null ? {} : { sessionNumber, sessionName }),
+    }));
+  }
+
+  async listSessions(): Promise<Session[]> {
+    const result = await this.db.query(`
+      SELECT s.id, s.session_number AS "sessionNumber", s.name, s.project,
+        s.parent_session_id AS "parentSessionId", latest.task_number AS "taskNumber", latest.status
+      FROM operations.sessions s
+      JOIN LATERAL (
+        SELECT j.task_number, j.status FROM operations.jobs j
+        WHERE j.session_id = s.id ORDER BY j.task_number DESC LIMIT 1
+      ) latest ON true
+      ORDER BY s.session_number DESC`);
+    return result.rows;
   }
 
   async create(requestId: string, goal: string, project?: string): Promise<Job> {
+    return this.insertJob(requestId, goal, project ?? null, null, null);
+  }
+
+  async createSession(requestId: string, name: string, goal: string, project?: string, parentSessionId?: string): Promise<Job> {
+    if (name.length > 32 || name.trim() !== name || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name)) {
+      throw new BadRequestException('Use a lowercase session name of up to 32 letters, digits or hyphens');
+    }
+    if (parentSessionId !== undefined && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(parentSessionId)) {
+      throw new BadRequestException('Invalid parent session ID');
+    }
+    return this.insertJob(requestId, goal, project ?? null, name, parentSessionId?.toLowerCase() ?? null);
+  }
+
+  private async insertJob(requestId: string, goal: string, project: string | null, name: string | null, parentSessionId: string | null): Promise<Job> {
     const operation = destructiveIntent(goal);
-    const result = await this.db.query(`
-      WITH inserted AS (
-        INSERT INTO operations.jobs(request_id, goal, project, status) VALUES ($1, $2, $3, CASE WHEN $4::text IS NULL THEN 'queued' ELSE 'waiting' END)
-        ON CONFLICT (request_id) DO NOTHING
-        RETURNING id, goal, status, created_at, project, agent_provider, task_number
-      ), approval AS (
-        INSERT INTO operations.approvals(job_id, operation, expires_at)
-        SELECT id, $4::text, now() + interval '15 minutes' FROM inserted WHERE $4::text IS NOT NULL RETURNING *
-      ), event AS (
-        INSERT INTO operations.events(job_id, kind, payload)
-        SELECT id, 'queued', '{}'::jsonb FROM inserted WHERE $4::text IS NULL
-        UNION ALL SELECT job_id, 'approval', jsonb_build_object('approvalId', id, 'operation', operation) FROM approval
-      )
-      SELECT * FROM inserted`, [requestId, goal, project ?? null, operation]);
-    if (result.rows.length) return job(result.rows[0]);
-    const existing = await this.db.query('SELECT id, goal, status, created_at, project, agent_provider, task_number FROM operations.jobs WHERE request_id = $1', [requestId]);
-    if (!existing.rows.length || existing.rows[0].goal !== goal || existing.rows[0].project !== (project ?? null)) throw new ConflictException('Conflicting request ID');
-    return job(existing.rows[0]);
+    try {
+      const result = await this.db.query(`
+        WITH named AS (
+          INSERT INTO operations.sessions(name, project, parent_session_id)
+          SELECT $5::text, $3::text, $6::uuid WHERE $5::text IS NOT NULL
+          RETURNING id, session_number, name
+        ), inserted AS (
+          INSERT INTO operations.jobs(request_id, goal, project, status, session_id)
+          VALUES ($1, $2, $3, CASE WHEN $4::text IS NULL THEN 'queued' ELSE 'waiting' END, (SELECT id FROM named))
+          RETURNING id, goal, status, created_at, project, agent_provider, task_number, session_id
+        ), approval AS (
+          INSERT INTO operations.approvals(job_id, operation, expires_at)
+          SELECT id, $4::text, now() + interval '15 minutes' FROM inserted WHERE $4::text IS NOT NULL RETURNING *
+        ), event AS (
+          INSERT INTO operations.events(job_id, kind, payload)
+          SELECT id, 'queued', '{}'::jsonb FROM inserted WHERE $4::text IS NULL
+          UNION ALL SELECT job_id, 'approval', jsonb_build_object('approvalId', id, 'operation', operation) FROM approval
+        )
+        SELECT j.*, s.session_number, s.name AS session_name FROM inserted j LEFT JOIN named s ON s.id = j.session_id`,
+      [requestId, goal, project, operation, name, parentSessionId]);
+      return job(result.rows[0]);
+    } catch (error) {
+      const key = constraint(error);
+      if (key === 'sessions_parent_session_id_fkey') throw new NotFoundException('Parent session not found');
+      if (key !== 'jobs_request_id_key' && key !== 'sessions_name_key' && key !== 'fleet_saved_session_limit') throw error;
+      // After the failed statement rolls back, a fresh snapshot can see the
+      // submission that won a concurrent unique-constraint race.
+      const { rows: [existing] } = await this.db.query(`
+        SELECT j.*, s.session_number, s.name AS session_name, s.parent_session_id
+        FROM operations.jobs j LEFT JOIN operations.sessions s ON s.id = j.session_id WHERE j.request_id = $1`, [requestId]);
+      if (existing) {
+        if (existing.goal === goal && existing.project === project && existing.session_name === name &&
+            existing.parent_session_id === parentSessionId) return job(existing);
+        throw new ConflictException('Conflicting request ID');
+      }
+      throw new ConflictException(key === 'fleet_saved_session_limit' ? 'Saved session limit reached' : 'Session name is already in use');
+    }
   }
 
   async cancel(id: string): Promise<Job> {
     const result = await this.db.query(`
       WITH updated AS (
         UPDATE operations.jobs SET status = 'cancelled' WHERE id = $1 AND status = 'queued'
-        RETURNING id, goal, status, created_at, project, agent_provider, task_number
+        RETURNING id, goal, status, created_at, project, agent_provider, task_number, session_id
       ), event AS (
         INSERT INTO operations.events(job_id, kind)
         SELECT id, 'cancelled' FROM updated
       )
-      SELECT * FROM updated`, [id]);
+      SELECT j.*, s.session_number, s.name AS session_name
+      FROM updated j LEFT JOIN operations.sessions s ON s.id = j.session_id`, [id]);
     if (result.rows.length) return job(result.rows[0]);
     const existing = await this.db.query('SELECT id FROM operations.jobs WHERE id = $1', [id]);
     if (!existing.rows.length) throw new NotFoundException('Job not found');
@@ -76,19 +158,26 @@ export class JobStore {
 
   async claim(leaseSeconds: number, provider: Provider): Promise<(Job & { leaseId: string }) | null> {
     if (!Number.isFinite(leaseSeconds) || leaseSeconds <= 0) throw new RangeError('Lease duration must be positive');
-    const result = await this.db.query(`
-      WITH candidate AS (
-        SELECT id FROM operations.jobs WHERE status = 'queued'
-        ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
-      ), updated AS (
-        UPDATE operations.jobs SET status = 'running', agent_provider = $2, lease_id = gen_random_uuid(),
-          lease_expires_at = now() + $1 * interval '1 second'
-        WHERE id IN (SELECT id FROM candidate)
-        RETURNING id, goal, status, created_at, project, agent_provider, task_number, lease_id
-      ), event AS (
-        INSERT INTO operations.events(job_id, kind) SELECT id, 'running' FROM updated
-      ) SELECT * FROM updated`, [leaseSeconds, provider]);
-    return result.rows.length ? { ...job(result.rows[0]), leaseId: result.rows[0].lease_id } : null;
+    try {
+      const { rows: [claimed] } = await this.db.query(`
+        WITH candidate AS (
+          SELECT id FROM operations.jobs WHERE status = 'queued'
+          AND (SELECT running_jobs < 10 FROM operations.session_limits WHERE singleton)
+          ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
+        ), updated AS (
+          UPDATE operations.jobs SET status = 'running', agent_provider = $2, lease_id = gen_random_uuid(),
+            lease_expires_at = now() + $1 * interval '1 second'
+          WHERE id IN (SELECT id FROM candidate)
+          RETURNING id, goal, status, created_at, project, agent_provider, task_number, lease_id, session_id
+        ), event AS (
+          INSERT INTO operations.events(job_id, kind) SELECT id, 'running' FROM updated
+        ) SELECT j.*, s.session_number, s.name AS session_name
+          FROM updated j LEFT JOIN operations.sessions s ON s.id = j.session_id`, [leaseSeconds, provider]);
+      return claimed ? { ...job(claimed), leaseId: claimed.lease_id } : null;
+    } catch (error) {
+      if (constraint(error) === 'fleet_running_job_limit') return null;
+      throw error;
+    }
   }
 
   async steer(id: string, requestId: string, message: string): Promise<void> {

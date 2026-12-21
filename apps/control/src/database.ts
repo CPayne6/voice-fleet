@@ -52,6 +52,69 @@ const migrations = [`
 `, `
   ALTER TABLE operations.jobs ADD COLUMN agent_provider text
     CONSTRAINT jobs_agent_provider_check CHECK (agent_provider IN ('fixture','claude','codex'));
+`, `
+  CREATE TABLE operations.sessions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_number integer GENERATED ALWAYS AS IDENTITY NOT NULL UNIQUE,
+    name text NOT NULL UNIQUE CHECK (length(name) <= 32 AND name ~ '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'),
+    project text,
+    parent_session_id uuid REFERENCES operations.sessions(id)
+  );
+  ALTER TABLE operations.jobs ADD COLUMN session_id uuid REFERENCES operations.sessions(id);
+  CREATE INDEX jobs_session_history ON operations.jobs(session_id, task_number DESC);
+  CREATE UNIQUE INDEX jobs_one_active_session_turn ON operations.jobs(session_id)
+    WHERE session_id IS NOT NULL AND status IN ('queued','running','waiting','verifying','publishing');
+
+  CREATE TABLE operations.session_limits (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    running_jobs integer NOT NULL CHECK (running_jobs >= 0),
+    saved_sessions integer NOT NULL CHECK (saved_sessions >= 0)
+  );
+  INSERT INTO operations.session_limits(singleton, running_jobs, saved_sessions)
+    SELECT true, count(*)::integer, 0 FROM operations.jobs
+    WHERE status = 'running';
+
+  -- The conditional row update is rechecked after concurrent writers commit.
+  -- Counting jobs inside an INSERT snapshot would miss concurrent admissions.
+  CREATE FUNCTION operations.account_running_job() RETURNS trigger LANGUAGE plpgsql AS $account$
+  DECLARE
+    delta integer := 0;
+  BEGIN
+    IF TG_OP <> 'INSERT' AND OLD.status = 'running' THEN
+      delta := delta - 1;
+    END IF;
+    IF TG_OP <> 'DELETE' AND NEW.status = 'running' THEN
+      delta := delta + 1;
+    END IF;
+    IF delta <> 0 THEN
+      UPDATE operations.session_limits SET running_jobs = running_jobs + delta
+        WHERE singleton AND (delta < 0 OR running_jobs < 10);
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Running job limit reached' USING ERRCODE = '23514', CONSTRAINT = 'fleet_running_job_limit';
+      END IF;
+    END IF;
+    RETURN NULL;
+  END
+  $account$;
+  CREATE TRIGGER jobs_account_running AFTER INSERT OR UPDATE OF status OR DELETE ON operations.jobs
+    FOR EACH ROW EXECUTE FUNCTION operations.account_running_job();
+
+  CREATE FUNCTION operations.account_saved_session() RETURNS trigger LANGUAGE plpgsql AS $account$
+  BEGIN
+    IF TG_OP = 'INSERT' THEN
+      UPDATE operations.session_limits SET saved_sessions = saved_sessions + 1
+        WHERE singleton AND saved_sessions < 1000;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Saved session limit reached' USING ERRCODE = '23514', CONSTRAINT = 'fleet_saved_session_limit';
+      END IF;
+    ELSE
+      UPDATE operations.session_limits SET saved_sessions = saved_sessions - 1 WHERE singleton;
+    END IF;
+    RETURN NULL;
+  END
+  $account$;
+  CREATE TRIGGER sessions_account_saved AFTER INSERT OR DELETE ON operations.sessions
+    FOR EACH ROW EXECUTE FUNCTION operations.account_saved_session();
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */
