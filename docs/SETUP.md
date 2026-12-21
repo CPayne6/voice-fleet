@@ -4,7 +4,7 @@
 
 1. Obtain the `voice-fleet-android-arm64` APK artifact and the matching checksum from the manually run **Standalone Android phone** workflow. Obtain `fleet-linux-amd64` and its checksum from a successful main build. Verify each checksum before installing or extracting.
 2. On the Linux host, follow **Direct installation** below to configure Access, the tunnel, private media routing and the speech model. Start the core services, then configure the separate runner if coding jobs are needed.
-3. Install the APK, connect the phone to the private WARP route, enter the protected HTTPS app origin and sign in. Follow the [Android guide](ANDROID.md) for headset permissions and device checks. The complete deployment and hardware path remains unverified.
+3. Install the APK and follow the [Android cellular checks](#android-cellular-checks). Follow the [Android guide](ANDROID.md) for headset permissions and device checks. The complete deployment and hardware path remains unverified.
 
 ## Direct installation without GitHub
 
@@ -48,7 +48,7 @@ This path uses Docker Compose, Cloudflare Access and Tunnel, and a private WARP 
    WHISPER_MODEL_DIR=/absolute/path/to/models
    ```
 
-4. Configure a WARP private route to the server LAN address. Permit TCP 7881 and UDP 7882 only from trusted LAN and WARP clients; do not expose media ports to the public internet. Restrict LAN signaling port 7880 too. Tunnel carries signaling, not WebRTC media. Then run:
+4. Start the stack and check local health.
 
    ```sh
    docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml config --quiet
@@ -58,9 +58,29 @@ This path uses Docker Compose, Cloudflare Access and Tunnel, and a private WARP 
 
    Confirm an unauthenticated request to the dashboard and `/api/jobs` is rejected, then sign in through Access. Check container logs if the health check or voice connection fails. Whisper listens on control's loopback interface; its inference endpoint is not published.
 
-5. Install the [standalone Android APK](NATIVE.md), connect WARP, enter the protected app origin, sign in, then tap Headset to start a call. Say "Fleet, check status". Use the notification to end the call.
+5. Install the [standalone Android APK](NATIVE.md) and complete the [Android cellular checks](#android-cellular-checks).
 
 6. To process jobs on Linux, follow [runner setup](RUNNER.md). Start with fixture mode on a disposable queue. Provider execution requires a repository, worker image and gateway. These have not been tested live.
+
+
+## Cloudflare Access, Tunnel and private media
+
+### Public hostnames
+
+- Create a self-hosted Access application for the full dashboard hostname, for example `fleet.example.com`. Allow only your account. Set `CF_ACCESS_TEAM` to the team slug, `CF_ACCESS_AUD` to this application's audience tag, and `CF_ACCESS_OWNER` to the allowed email. The phone signs in on this hostname and uses its Access cookie when it calls `POST /api/voice/token`. [Cloudflare Access setup](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
+- In a remotely managed tunnel, publish `fleet.example.com` to `http://control:3210` and `voice.example.com` to `http://livekit:7880`. These origins assume the bundled `tunnel` service is on the Compose network. A connector running directly on the same host uses `http://127.0.0.1:3210` for control and `http://<FLEET_LAN_IP>:7880` for signaling. Set `LIVEKIT_URL=wss://voice.example.com` and ensure proxied WebSockets are enabled. The public voice hostname accepts signaling connections. LiveKit authenticates room joins with the short-lived room token issued by control. Keep Access login redirects, service-token requirements and interactive challenges off the voice signaling route. The SDK connects with the LiveKit token and supplies no Cloudflare Access credentials. Scope wildcard Access policies to keep the app hostname protected and the voice handshake free of redirects. [Cloudflare Tunnel FAQ](https://developers.cloudflare.com/cloudflare-one/faq/cloudflare-tunnels-faq/) · [LiveKit token grants](https://docs.livekit.io/frontends/reference/tokens-grants/)
+- Set `COMPOSE_PROFILES=tunnel` and store `TUNNEL_TOKEN` and the LiveKit API key and secret in the server's private `.env` with mode 600. Keep them out of repositories, APK settings, logs and screenshots. Rotate an exposed connector token and disconnect existing replicas as Cloudflare directs. [Tunnel token handling](https://developers.cloudflare.com/tunnel/reference/tunnel-tokens/)
+
+### Private media route
+
+- Use a stable server LAN IPv4 address for `FLEET_LAN_IP`. Compose binds the LiveKit ports and advertises that address to clients. Add a private CIDR route for that exact address as a `/32` through the tunnel that can reach it. Enroll Android's Cloudflare One Client (WARP) in your Zero Trust organization and assign a Traffic and DNS profile. Enable Gateway's TCP and UDP proxies. In Split Tunnels Include mode, include the `/32`. In Exclude mode, keep the destination out of the exclusions, including any covering private address range. Narrow any covering exclusion so other private addresses stay excluded, or use a dedicated Include profile. Check that the phone receives the intended profile and virtual network if you use multiple virtual networks. [Cloudflare IP/CIDR setup](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/private-net/cloudflared/connect-cidr/) · [Split Tunnels](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/route-traffic/split-tunnels/)
+- Limit Gateway access to the enrolled user or device, the server `/32`, and TCP **7881** and UDP **7882**. Allow those media ports only from the intended connector and any explicitly trusted LAN clients in effective host and Docker firewall rules. Private traffic can arrive with the connector's source address, so enforce user or device restrictions in Gateway. Keep TCP **7880** restricted to the internal signaling path and any intentional trusted LAN use. Leave WAN port forwarding off for all three ports. The public hostname handles WebSocket signaling. The separate private route handles WebRTC media. [Cloudflare private connector behavior](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/private-net/cloudflared/) · [LiveKit ports](https://docs.livekit.io/transport/self-hosting/ports-firewall/)
+
+### Android cellular checks
+
+1. Turn off Wi-Fi and connect the enrolled WARP profile over cellular. In a signed-out browser, confirm the app hostname prompts for Access login or denies the request, including `/api/jobs`. Then open the Android app, enter the trusted app HTTPS origin and sign in there. Verify the configured identity provider can complete login in the app WebView.
+2. Follow the [Android headset steps](ANDROID.md). Wait for “Voice Fleet connected,” say “Fleet, check status,” listen for the reply, and end the session from the notification. This exercises audio and the return path over cellular. If you need to confirm UDP use separately, check Gateway Network logs for allowed UDP 7882 traffic or inspect the selected ICE transport. A successful call can also use TCP fallback.
+3. For a sign-in prompt or token request rejection, reauthenticate on the app hostname and check the Access audience and owner email. For a signaling failure, check the voice hostname's DNS, TLS, tunnel origin, WebSocket upgrade and unexpected redirects. If the dashboard and signaling work but the call fails or has no audio, verify the advertised LAN IP, WARP profile and IP route, Gateway TCP/UDP decisions, and host bindings. If cellular works but remote Wi-Fi does not, check for overlapping LAN prefixes. If the app says the voice agent is unavailable, check the [installed Linux stack](#check-the-installed-linux-stack) for internal LiveKit and Whisper readiness. [Cloudflare private network troubleshooting](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/troubleshoot-tunnels/private-networks/)
 
 ## Check the installed Linux stack
 

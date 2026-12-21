@@ -70,8 +70,4 @@ To roll back, set `FLEET_TAG=<full commit SHA>` in `.env` and run the same updat
 
 ## Cloudflare Tunnel
 
-1. Before production startup, protect the entire hostname (for example `fleet.example.com`) with a [Cloudflare Access application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/) allowing only your account. Copy its team slug, audience tag and your email into the server settings above. NestJS uses jose 6 and [Cloudflare's JWT validation guidance](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) to verify identity at the origin. Only the health check is anonymous.
-2. Create a [remotely managed tunnel](https://developers.cloudflare.com/tunnel/get-started/). Add `COMPOSE_PROFILES=tunnel` and `TUNNEL_TOKEN=<connector token>` to the server's existing `.env`. Keep it private with `chmod 600 .env`. Run `docker compose up -d --wait`.
-3. Route the protected hostname to `http://control:3210` inside Compose. Check that a private browser prompts for authentication before showing the dashboard or `/demo`. If you already run cloudflared directly on this host, skip step 2 and route to `http://127.0.0.1:3210`.
-
-
+Follow the [Cloudflare Access, Tunnel and private media checklist](docs/SETUP.md#cloudflare-access-tunnel-and-private-media) for dashboard sign-in, LiveKit signaling, and Android cellular tests.
