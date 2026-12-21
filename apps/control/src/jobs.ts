@@ -42,7 +42,7 @@ function constraint(error: unknown) {
 }
 
 // This is an intent safeguard, not an authorization or execution security boundary.
-function destructiveIntent(text: string): string | null {
+export function destructiveIntent(text: string): string | null {
   if (/\b(?:force[\s-]*push|push\s+(?:--force(?:-with-lease)?|-f)\b|push\b[^\n]{0,80}--force)/i.test(text)) return 'Force-push repository changes';
   if (/\b(?:delete|remove|destroy|erase)\b[^\n]{0,80}\b(?:repository|repositories|repo)\b/i.test(text)) return 'Delete a repository';
   if (/\b(?:drop|delete|destroy|erase)\b[^\n]{0,80}\b(?:database|db)\b/i.test(text)) return 'Delete or drop a database';

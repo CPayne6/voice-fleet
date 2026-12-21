@@ -28,6 +28,12 @@ Say “list sessions” to hear up to five sessions and their current task statu
 
 A task that requires approval waits for a decision in the interface. Use the native headset call or the dashboard's **Join voice** control for named session commands.
 
+## External sessions
+
+When your server operator has configured a connector, use its alias in every command. For a connector named **cloud**, say “Fleet, list sessions on cloud,” “Fleet, check session Atlas on cloud,” or “Fleet, tell session Atlas on cloud to check the mobile layout.” Use the session alias assigned by the operator. A session with the same name on another connector is separate.
+
+Follow-ups require a running session and permission on that connector. If the phone says delivery could not be confirmed, check the external session before repeating the instruction. Connector replies describe status and omit external logs and provider messages.
+
 ## Headset sounds
 
 The short sounds option is on by default. A single tone acknowledges a local send tap. Wait for the spoken reply to confirm server acceptance. A double tone signals an observed worker start when speech is idle and live updates are enabled. An incoming announcement can play a cue with a 300 ms lead-in. Direct command replies skip this delay. Turn sounds off in **Headset** before starting a call. The app uses call audio and does not change system volume.
