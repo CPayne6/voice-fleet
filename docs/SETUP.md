@@ -76,6 +76,12 @@ The default checks Compose service state, PostgreSQL health, the local control e
 
 A failed check exits with status 1 and prints only check labels and results. The check starts no services, submits no jobs, joins no calls and makes no provider requests. Public Access, tunnel routing, client media routing and live provider authentication require separate verification.
 
+## Rehearse the Linux bundle in GitHub Actions
+
+Run **Linux bundle rehearsal** from GitHub Actions to build the Linux archive from the selected ref, verify its checksum and install it on a disposable Ubuntu runner. The workflow downloads and verifies the production Whisper model, checks the running Compose stack and confirms that anonymous dashboard and jobs requests are denied. The containers and database volume are removed at the end of the run.
+
+The rehearsal uses generated local settings with the tunnel disabled. It covers the core installation through the local readiness check. Access sign-in, the private phone route and the optional job runner require separate verification.
+
 ## Coordinated registry updates
 
 Use this only with the packaged systemd unit, a running production stack and a trusted GHCR image. Protect the install directory from writes by the runner account. The deployment account needs registry read access, Docker, Node, curl, flock and permission to manage the runner service. Back up PostgreSQL before enabling automatic migrations.

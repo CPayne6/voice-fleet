@@ -1,0 +1,87 @@
+name: Linux bundle rehearsal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/linux-rehearsal.yml
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: fleet-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_PROFILES: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Package and verify Linux bundle
+        run: |
+          bash infra/host/package.sh
+          sha256sum --check fleet-linux-amd64.tar.gz.sha256
+          install -m 700 -d "$RUNNER_TEMP/fleet-rehearsal"
+          tar -xzf fleet-linux-amd64.tar.gz -C "$RUNNER_TEMP/fleet-rehearsal"
+      - name: Initialize disposable settings
+        run: |
+          cd "$RUNNER_TEMP/fleet-rehearsal"
+          bash infra/host/install.sh
+          test "$(stat -c '%a' .env)" = 600
+
+          # Route lookup selects the guest IPv4 without contacting the documentation address.
+          lan_ip=$(ip -4 route get 192.0.2.1 | awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}')
+          test -n "$lan_ip"
+          sed -i \
+            -e '/^COMPOSE_PROFILES=/d' \
+            -e '/^TUNNEL_TOKEN=/d' \
+            -e 's/^CF_ACCESS_TEAM=$/CF_ACCESS_TEAM=rehearsal/' \
+            -e 's/^CF_ACCESS_AUD=$/CF_ACCESS_AUD=rehearsal/' \
+            -e 's/^CF_ACCESS_OWNER=$/CF_ACCESS_OWNER=rehearsal@example.invalid/' \
+            -e 's|^LIVEKIT_URL=$|LIVEKIT_URL=wss://voice.example.invalid|' \
+            -e "s/^FLEET_LAN_IP=$/FLEET_LAN_IP=$lan_ip/" \
+            .env
+          test "$(stat -c '%a' .env)" = 600
+      - name: Install the extracted bundle with the verified speech model
+        run: |
+          cd "$RUNNER_TEMP/fleet-rehearsal"
+          if ! bash infra/host/install.sh --download-model > install-output.txt 2>&1; then
+            echo 'Bundle installation failed. Reporting only service state.'
+            docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml \
+              ps --all --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null || true
+            exit 1
+          fi
+      - name: Verify installed services and unauthenticated access
+        run: |
+          cd "$RUNNER_TEMP/fleet-rehearsal"
+          node infra/host/readiness.cjs
+          for endpoint in / /api/jobs; do
+            status=$(curl --max-time 5 --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              "http://127.0.0.1:3210$endpoint")
+            case "$status" in
+              401|403) ;;
+              *) echo "Expected anonymous access denial for $endpoint, got HTTP $status"; exit 1 ;;
+            esac
+          done
+      - name: Remove the disposable stack and its database volume
+        if: always()
+        run: |
+          directory="$RUNNER_TEMP/fleet-rehearsal"
+          if [ -f "$directory/.env" ]; then
+            cd "$directory"
+            if ! docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml \
+              down --volumes --remove-orphans >/dev/null 2>&1; then
+              echo 'Compose cleanup failed. GitHub discards the hosted runner.'
+              exit 1
+            fi
+          fi
