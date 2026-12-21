@@ -28,6 +28,25 @@ For a static site, set the project's `check` to `["node","/opt/fleet/browser.cjs
 
 The check serves local assets to Playwright through request interception. It requires the specified selector to become visible at 390Ã—844 and 1280Ã—900, checks horizontal overflow, page exceptions, missing local assets and console errors, and captures each viewport in temporary container storage. Screenshots disappear with the container. This tests a static entry page. Apps requiring a running API or specific interactions need a project test suite. A passing check does not establish visual correctness.
 
+### Tested Chromium worker artifact
+
+[Linux CI run 50869290464](https://github.com/CPayne6/voice-fleet/actions/runs/50869290464) at `3767e31` used `claude_version=2.1.139`, `codex_version=0.114.0` and `browser=true`. Chromium passed the static page check. Both coding clients created and corrected a file through a scripted gateway. The container runner returned corrected patches with passing repository checks. The downloaded archive checksum and image ID file matched the workflow log. Live provider credentials, model behavior and home-server execution remain unverified.
+
+[Codex 0.179.0 failed](https://github.com/CPayne6/voice-fleet/actions/runs/50868370084) on the first file edit in both Linux Docker tests. The cause remains unresolved. Treat the older version as a diagnostic candidate only. Review it before production use and keep sandbox restrictions and test gates enabled when evaluating alternatives.
+
+Download the `fleet-worker-image` artifact from the trusted run to the runner host. It contains `worker-image.tar`, `worker-image.tar.sha256` and `worker-image.id`. Before loading it, compare the checksum and image ID files with the trusted workflow log. In that directory, use the same rootless Docker daemon and account that will run jobs (substitute the actual UID):
+
+```sh
+export DOCKER_HOST=unix:///run/user/1001/docker.sock
+sha256sum -c worker-image.tar.sha256 || exit 1
+docker load -i worker-image.tar || exit 1
+IMAGE_ID=$(docker image inspect --format '{{.Id}}' fleet-worker:ci) || exit 1
+test "$IMAGE_ID" = "$(cat worker-image.id)" || { echo 'Image ID mismatch'; exit 1; }
+printf '%s\n' "$IMAGE_ID"
+```
+
+Use the resulting full local ID in the runner generator below. Artifacts expire after three days. To build another candidate, dispatch **Build worker image** with the inputs above and verify its own checksum and ID. Base images and dependencies can change between runs.
+
 ### Build the worker directly on Linux
 
 Skip this step if loading a CI image. In the extracted release, use the same rootless Docker daemon as the gateway. Set CLAUDE_VERSION and CODEX_VERSION to the exact npm versions you intend to install. Both are required even when only one provider is enabled. In Bash:
