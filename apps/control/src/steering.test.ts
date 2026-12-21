@@ -13,7 +13,7 @@ test('instructions persist idempotently and guard completion', async () => {
     await jobs.steer(job.id, 'one', 'First');
     await jobs.steer(job.id, 'one', 'First');
     await assert.rejects(jobs.steer(job.id, 'one', 'Different'));
-    const lease = (await jobs.claim(60))!;
+    const lease = (await jobs.claim(60, 'fixture'))!;
     const first = await jobs.instructions(job.id, '0');
     assert.deepEqual(first.map(x => x.message), ['First']);
     await jobs.steer(job.id, 'two', 'Second');

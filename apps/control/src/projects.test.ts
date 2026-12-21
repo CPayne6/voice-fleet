@@ -15,7 +15,7 @@ test('project round trip and idempotency', async () => {
     await assert.rejects(jobs.create('project-test', 'Check', 'Other'));
     await assert.rejects(jobs.create('project-test', 'Check'));
     assert.equal((await jobs.list())[0].project, 'Website');
-    assert.equal((await jobs.claim(60))?.project, 'Website');
+    assert.equal((await jobs.claim(60, 'codex'))?.project, 'Website');
     const plain = await jobs.create('no-project', 'Plain');
     assert.equal(plain.project, null);
     assert.equal((await jobs.cancel(plain.id)).project, null);

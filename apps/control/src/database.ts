@@ -49,6 +49,9 @@ const migrations = [`
     slots integer NOT NULL CHECK (slots BETWEEN 1 AND 4),
     seen_at timestamptz NOT NULL DEFAULT now()
   );
+`, `
+  ALTER TABLE operations.jobs ADD COLUMN agent_provider text
+    CONSTRAINT jobs_agent_provider_check CHECK (agent_provider IN ('fixture','claude','codex'));
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */

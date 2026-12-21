@@ -15,7 +15,7 @@ export function workerMode(): Mode {
 export async function runNext(store: JobStore, provider: Provider, notify: () => void,
   signal: AbortSignal, open = openSession) {
   if (signal.aborted) return;
-  const job = await store.claim(660);
+  const job = await store.claim(660, provider);
   if (!job) return;
   notify();
   const deadline = AbortSignal.timeout(600_000);
