@@ -111,10 +111,19 @@ function scoped(connector: SessionConnector, byId: ReadonlyMap<string, SessionSc
 /** Read only operator-controlled settings. An unset path leaves connectors disabled. */
 export function loadConnectors(): ReadonlyMap<string, SessionConnector> {
   const file = process.env.FLEET_CONNECTORS_FILE;
-  const result = new Map<string, SessionConnector>();
-  if (file === undefined) return result;
+  if (file === undefined) return new Map();
   try {
-    const { connectors } = settings(readPrivateConfig(file), ['connectors']);
+    return connectorsFromSettings(readPrivateConfig(file));
+  } catch {
+    invalidConfig();
+  }
+}
+
+/** Trusted server input only. The CLI simulation supplies ephemeral loopback fixtures here. */
+export function connectorsFromSettings(input: unknown): ReadonlyMap<string, SessionConnector> {
+  const result = new Map<string, SessionConnector>();
+  try {
+    const { connectors } = settings(input, ['connectors']);
     if (!Array.isArray(connectors)) invalidConfig();
     for (const entry of connectors) {
       const config = settings(entry, [
