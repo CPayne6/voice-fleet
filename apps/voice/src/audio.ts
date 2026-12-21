@@ -83,6 +83,40 @@ export class Segmenter {
   }
 }
 
+/** The live room only buffers audio. A Send packet is the sole consumer. */
+export class ManualTurn {
+  private samples = new Segmenter(true);
+  private lifetime = new AbortController();
+  private closed = false;
+  private lastSequence = 0;
+
+  get signal(): AbortSignal { return this.lifetime.signal; }
+
+  push(frame: Int16Array): void {
+    if (!this.closed) this.samples.push(frame);
+  }
+
+  commit(sequence?: number): Int16Array | null {
+    if (this.closed) return null;
+    if (sequence !== undefined) {
+      if (!Number.isSafeInteger(sequence) || sequence <= this.lastSequence) return null;
+      this.lastSequence = sequence;
+    }
+    return this.samples.commit();
+  }
+
+  reset(): void {
+    this.lifetime.abort();
+    this.samples = new Segmenter(true);
+    if (!this.closed) this.lifetime = new AbortController();
+  }
+
+  close(): void {
+    this.closed = true;
+    this.reset();
+  }
+}
+
 type Inference = (audio: Int16Array, signal: AbortSignal) => Promise<string>;
 
 export class TurnTranscription {

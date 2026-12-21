@@ -26,6 +26,7 @@ import io.livekit.android.LiveKit
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
+import io.livekit.android.room.participant.Participant
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.net.URL
@@ -113,17 +114,19 @@ class CallPermission : Activity() {
             isChecked = true
         }
         box.addView(cues)
-        val manual = CheckBox(this).apply {
-            text = "Wait for a tap before sending (up to one minute)"
-        }
-        box.addView(manual)
+        box.addView(TextView(this).apply {
+            text = "Speak the wake phrase and command, then tap Send here or in the notification."
+        })
+        box.addView(Button(this).apply {
+            text = "Send"
+            setOnClickListener { startService(Intent(this@CallPermission, FleetCall::class.java).setAction("send")) }
+        })
         box.addView(Button(this).apply {
             text = "Start voice while screen is locked"
             setOnClickListener {
                 intent.putExtra("headset", keys.isChecked)
                 intent.putExtra("bluetooth", bluetooth.isChecked)
                 intent.putExtra("cues", cues.isChecked)
-                intent.putExtra("manual", manual.isChecked)
                 val permissions = mutableListOf(RECORD_AUDIO)
                 if (Build.VERSION.SDK_INT >= 31) permissions.add(BLUETOOTH_CONNECT)
                 if (Build.VERSION.SDK_INT >= 33) permissions.add(POST_NOTIFICATIONS)
@@ -150,7 +153,6 @@ class CallPermission : Activity() {
         val call = Intent(this, FleetCall::class.java).putExtra("headset",intent.getBooleanExtra("headset",true))
             .putExtra("bluetooth",intent.getBooleanExtra("bluetooth",true))
             .putExtra("cues",intent.getBooleanExtra("cues",true))
-            .putExtra("manual",intent.getBooleanExtra("manual",false))
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(call) else startService(call)
         finish()
     }
@@ -182,19 +184,40 @@ class FleetCall : Service() {
         }
     } else audio.isBluetoothScoOn
     private var lastTap = -1000L
-    private fun tap(physical: Boolean) {
+    private var sendSequence = 0L
+    private var sendingRoom: Room? = null
+
+    private fun stopSpeech() {
+        tones?.stopTone()
+        speech?.stop()
+    }
+
+    private fun headsetTap() {
+        if (!listening) return
         val now = SystemClock.elapsedRealtime()
-        val twice = physical && now - lastTap in 80L..380L
-        if (physical) lastTap = if (twice) -1000L else now
-        if (!twice && speech?.isSpeaking == true) {
-            tones?.stopTone()
-            speech?.stop()
-            return
-        }
-        val command = if (twice) "snooze" else "commit"
-        if (!twice) cue(ToneGenerator.TONE_PROP_BEEP, 70)
+        val twice = now - lastTap in 80L..380L
+        lastTap = if (twice) -1000L else now
+        if (twice) trackCommand("snooze") else stopSpeech()
+    }
+
+    private fun sendTurn() {
+        val session = room ?: return
+        if (!listening || sendingRoom === session || (bluetoothOnly && !hasBluetoothRoute())) return
+        if (session.remoteParticipants.values.none { it.identity?.value == "voice-agent" }) return
+        sendingRoom = session
+        val command = "commit:" + (++sendSequence)
+        stopSpeech()
         scope.launch {
-            runCatching { room?.localParticipant?.publishData(command.toByteArray()) }
+            try {
+                if (room !== session || !listening || (bluetoothOnly && !hasBluetoothRoute())) return@launch
+                val sent = session.localParticipant.publishData(command.toByteArray(),
+                    identities = listOf(Participant.Identity("voice-agent")))
+                if (sent.isSuccess && room === session) cue(ToneGenerator.TONE_PROP_BEEP, 70)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { /* A send is never retried automatically. */ }
+            finally {
+                if (sendingRoom === session) sendingRoom = null
+            }
         }
     }
 
@@ -221,13 +244,13 @@ class FleetCall : Service() {
                         when (key.keyCode) {
                             KeyEvent.KEYCODE_MEDIA_NEXT -> trackCommand("snooze")
                             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> trackCommand("digest")
-                            else -> tap(true)
+                            else -> headsetTap()
                         }
                     }
                     return true
                 }
-                override fun onPlay() = tap(true)
-                override fun onPause() = tap(true)
+                override fun onPlay() = headsetTap()
+                override fun onPause() = headsetTap()
                 override fun onSkipToNext() = trackCommand("snooze")
                 override fun onSkipToPrevious() = trackCommand("digest")
             })
@@ -246,19 +269,20 @@ class FleetCall : Service() {
             Notification.Builder(this, "voice")
         } else Notification.Builder(this)
         val end = PendingIntent.getService(this, 1, Intent(this, FleetCall::class.java).setAction("end"), PendingIntent.FLAG_IMMUTABLE)
-        val tap = PendingIntent.getService(this, 2, Intent(this, FleetCall::class.java).setAction("tap"), PendingIntent.FLAG_IMMUTABLE)
+        val send = PendingIntent.getService(this, 2, Intent(this, FleetCall::class.java).setAction("send"), PendingIntent.FLAG_IMMUTABLE)
+        val interrupt = PendingIntent.getService(this, 3, Intent(this, FleetCall::class.java).setAction("interrupt"), PendingIntent.FLAG_IMMUTABLE)
         return builder.setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Voice Fleet")
             .setContentText(message).setOngoing(true)
-            .addAction(android.R.drawable.ic_btn_speak_now, "Send / interrupt", tap)
+            .addAction(android.R.drawable.ic_btn_speak_now, "Send", send)
+            .addAction(android.R.drawable.ic_media_pause, "Stop speech", interrupt)
             .addAction(android.R.drawable.ic_delete, "End", end).build()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "end") { stopSelf(); return START_NOT_STICKY }
-        if (intent?.action == "tap") {
-            tap(false)
-            if (speech == null) stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            "end" -> { stopSelf(); return START_NOT_STICKY }
+            "send" -> { sendTurn(); if (speech == null) stopSelf(); return START_NOT_STICKY }
+            "interrupt", "tap" -> { stopSpeech(); if (speech == null) stopSelf(); return START_NOT_STICKY }
         }
         if (room != null || speech != null) return START_NOT_STICKY
         bluetoothOnly = intent?.getBooleanExtra("bluetooth",true) != false
@@ -347,7 +371,7 @@ class FleetCall : Service() {
                 http.setRequestProperty("Cookie", cookie)
                 http.setRequestProperty("Content-Type", "application/json")
                 http.doOutput = true
-                val options = JSONObject().put("tapOnly", intent?.getBooleanExtra("manual",false) == true)
+                val options = JSONObject().put("tapOnly", true)
                 http.outputStream.use { it.write(options.toString().toByteArray()) }
                 val status = http.responseCode
                 if (status in 300..399 || status == 401 || status == 403) throw SignInRequired()
@@ -368,12 +392,16 @@ class FleetCall : Service() {
         val session = LiveKit.create(applicationContext)
         val expiresAt = credentials.optLong("expiresAt",Long.MAX_VALUE)
         room = session
+        sendSequence = 0L
         val disconnected = CompletableDeferred<Unit>()
         val agentReady = CompletableDeferred<Unit>()
         val requireBluetooth = intent?.getBooleanExtra("bluetooth",true) != false
         val listener = launch(start = CoroutineStart.UNDISPATCHED) {
             session.events.collect { event ->
-                if (event is RoomEvent.Disconnected) disconnected.complete(Unit)
+                if (event is RoomEvent.Disconnected || event is RoomEvent.Reconnecting) {
+                    listening = false
+                    disconnected.complete(Unit)
+                }
                 if (event is RoomEvent.ParticipantDisconnected && event.participant.identity?.value == "voice-agent")
                     disconnected.complete(Unit)
                 if (event is RoomEvent.DataReceived && event.participant?.identity?.value == "voice-agent") {
@@ -435,7 +463,7 @@ class FleetCall : Service() {
             if (requireBluetooth && !hasBluetoothRoute()) throw HeadsetLost()
             if (media == null && intent?.getBooleanExtra("headset",true) == true) activateHeadset()
             listening = true
-            startForeground(42, notification("Listening for Fleet"))
+            startForeground(42, notification("Speak, then tap Send"))
             speech?.speak(if (reconnect) "Voice Fleet reconnected." else "Voice Fleet connected.",
                 TextToSpeech.QUEUE_ADD, null, "connected")
             while (!disconnected.isCompleted && agentPresent() && System.currentTimeMillis() < expiresAt) {
@@ -447,6 +475,7 @@ class FleetCall : Service() {
             tones?.stopTone()
             if (requireBluetooth) speech?.stop()
             listener.cancel()
+            if (sendingRoom === session) sendingRoom = null
             if (room === session) {
                 room = null
                 session.disconnect()
@@ -455,6 +484,7 @@ class FleetCall : Service() {
         }
     }
     override fun onDestroy() {
+        listening = false
         media?.release()
         scope.cancel()
         tones?.release()

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WakeGate } from '@fleet/core';
-import { Segmenter, speechQuietMs, transcribe, TurnTranscription } from './audio';
+import { ManualTurn, Segmenter, speechQuietMs, transcribe, TurnTranscription } from './audio';
 import { handleTranscript } from './commands';
 
 const quiet = (length: number) => new Int16Array(length);
@@ -115,4 +115,46 @@ test('local transcription passes caller cancellation through to its WAV request'
     return await stopped;
   }, 1000, controller.signal);
   await assert.rejects(request, {name:'AbortError'});
+});
+
+test('live manual turns hold long pauses and every Send number consumes at most one buffer', () => {
+  const turn = new ManualTurn();
+  turn.push(voiced(320, 1000));
+  turn.push(quiet(16000 * 8));
+  turn.push(voiced(320, 1100));
+  const first = turn.commit(1);
+  assert.ok(first);
+  assert.equal(first.length, 3200 + 640 + 16000 * 8);
+  assert.deepEqual([...new Set(first)], [0, 1000, 1100]);
+
+  turn.push(voiced(320, 1500));
+  assert.equal(turn.commit(1), null);
+  const second = turn.commit(2);
+  assert.ok(second);
+  assert.deepEqual([...new Set(second)], [0, 1500]);
+  assert.equal(turn.commit(2), null);
+});
+
+test('manual overflow, reconnect and close release no old audio', () => {
+  const turn = new ManualTurn();
+  turn.push(voiced(16000 * 61));
+  turn.push(quiet(16000 * 2));
+  const discarded = turn.commit(1);
+  assert.equal(discarded?.length, 0);
+  assert.equal(turn.commit(1), null);
+
+  const oldSignal = turn.signal;
+  turn.push(voiced(320, 1000));
+  turn.reset();
+  assert.equal(oldSignal.aborted, true);
+  turn.push(voiced(320, 1500));
+  assert.equal(turn.commit(1), null);
+  assert.deepEqual([...new Set(turn.commit(2)!)], [0, 1500]);
+
+  const currentSignal = turn.signal;
+  turn.push(voiced(320, 1600));
+  turn.close();
+  assert.equal(currentSignal.aborted, true);
+  turn.push(voiced(320, 1800));
+  assert.equal(turn.commit(3), null);
 });

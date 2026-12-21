@@ -245,7 +245,7 @@ export class VoiceRoom {
     }
   }
 
-  async issue(tapOnly = false, expiresAt = Date.now()+86400000) {
+  async issue(expiresAt = Date.now()+86400000) {
     const { LIVEKIT_API_KEY: key, LIVEKIT_API_SECRET: secret, LIVEKIT_URL: url,
       LIVEKIT_INTERNAL_URL: internal, FLEET_LOCAL_STT: speech } = process.env;
     if (!key || !secret || !url?.startsWith('wss://') || !internal || speech !== '1') {
@@ -320,7 +320,7 @@ export class VoiceRoom {
       throw new ServiceUnavailableException('Voice service unavailable');
     }
     for (const id of this.sessions.keys()) this.authorized(id);
-    const identity = (tapOnly ? 'phone-tap-' : 'phone-')+randomUUID();
+    const identity = 'phone-tap-'+randomUUID();
     const jwt = await token(identity,false);
     if (!Number.isSafeInteger(expiresAt) || expiresAt<=Date.now()) throw new ServiceUnavailableException('Voice session expired');
     this.sessions.set(identity,expiresAt);
