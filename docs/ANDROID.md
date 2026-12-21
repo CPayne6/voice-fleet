@@ -45,6 +45,30 @@ Open **Headset → Recent replies** to read the last 30 server replies received 
 
 If the phone reports the voice agent unavailable, check the server voice service and retry. If it reports a voice connection failure, check WARP and the private media route. A sign-in prompt means reopen the app and authenticate; a Bluetooth route message means reconnect the headset. The phone waits for the agent's readiness response before enabling the microphone or announcing a connection.
 
+## Optional private Access build
+
+The stock APK uses Android system trust. A dashboard reached through inspected
+Cloudflare private Access needs an owner-specific build to trust the account's
+Gateway CA. Use an exact dashboard hostname and the public PEM for one currently
+valid self-signed Gateway root CA. Verify its fingerprint against the trusted
+Cloudflare account console. Keep the certificate file and hostname outside the
+repository and build locally. [Cloudflare user-side certificates](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/user-side-certificates/)
+
+With Node 22.17+, JDK 17 and Gradle 8.13, run from the repository root:
+
+```sh
+gradle --no-daemon -p infra/android/standalone resolvePhone
+node infra/android/standalone/build.mjs --owner-host fleet.example.test --owner-ca /private/gateway-root.pem
+```
+
+The build writes `artifacts/phone/voice-fleet-owner-arm64.apk`. The exact
+dashboard host trusts the selected CA. Other hosts, including LiveKit WSS, use
+Android system trust. Use a system-trusted certificate on the private WSS host.
+The owner build is initially debug signed. Apply personal signing below before
+installation and retain its signing identity for updates. Rebuild the owner APK
+when the Gateway CA changes. Verify WebView sign-in, the native token request and
+LiveKit on the enrolled Android phone before rollout.
+
 ## Optional personal signing
 
 For repeated personal installs, keep a user-controlled Android signing keystore offline and use the same key for each update. The CI artifact is debug-signed with a newly generated key and is not a production release. The following helper does not create a key or install an app. Install Android SDK Build Tools and Java separately, verify the downloaded artifact and its SHA-256 through a trusted channel, and obtain the expected certificate fingerprint from your trusted key independently. Use absolute paths; replace the example hashes and version with independently checked values:
