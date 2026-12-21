@@ -40,6 +40,12 @@ async function check(provider,image,bundle) {
     } finally { await session.close(); }
     assert.equal(docker('ps','-a','--filter','network='+network,'--format','{{.Names}}'),gateway);
     console.log(provider+' container returned a corrected patch and passed the repository check');
+  } catch (error) {
+    if (started) {
+      const labels = docker('logs', gateway).split('\n').filter(line => /^FIXTURE_TOOL_DIAGNOSTIC: (?:[a-z,-]+|unclassified)$/.test(line));
+      for (const line of labels) console.error(line);
+    }
+    throw error;
   } finally {
     if(started) docker('rm','-f',gateway);
     docker('network','rm',network);

@@ -56,11 +56,43 @@ async function scriptedSession(provider,signal,bundle,_settings,gatewayOnly=fals
   let history=false;
   let calls=0;
   const issued=new Set();
+  const diagnostics = new Set();
+  function classify(value, target = diagnostics) {
+    if (/bubblewrap|\bbwrap\b/i.test(value)) target.add('bubblewrap');
+    if (/operation not permitted/i.test(value)) target.add('operation-not-permitted');
+    if (/no such file or directory|\bENOENT\b/i.test(value)) target.add('missing-executable-or-file');
+    if (/permission denied|\bEACCES\b/i.test(value)) target.add('permission-denied');
+    if (/tool.{0,30}(failed|error)|(?:failed|error).{0,30}tool/i.test(value)) target.add('failed-tool-call');
+    if (/user namespace|unprivileged.{0,30}namespace|newuidmap|newgidmap/i.test(value)) target.add('user-namespace');
+    if (/seccomp|sandbox.{0,30}(denied|failed|unavailable)/i.test(value)) target.add('sandbox-failure');
+    if (/read.only file system|\bEROFS\b/i.test(value)) target.add('read-only-filesystem');
+    if (/no passwd entry|user not found|unknown user|failed to get user/i.test(value)) target.add('unknown-user');
+    if (/failed to apply patch|invalid patch|patch.{0,30}(failed|rejected)/i.test(value)) target.add('patch-rejected');
+    if (/os error 2|executable file not found|not found in \$PATH/i.test(value)) target.add('missing-executable-or-file');
+    if (/apply.patch verification failed/i.test(value)) target.add('apply-patch-verification');
+    if (/failed to (?:initialize|initialise|start|execute|exec|launch).{0,50}sandbox|sandbox.{0,50}(?:initialization|initialisation).{0,30}failed/i.test(value)) target.add('sandbox-initialization');
+    if (/unsupported.{0,50}(?:namespace|filesystem)|(?:namespace|filesystem).{0,50}unsupported/i.test(value)) target.add('unsupported-namespaced-filesystem');
+    if (/landlock/i.test(value)) target.add('landlock');
+    if (/cannot write outside|outside.{0,30}(?:workspace|writable)/i.test(value)) target.add('outside-workspace');
+  }
   const path=join(gatewayOnly?'/workspace/project':cwd,'fixture.txt');
   const upstream=http.createServer(async (req,res)=>{
     const parts=[];
     for await (const part of req) parts.push(part);
     const body=Buffer.concat(parts).toString();
+    // Inspect only tool results for calls emitted by this fixture; never log input.
+    if (!claude) {
+      try {
+        const data = JSON.parse(body);
+        if (Array.isArray(data.input)) for (const item of data.input) {
+          if (item?.type !== 'custom_tool_call_output' || !['call_first','call_second'].includes(item.call_id) || !issued.has(item.call_id)) continue;
+          const found = new Set();
+          classify(typeof item.output === 'string' ? item.output : JSON.stringify(item.output), found);
+          for (const label of found) diagnostics.add(label);
+          if (gatewayOnly) console.log('FIXTURE_TOOL_DIAGNOSTIC: '+([...found].sort().join(',') || 'unclassified'));
+        }
+      } catch { /* A malformed request has no usable tool result. */ }
+    }
     const expected=claude ? req.headers['x-api-key'] : req.headers.authorization;
     if (expected!==(claude?'fixture-key':'Bearer fixture-key')) {res.writeHead(401).end();return;}
     if (req.url.includes('count_tokens')) {res.end('{"input_tokens":10}');return;}
@@ -116,10 +148,28 @@ async function scriptedSession(provider,signal,bundle,_settings,gatewayOnly=fals
       child.stdin.on('error',()=>{});
       child.stdin.end((resume?'second-turn-849: ':'first-turn-283: ')+prompt);
       const [code]=await once(child,'close');
-      if(code!==0) throw Error(provider+' exit '+code+' after '+calls+' local requests. '+errors.slice(-300));
+      classify(errors); classify(output);
+      if(code!==0) throw Error(provider+' exit '+code+' after '+calls+' local requests; diagnostics: '+[...diagnostics].join(', '));
       const result=parseResult(provider,output);
       assert.equal(result,resume?'correction received':'first reply');
-      assert.equal((await readFile(path,'utf8')).trim(),resume?'corrected':'original');
+      let file;
+      try { file = await readFile(path,'utf8'); }
+      catch {
+        // Only report event categories, never command output, prompts or credentials.
+        const events = output.split('\n').flatMap(line => {
+          try {
+            const item = JSON.parse(line);
+            const type = ['thread.started','turn.started','turn.completed','turn.failed','item.started','item.completed','error'].includes(item.type) ? item.type : 'other';
+            const kind = ['file_change','agent_message','command_execution'].includes(item.item?.type) ? ':' + item.item.type : '';
+            const status = ['failed','completed','in_progress'].includes(item.item?.status) ? ':' + item.item.status : '';
+            return [type + kind + status];
+          } catch { return []; }
+        }).filter(value => /^[a-z_.:]+$/.test(value)).slice(-20);
+        let user = 'user-unknown';
+        try { require('node:os').userInfo(); user = 'user-present'; } catch { /* Numeric UID has no passwd entry. */ }
+        throw Error(provider+' did not produce the expected fixture file; '+user+'; event categories: '+events.join(', ')+'; diagnostics: '+[...diagnostics].join(', '));
+      }
+      assert.equal(file.trim(),resume?'corrected':'original');
       if (resume) assert.equal(history,true,'Follow-up did not carry original context');
       resume=true;
       git('add','--','fixture.txt');
