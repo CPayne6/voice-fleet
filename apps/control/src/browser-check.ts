@@ -40,6 +40,21 @@ async function check() {
         await page.locator('.evidence').filter({hasText:'Temporary file write and readback'}).waitFor();
         if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error('Horizontal overflow');
       }
+      // A named instruction must not target a sole unrelated active task.
+      const routing = await browser.newPage();
+      let instructions = 0;
+      await routing.route('**/api/jobs/*/instructions', async route => { instructions++; await route.abort(); });
+      await routing.route('**/api/jobs', async route => {
+        if (route.request().method() === 'GET') return route.fulfill({json:[{id:'00000000-0000-4000-8000-000000000001',taskNumber:99,goal:'Unrelated task',status:'running',project:'other',createdAt:new Date().toISOString()}]});
+        return route.continue();
+      });
+      await routing.goto(url);
+      await routing.getByText('Unrelated task',{exact:true}).waitFor();
+      await routing.getByLabel('Type a command').fill('tell project atlas to fix login');
+      await routing.getByRole('button',{name:'Send',exact:true}).click();
+      await routing.locator('.command-result').getByText('Use the native headset call for named projects.').waitFor();
+      if (instructions !== 0) throw Error('Named steering sent an instruction to an unrelated task');
+      await routing.close();
       await first.screenshot({path:'artifacts/desktop.png',fullPage:true});
       await second.screenshot({path:'artifacts/mobile.png',fullPage:true});
       console.log('PASS: desktop submitted, mobile received, both rendered fixture result');

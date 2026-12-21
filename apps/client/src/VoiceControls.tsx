@@ -75,6 +75,7 @@ export function VoiceControls({ jobs, ready, queue, steer }: { jobs: Job[]; read
         response = action.project ? 'Use the native headset call for named projects.' : await queue(action.goal)
         break
       case 'steer': {
+        if (action.project) { response = 'Use the native headset call for named projects.'; break }
         const eligible = jobs.filter(job => job.status === 'queued' || job.status === 'running')
         const target = action.task === undefined ? (eligible.length === 1 ? eligible[0] : undefined) : eligible.find(job => job.taskNumber === action.task)
         if (!target) {
