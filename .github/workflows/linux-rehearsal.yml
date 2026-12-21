@@ -80,8 +80,13 @@ jobs:
         timeout-minutes: 2
         run: |
           cd "$RUNNER_TEMP/fleet-rehearsal"
+          set -o pipefail
           timeout 90s node "$GITHUB_WORKSPACE/infra/check-postgres/private-media.cjs" 2>&1 |
-            grep -E '^(Private media rehearsal failed: [a-zA-Z ]+|Synthetic audio crossed the installed LiveKit service using its private LAN UDP media port\.)$'
+            awk '
+              /^Private media rehearsal failed: [a-zA-Z ]+$/ { print }
+              /^Synthetic audio crossed the installed LiveKit service using its private LAN UDP media port\.$/ { print; verified = 1 }
+              END { exit !verified }
+            '
       - name: Rehearse the packaged two-slot fixture runner
         timeout-minutes: 2
         run: |
