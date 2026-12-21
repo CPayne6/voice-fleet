@@ -62,6 +62,20 @@ This path uses Docker Compose, Cloudflare Access and Tunnel, and a private WARP 
 
 6. To process jobs on Linux, follow [runner setup](RUNNER.md). Start with fixture mode on a disposable queue. Provider execution requires a repository, worker image and gateway. These have not been tested live.
 
+## Check the installed Linux stack
+
+From the installation directory, run the check with the same Docker context, Compose project name and profile settings used to start the stack.
+
+```sh
+node infra/host/readiness.cjs
+node infra/host/readiness.cjs --runner
+node infra/host/readiness.cjs --gateway
+```
+
+The default checks Compose service state, PostgreSQL health, the local control endpoint with PostgreSQL, internal LiveKit signaling and Whisper inference using generated silence. It checks the tunnel container when selected or present. Use `--runner` to check the systemd unit. Use `--gateway` for a provider runner configured with the bundled unit. It includes the runner check and requires read access to `/etc/voice-fleet/runner.env` and inspection access to its rootless Docker socket. It checks the configured local worker image and internal network, plus gateway health, alias and provider marker.
+
+A failed check exits with status 1 and prints only check labels and results. The check starts no services, submits no jobs, joins no calls and makes no provider requests. Public Access, tunnel routing, client media routing and live provider authentication require separate verification.
+
 ## Coordinated registry updates
 
 Use this only with the packaged systemd unit, a running production stack and a trusted GHCR image. Protect the install directory from writes by the runner account. The deployment account needs registry read access, Docker, Node, curl, flock and permission to manage the runner service. Back up PostgreSQL before enabling automatic migrations.
