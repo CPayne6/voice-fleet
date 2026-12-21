@@ -7,6 +7,7 @@ on:
       - .github/workflows/linux-rehearsal.yml
       - infra/check-postgres/bundle-runner.cjs
       - infra/check-postgres/private-media.cjs
+      - infra/check-postgres/manual-voice.cjs
 
 permissions:
   contents: read
@@ -99,6 +100,25 @@ jobs:
             awk '
               /^Private media rehearsal failed: [a-zA-Z ]+$/ { print }
               /^Synthetic audio crossed the installed LiveKit service using its private LAN UDP media port\.$/ { print; verified = 1 }
+              END { exit !verified }
+            '
+      - name: Rehearse explicit Send with generated speech and installed Whisper
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y flite sox
+          cd "$RUNNER_TEMP/fleet-rehearsal"
+          flite -voice slt -t 'Fleet, queue a job to fix the login form.' -o turn.wav
+          sox turn.wav -t raw -r 16000 -e signed-integer -b 16 -c 1 -L turn.pcm
+          control=$(docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml ps -q control)
+          docker cp turn.pcm "$control:/tmp/turn.pcm"
+          timeout 90s docker exec -i --env GITHUB_ACTIONS --env COMPOSE_PROJECT_NAME "$control" node - \
+            < "$GITHUB_WORKSPACE/infra/check-postgres/manual-voice.cjs" 2>&1 |
+            awk '
+              /^Manual voice rehearsal failed: [a-zA-Z ]+$/ { print }
+              /^Generated speech waited through silence and queued once after explicit Send\.$/ { print; verified = 1 }
               END { exit !verified }
             '
       - name: Remove the disposable stack and its database volume
