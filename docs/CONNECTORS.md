@@ -4,6 +4,35 @@ Fleet can query existing sessions through a trusted backend adapter. The adapter
 
 Construct `HttpSessionConnector({ baseUrl, token, timeoutMs })` in a trusted server process from operator-controlled configuration. Keep the bearer token server-side and restrict it to the allowed account and sessions. The configured URL may include a deployment path prefix. Fleet uses normal HTTPS certificate validation. Plain HTTP is limited to the literal loopback addresses `127.0.0.1` and `[::1]`. User input and backend responses must never supply the backend URL or token.
 
+## Operator configuration
+
+Control startup can inject the map returned by `loadConnectors()` into its external-session router. The loader returns an empty map when `FLEET_CONNECTORS_FILE` is unset. To configure it, set the variable to the absolute path of a regular JSON file owned by the account that reads it, with mode 600 or 400. In a container, mount it read-only and ensure the file's owner maps to the control process UID. Keep it outside the repository, release bundle and client configuration. An invalid file or entry fails the load. The loader accepts up to 64 KiB and refuses symlinks and group- or world-accessible files.
+
+Use this shape in the private file, replacing the example origin, credential and opaque IDs.
+
+```json
+{
+  "connectors": [
+    {
+      "name": "work",
+      "driver": "http",
+      "baseUrl": "https://backend.example.invalid/fleet",
+      "token": "<backend-bearer-token>",
+      "sessions": [
+        { "id": "<opaque-id-for-review>", "alias": "review" },
+        { "id": "<opaque-id-for-build>", "alias": "build", "allowFollowUp": true }
+      ]
+    }
+  ]
+}
+```
+
+Names and aliases start with a lowercase ASCII letter and use at most 32 lowercase letters, digits or hyphens. Hyphens separate nonempty segments. Connector names must be unique. Each connector maps distinct opaque IDs to distinct spoken aliases. Fleet returns only scoped sessions and uses the locally configured alias in place of the provider's display name. A timeout can be set per connector with `timeoutMs`.
+
+Read access is the default. Use `allowFollowUp: true` only with a trusted adapter that atomically verifies the exact session is still running, honors its existing authorization and approval gates, and refuses to revive or queue work for an inactive session. Fleet checks for `running` and `canFollowUp` before handing off the message and blocks explicit approval and destructive instructions. The adapter must enforce its policy when accepting the request because state can change after the check. Approval and revival have no connector operation.
+
+A future AoE driver can use the same exact ID-to-alias scope with an operator-configured, owner-authenticated Unix socket. It will begin read-only and require a separate supported driver. The current HTTP loader rejects other driver values.
+
 ## Wire protocol
 
 Paths below are relative to the configured prefix. Every request carries `Authorization: Bearer <token>` and accepts `application/json`. Responses use UTF-8 JSON. A state is one of `idle`, `running`, `waiting`, `completed`, `failed` or `cancelled`.
