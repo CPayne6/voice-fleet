@@ -1,18 +1,35 @@
-const previewSamples = 16000 * 0.15;
-const endSamples = 16000 * 0.5;
+const sampleRate = 16000;
+const previewSamples = sampleRate * 0.15;
+const defaultQuietMs = 500;
+
+export function speechQuietMs(value: string | undefined): number {
+  if (!/^\d{3,4}$/.test(value ?? '')) return defaultQuietMs;
+  const setting = Number(value);
+  return setting >= 300 && setting <= 1500 ? setting : defaultQuietMs;
+}
+
 export class Segmenter {
   private lead = new Int16Array(3200);
   private cursor = 0;
   private samples: number[] = [];
   private silence = 0;
   private overflow = false;
+  private readonly endSamples: number;
+  private readonly limit: number;
+
   constructor(private readonly manual = false,
-    private readonly preview?: (audio: Int16Array | null) => void) {}
+    private readonly preview?: (audio: Int16Array | null) => void, quietMs = defaultQuietMs) {
+    this.endSamples = sampleRate * quietMs / 1000;
+    this.limit = sampleRate * (manual ? 60 : 10) + this.lead.length;
+  }
+
   push(frame: Int16Array): Int16Array | null {
-    if (this.overflow) return null;
+    if (!frame.length || (this.manual && this.overflow)) return null;
     let energy = 0;
     for (const sample of frame) energy += sample * sample;
-    const loud = frame.length > 0 && Math.sqrt(energy / frame.length) >= 500;
+    const loud = Math.sqrt(energy / frame.length) >= 500;
+    if (this.overflow) return this.discard(frame.length, loud);
+
     if (!this.samples.length && !loud) {
       for (const value of frame) {
         this.lead[this.cursor] = value;
@@ -25,33 +42,89 @@ export class Segmenter {
       this.lead.fill(0);
       this.cursor = 0;
     }
-    const limit = (this.manual ? 16000 * 60 : 16000 * 10) + this.lead.length;
-    if (this.manual && this.samples.length + frame.length > limit) {
+    if (this.samples.length + frame.length > this.limit) {
       this.samples = [];
       this.overflow = true;
-      return null;
+      if (!this.manual) this.preview?.(null);
+      return this.manual ? null : this.discard(frame.length, loud);
     }
-    for (const sample of frame) { if (this.samples.length < limit) this.samples.push(sample); }
+    for (const sample of frame) this.samples.push(sample);
     if (this.manual) return null;
+
     const previous = this.silence;
     this.silence = loud ? 0 : this.silence + frame.length;
-    // Speculate only on transcription. A fresh syllable cancels the candidate.
     if (loud && previous >= previewSamples) this.preview?.(null);
-    if (previous < previewSamples && this.silence >= previewSamples && this.silence < endSamples)
+    if (previous < previewSamples && this.silence >= previewSamples && this.silence < this.endSamples) {
       this.preview?.(Int16Array.from(this.samples));
-    if (this.silence < endSamples && this.samples.length < limit) return null;
-    return this.commit();
+    }
+    return this.silence >= this.endSamples ? this.commit() : null;
   }
+
+  private discard(length: number, loud: boolean): Int16Array | null {
+    this.silence = loud ? 0 : this.silence + length;
+    if (this.silence < this.endSamples) return null;
+    this.overflow = false;
+    this.silence = 0;
+    return new Int16Array(0);
+  }
+
   commit(): Int16Array | null {
-    if (this.overflow) { this.overflow = false; return new Int16Array(0); }
+    if (this.overflow) {
+      // An explicit send cannot release the remaining audio of an overlong automatic turn.
+      if (!this.manual) return null;
+      this.overflow = false;
+      return new Int16Array(0);
+    }
     if (!this.samples.length) return null;
     const out = Int16Array.from(this.samples);
-    this.samples = []; this.silence = 0;
+    this.samples = [];
+    this.silence = 0;
     return out;
   }
 }
 
-export async function transcribe(samples: Int16Array, fetcher: typeof fetch = fetch, timeoutMs = 30000): Promise<string> {
+type Inference = (audio: Int16Array, signal: AbortSignal) => Promise<string>;
+
+export class TurnTranscription {
+  private readonly stopped = new AbortController();
+  private draft?: { controller: AbortController; text: Promise<string | null> };
+
+  constructor(private readonly infer: Inference = (audio, signal) => transcribe(audio, fetch, 30000, signal)) {}
+
+  preview(audio: Int16Array | null): void {
+    this.draft?.controller.abort();
+    this.draft = undefined;
+    if (!audio || this.stopped.signal.aborted) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, this.stopped.signal]);
+    const text = this.infer(audio, signal).then(value => signal.aborted ? null : value, () => null);
+    this.draft = { controller, text };
+  }
+
+  // Capture the candidate only for a committed turn. Later previews belong to another turn.
+  commit(audio: Int16Array): () => Promise<string> {
+    const candidate = this.draft;
+    this.draft = undefined;
+    return async () => {
+      this.stopped.signal.throwIfAborted();
+      const text = await candidate?.text;
+      this.stopped.signal.throwIfAborted();
+      const result = text ?? await this.infer(audio, this.stopped.signal);
+      this.stopped.signal.throwIfAborted();
+      return result;
+    };
+  }
+
+  close(): void {
+    this.stopped.abort();
+    this.draft = undefined;
+  }
+}
+
+export async function transcribe(samples: Int16Array, fetcher: typeof fetch = fetch, timeoutMs = 30000, caller?: AbortSignal): Promise<string> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
+  signal.throwIfAborted();
   const wav = new Uint8Array(44 + samples.length * 2);
   const view = new DataView(wav.buffer);
   const write = (offset: number, text: string) => { for (let i = 0; i < text.length; i++) wav[offset + i] = text.charCodeAt(i); };
@@ -61,7 +134,7 @@ export async function transcribe(samples: Int16Array, fetcher: typeof fetch = fe
   write(36, 'data'); view.setUint32(40, samples.length * 2, true);
   samples.forEach((sample, i) => view.setInt16(44 + i * 2, sample, true));
   const form = new FormData(); form.append('file', new Blob([wav], { type: 'audio/wav' }), 'speech.wav'); form.append('response_format', 'json');
-  const response = await fetcher('http://127.0.0.1:8080/inference', { method: 'POST', body: form, signal: AbortSignal.timeout(timeoutMs) });
+  const response = await fetcher('http://127.0.0.1:8080/inference', { method: 'POST', body: form, signal });
   if (!response.ok) throw Error('Local transcription failed');
   const result = await response.json() as { text?: unknown };
   if (typeof result.text !== 'string' || result.text.length > 2200) throw Error('Invalid transcription');

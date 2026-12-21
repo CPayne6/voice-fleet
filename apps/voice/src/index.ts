@@ -1,6 +1,6 @@
 import { Room, RoomEvent, AudioStream, RemoteAudioTrack } from '@livekit/rtc-node';
 import { WakeGate } from '@fleet/core';
-import { Segmenter, transcribe } from './audio';
+import { Segmenter, speechQuietMs, transcribe, TurnTranscription } from './audio';
 import { handleTranscript, localControl, type ControlTransport } from './commands';
 
 export function dataUpdate(payload: Uint8Array, identity: string | undefined, authorized: (identity: string) => boolean, control: ControlTransport): { identity: string; text: string } | null {
@@ -61,55 +61,65 @@ export async function joinVoice(url: string, token: string, control: ControlTran
       const identity = participant.identity;
       void (async () => {
         const stream = new AudioStream(track, 16000, 1);
-        let draft: Promise<string | null> | undefined;
-        let speculating = false;
-        const segmenter = new Segmenter(identity.startsWith('phone-tap-'), audio => {
-          draft = undefined;
-          if (!audio || pending || speculating || process.env.FLEET_EARLY_STT === '0') return;
-          speculating = true;
-          draft = transcribe(audio).catch(()=>null).finally(()=>{ speculating = false; });
-        });
+        const manual = identity.startsWith('phone-tap-');
+        const transcription = new TurnTranscription();
         const gate = new WakeGate();
         let pending = 0;
         let queue = Promise.resolve();
+        // Overflow invalidates earlier pending wake signals before another turn can start.
+        let turnEpoch = 0;
+        const early = process.env.FLEET_EARLY_STT !== '0';
+        const segmenter = new Segmenter(manual, audio => {
+          transcription.preview(early && !pending ? audio : null);
+        }, speechQuietMs(process.env.FLEET_SPEECH_QUIET_MS));
         const submit = (segment: Int16Array | null) => {
           if (!segment) return;
-          const candidate = draft;
-          draft = undefined;
-          if (pending >= 3) return;
+          if (!segment.length) {
+            transcription.preview(null);
+            turnEpoch++;
+            gate.reset();
+            const text = manual
+              ? 'That turn exceeded one minute. Please repeat it in shorter parts.'
+              : 'That turn exceeded ten seconds. Please repeat it in shorter parts.';
+            void replyIfCurrent(identity, () => commit.get(identity) === flush, authorized, async () => {
+              await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text})),
+                {reliable:true,destination_identities:[identity]});
+            }).catch(()=>{});
+            return;
+          }
+          if (pending >= 3) { transcription.preview(null); return; }
+          const completeTurn = transcription.commit(segment);
+          const epoch = turnEpoch;
+          const current = () => commit.get(identity) === flush && epoch === turnEpoch && authorized(identity);
           trace('audio buffered');
           pending++;
           queue = queue.then(async () => {
             try {
-              if (!authorized(identity)) return;
-              if (!segment.length) {
-                gate.reset();
-                await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text:'That turn exceeded one minute. Please repeat it in shorter parts.'})),{reliable:true,destination_identities:[identity]});
-                return;
-              }
+              if (!current()) return;
               let text: string;
-              try { text = (await candidate) ?? await transcribe(segment); }
+              try { text = await completeTurn(); }
               catch {
+                if (!current()) return;
                 gate.reset();
-                await replyIfCurrent(identity, () => commit.get(identity) === flush, authorized, async () => {
+                await replyIfCurrent(identity, current, authorized, async () => {
                   await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text:'Local speech recognition is unavailable. Check the server and try again.'})),
                     {reliable:true,destination_identities:[identity]});
                 }).catch(()=>{});
                 return;
               }
               trace('transcribed');
-              if (commit.get(identity) !== flush || !authorized(identity)) return;
+              if (!current()) return;
               const command = gate.receive(text, process.env.FLEET_WAKE_PHRASE || 'Fleet');
               if (command === null) return;
               trace('wake phrase matched');
               const response = command === '' ? 'Listening.' : await handleTranscript(
                 new TextEncoder().encode(JSON.stringify({ type: 'transcript', text: command })), control,
                 async () => {
-                  if (commit.get(identity) !== flush || !authorized(identity)) return;
+                  if (!current()) return;
                   await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({ type: 'interrupt' })),
                     { reliable: true, destination_identities: [identity] });
                 });
-              if (response !== null && commit.get(identity) === flush && authorized(identity)) await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({ type: 'response', text: response })), { reliable: true, destination_identities: [identity] });
+              if (response !== null && current()) await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({ type: 'response', text: response })), { reliable: true, destination_identities: [identity] });
             } catch { trace('command or reply failed'); }
             finally { pending--; }
           });
@@ -118,10 +128,11 @@ export async function joinVoice(url: string, token: string, control: ControlTran
         commit.set(identity,flush);
         try {
           for await (const frame of stream) {
-            if (!authorized(identity)) break;
+            if (commit.get(identity) !== flush || !authorized(identity)) break;
             submit(segmenter.push(frame.data));
           }
         } finally {
+          transcription.close();
           if (commit.get(identity) === flush) commit.delete(identity);
         }
       })().catch(() => trace('audio stream failed'));
