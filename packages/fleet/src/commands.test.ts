@@ -113,3 +113,9 @@ test('wake dashes and project selectors remain unambiguous', () => {
   assert.deepEqual(parseCommand('queue job for project atlas to fix login for project web'), {kind:'unknown'});
   assert.deepEqual(parseCommand('queue a job to fix login for project'), {kind:'unknown'});
 });
+
+test('generic and numbered steering reject conflicting project selectors', () => {
+  for (const input of ['tell the agent fix login on project atlas', 'tell task one fix login for project atlas', 'tell task 2 fix login on project']) assert.deepEqual(parseCommand(input), {kind:'ambiguous-project'}, input);
+  assert.deepEqual(parseCommand('tell the agent review project documentation'), {kind:'steer',message:'review project documentation'});
+  assert.deepEqual(parseCommand('tell task one fix login'), {kind:'steer',task:1,message:'fix login'});
+});

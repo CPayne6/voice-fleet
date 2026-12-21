@@ -194,3 +194,13 @@ test('project steering forwards explicit project selector and preserves response
   assert.equal(reply,'Instruction sent to task 4 for project atlas.');
   assert.deepEqual(sent,[{message:'fix login',task:undefined,project:'atlas'}]);
 });
+
+test('conflicting project steering provides guidance without invoking the control service', async () => {
+  let calls=0;
+  const control = { async status(){calls++; return '';}, async queue(){calls++;}, async steer(){calls++; return true;} };
+  for (const text of ['tell the agent fix login on project atlas','tell task one fix login for project atlas']) {
+    const reply = await handleTranscript(new TextEncoder().encode(JSON.stringify({type:'transcript',text})), control);
+    assert.equal(reply, 'Choose a task number or say tell project and its name.');
+  }
+  assert.equal(calls,0);
+});

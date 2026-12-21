@@ -22,6 +22,7 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
       await interrupt();
       return null;
     }
+    if (command.kind === 'ambiguous-project') return 'Choose a task number or say tell project and its name.';
     if (command.kind === 'projects') return control.projects ? await control.projects() : 'Project list unavailable.';
     if (command.kind === 'status') return await control.status(command.task);
     if (command.kind === 'queue') {
