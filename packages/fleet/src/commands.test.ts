@@ -87,3 +87,19 @@ test('project discovery requires an exact read-only command after the wake phras
   }
   assert.equal(parseCommand('queue project atlas to list projects').kind, 'queue');
 });
+
+test('routes explicit suffix projects and rejects malformed selectors', () => {
+  assert.deepEqual(parseCommand('queue a job to fix the login form on project Atlas'), {kind:'queue',goal:'fix the login form',project:'atlas'});
+  assert.deepEqual(parseCommand('cue job check tests on project web-app.'), {kind:'queue',goal:'check tests',project:'web-app'});
+  for (const input of ['queue a job to project atlas fix login', 'queue a job for project', 'queue a job to project', 'queue a job to fix login on project', 'queue a job to fix login on project ../bad', 'queue a job to fix login on project atlas and project web', 'queue a job to fix login on project atlas on project web']) {
+    assert.deepEqual(parseCommand(input), {kind:'unknown'}, input);
+  }
+  assert.deepEqual(parseCommand('queue a job to fix the login form'), {kind:'queue',goal:'fix the login form'});
+  assert.deepEqual(parseCommand('queue job review project documentation'), {kind:'queue',goal:'review project documentation'});
+});
+
+test('project steering requires an explicit valid alias and instruction', () => {
+  assert.deepEqual(parseCommand('Tell project Atlas to fix login'), {kind:'steer',project:'atlas',message:'fix login'});
+  for (const input of ['tell project', 'tell project atlas', 'tell project atlas to ', 'tell project ../bad to fix login', 'tell project atlas fix login', 'tell project atlas to fix login on project web']) assert.deepEqual(parseCommand(input), {kind:'unknown'}, input);
+  assert.deepEqual(parseCommand('tell task 2 fix login'), {kind:'steer',task:2,message:'fix login'});
+});

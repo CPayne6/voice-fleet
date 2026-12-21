@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Announcements, parseCommand, taskStatus } from '@fleet/core'
 import { CommandBar } from './CommandBar'
 import './voice.css'
@@ -122,4 +122,3 @@ export function VoiceControls({ jobs, ready, queue, steer }: { jobs: Job[]; read
     <div className="voice-preview" role="status" aria-live="polite"><span>Latest update</span><p>{message}</p></div>
   </section></>
 }
-
