@@ -51,6 +51,11 @@ jobs:
             -v "$GITHUB_WORKSPACE/infra/check-worker:/test/infra/check-worker:ro" \
             -v "$GITHUB_WORKSPACE/infra/gateway/server.js:/test/infra/gateway/server.js:ro" \
             fleet-worker:ci node /test/infra/check-worker/clients.cjs || fixture_status=$?
+          if [[ $fixture_status != 0 ]]; then
+            docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+              -v "$GITHUB_WORKSPACE/infra/check-worker/sandbox-probe.cjs:/probe.cjs:ro" \
+              fleet-worker:ci node /probe.cjs || echo 'Worker diagnostic unavailable'
+          fi
           wrapper_status=0
           node infra/check-worker/docker.cjs || wrapper_status=$?
           gateway_status=0
