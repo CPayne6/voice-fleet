@@ -45,6 +45,9 @@ async function launch(exe,args,port,extra={}) {
 
 async function run() {
   const provider=process.argv[2];
+  const projectSteer=process.env.FLEET_TEST_PROJECT_STEERING==='1';
+  if (projectSteer && provider) throw Error('Project speech fixture uses the offline fixture worker only');
+  if (projectSteer) process.env.FLEET_PROJECTS='atlas';
   if(provider){
     assert.ok(['claude','codex'].includes(provider));
     assert.equal(process.env.PGHOST,'127.0.0.1');
@@ -59,9 +62,9 @@ async function run() {
   let release;
   const hold=new Promise(resolve=>{ release=resolve; });
   try {
-    if (provider) {
-      await db.connect();
-      await migrate(sql=>db.query(sql));
+    if (provider) await db.connect();
+    if (provider || projectSteer) {
+      await migrate(sql=>provider ? db.query(sql) : db.exec(sql));
       root=await mkdtemp(join(dir,'test-repo-'));
       const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:'ignore'});
       git('init','-b','main');
@@ -132,8 +135,8 @@ async function run() {
     const track = rtc.LocalAudioTrack.createAudioTrack('synthetic',source);
     await phone.localParticipant.publishTrack(track,new rtc.TrackPublishOptions({source:rtc.TrackSource.SOURCE_MICROPHONE}));
     await sleep(1000);
-    for(const [file,expected] of [['status',/No jobs/],['interrupt',/^\[interrupt\]$/],['queue',/Task 1 queued/],['parallel',/Task 2 queued/],['steer',/Instruction sent to task 1\./]]) {
-      const sample=provider && file==='parallel' ? 'named' : file;
+    for(const [file,expected] of [['status',/No jobs/],['interrupt',/^\[interrupt\]$/],['queue',/Task 1 queued/],['parallel',/Task 2 queued/],[projectSteer?'projectsteer':'steer',projectSteer?/Instruction sent to task 2 for project atlas\./:/Instruction sent to task 1\./]]) {
+      const sample=(provider || projectSteer) && file==='parallel' ? 'named' : file;
       const raw=readFileSync(join(dir,(echo?'echo-':'')+sample+'.pcm'));
       let end=raw.length;
       while (end>0 && Math.abs(raw.readInt16LE(end-2))<200) end-=2;
@@ -162,7 +165,11 @@ async function run() {
       console.log(file,Math.round(arrivals[index]-sent)+' ms from '+(manual?'commit':'trimmed sample end')+' to data response',replies[index]);
       if (file==='queue' || file==='parallel') {
         // Keep both workspaces live until the targeted spoken correction arrives.
-        workers.push(runNext(store,provider||'fixture',()=>{},AbortSignal.timeout(90000),async (...args)=>{
+        workers.push(runNext(store,provider||(projectSteer?'codex':'fixture'),()=>{},AbortSignal.timeout(90000),async (...args)=>{
+          if (projectSteer) {
+            let turns=0;
+            return {async turn() { turns++; await hold; return JSON.stringify({result:turns===1?'Fixture passed':'Follow-up verified in same workspace',patch:'',check:'skipped'}); }, async close() {}};
+          }
           const open=provider ? require('../check-worker/clients.cjs').scriptedSession : openSession;
           const session=await open(...args);
           return {...session,async turn(prompt){
@@ -180,9 +187,10 @@ async function run() {
     assert.ok(jobs.every(job=>job.status==='running'));
     assert.match(jobs[0].goal,/login/i);
     assert.match(jobs[1].goal,/scheme/i);
-    assert.equal(jobs[1].project,provider?'atlas':null);
-    assert.deepEqual(await store.instructions(jobs[1].id,'0'),[]);
-    const instructions=await store.instructions(jobs[0].id,'0');
+    assert.equal(jobs[1].project,(provider || projectSteer)?'atlas':null);
+    const target=projectSteer?1:0, untouched=projectSteer?0:1;
+    assert.deepEqual(await store.instructions(jobs[untouched].id,'0'),[]);
+    const instructions=await store.instructions(jobs[target].id,'0');
     assert.equal(instructions.length,1);
     assert.match(instructions[0].message,/second case/i);
     const beforeFinish=replies.length;
@@ -191,9 +199,9 @@ async function run() {
     assert.deepEqual(proactive,[]);
     release();
     await Promise.all(workers);
-    const other=(await store.history(jobs[1].id)).at(-1);
+    const other=(await store.history(jobs[untouched].id)).at(-1);
     assert.equal(other.detail,provider?'first reply':'Fixture passed');
-    const last=(await store.history(jobs[0].id)).at(-1);
+    const last=(await store.history(jobs[target].id)).at(-1);
     assert.equal(last.detail,provider?'correction received':'Follow-up verified in same workspace');
     if (provider) {
       assert.equal(last.evidence.provider,provider);
@@ -221,8 +229,8 @@ async function run() {
     }
     for(let i=0;i<100 && replies.length<beforeFinish+2;i++) await sleep(50);
     assert.deepEqual(proactive,replies.slice(beforeFinish));
-    assert.deepEqual(replies.slice(beforeFinish).sort(),[1,2].map(n=>'Task '+n+(provider ? ' finished. Changes saved. The repository check passed.' : ' is finished.')));
-    console.log('PASS:',provider||'fixture','two concurrent tasks, only task one corrected, both finish messages received.');
+    assert.deepEqual(replies.slice(beforeFinish).sort(),[1,2].map(n=>'Task '+n+(provider ? ' finished. Changes saved. The repository check passed.' : projectSteer ? ' finished. No changes saved. No passing check was recorded.' : ' is finished.')));
+    console.log('PASS:',provider||'fixture','two concurrent tasks, only task '+jobs[target].taskNumber+' corrected, both finish messages received.');
     if (!provider) {
       let lost=false;
       phone.on(rtc.RoomEvent.ParticipantDisconnected,peer=>{if(peer.identity==='voice-agent') lost=true;});

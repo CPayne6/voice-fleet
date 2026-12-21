@@ -87,3 +87,35 @@ test('project discovery requires an exact read-only command after the wake phras
   }
   assert.equal(parseCommand('queue project atlas to list projects').kind, 'queue');
 });
+
+test('routes explicit suffix projects and rejects malformed selectors', () => {
+  assert.deepEqual(parseCommand('queue a job to fix the login form on project Atlas'), {kind:'queue',goal:'fix the login form',project:'atlas'});
+  assert.deepEqual(parseCommand('cue job check tests on project web-app.'), {kind:'queue',goal:'check tests',project:'web-app'});
+  for (const input of ['queue a job to project atlas fix login', 'queue a job for project', 'queue a job to project', 'queue a job to fix login on project', 'queue a job to fix login on project ../bad', 'queue a job to fix login on project atlas and project web', 'queue a job to fix login on project atlas on project web']) {
+    assert.deepEqual(parseCommand(input), {kind:'unknown'}, input);
+  }
+  assert.deepEqual(parseCommand('queue a job to fix the login form'), {kind:'queue',goal:'fix the login form'});
+  assert.deepEqual(parseCommand('queue job review project documentation'), {kind:'queue',goal:'review project documentation'});
+});
+
+test('project steering requires an explicit valid alias and instruction', () => {
+  assert.deepEqual(parseCommand('Tell project Atlas to fix login'), {kind:'steer',project:'atlas',message:'fix login'});
+  for (const input of ['tell project', 'tell project atlas', 'tell project atlas to ', 'tell project ../bad to fix login', 'tell project atlas fix login', 'tell project atlas to fix login on project web']) assert.deepEqual(parseCommand(input), {kind:'unknown'}, input);
+  assert.deepEqual(parseCommand('tell task 2 fix login'), {kind:'steer',task:2,message:'fix login'});
+});
+
+test('wake dashes and project selectors remain unambiguous', () => {
+  const gate = new WakeGate();
+  assert.equal(gate.receive('Fleet\u2014check status', 'Fleet'), 'check status');
+  assert.equal(gate.receive('Fleet\u2013check status', 'Fleet'), 'check status');
+  assert.deepEqual(parseCommand('queue a job to fix login for project atlas'), {kind:'queue',goal:'fix login',project:'atlas'});
+  assert.deepEqual(parseCommand('queue project atlas to fix login on project web'), {kind:'unknown'});
+  assert.deepEqual(parseCommand('queue job for project atlas to fix login for project web'), {kind:'unknown'});
+  assert.deepEqual(parseCommand('queue a job to fix login for project'), {kind:'unknown'});
+});
+
+test('generic and numbered steering reject conflicting project selectors', () => {
+  for (const input of ['tell the agent fix login on project atlas', 'tell task one fix login for project atlas', 'tell task 2 fix login on project']) assert.deepEqual(parseCommand(input), {kind:'ambiguous-project'}, input);
+  assert.deepEqual(parseCommand('tell the agent review project documentation'), {kind:'steer',message:'review project documentation'});
+  assert.deepEqual(parseCommand('tell task one fix login'), {kind:'steer',task:1,message:'fix login'});
+});

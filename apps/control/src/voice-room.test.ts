@@ -90,3 +90,54 @@ test('one start cue per observed task, quiet modes suppress it, completion is pr
   assert.deepEqual(packets.map(p=>p.type),['started','response']);
   assert.equal(packets[1].proactive,true);
 });
+
+test('project steering requires one allowlisted active job and never falls back', async () => {
+  const { steerVoice } = await import('./voice-room.js');
+  const previous = process.env.FLEET_PROJECTS;
+  process.env.FLEET_PROJECTS = 'atlas,web';
+  try {
+    const calls: string[] = [];
+    let active = [
+      {id:'a',taskNumber:1,status:'running',project:'atlas'},
+      {id:'b',taskNumber:2,status:'queued',project:'web'}
+    ];
+    const jobs = {list:async()=>active, steer:async(id:string)=>{calls.push(id);}} as unknown as Pick<JobStore,'list'|'steer'>;
+    let notified=0;
+    const steer = (project:string) => steerVoice(jobs,()=>{notified++;},'request','fix login',undefined,project);
+    assert.equal(await steer('missing'),'Unknown project. No instruction sent.');
+    assert.equal(await steer('atlas'),'Instruction sent to task 1 for project atlas.');
+    active.push({id:'c',taskNumber:3,status:'queued',project:'atlas'});
+    assert.equal(await steer('atlas'),'Project atlas has 2 active tasks: 1, 3. Repeat the instruction with a task number.');
+    active.push(...[4,5,6,7,8].map(taskNumber=>({id:String(taskNumber),taskNumber,status:'running',project:'atlas'})));
+    assert.equal(await steer('atlas'),'Project atlas has 7 active tasks: 1, 3, 4, 5, 6, and others. Repeat the instruction with a task number.');
+    active = active.filter(job=>job.project !== 'atlas');
+    assert.equal(await steer('atlas'),'No active task for project atlas. No instruction sent.');
+    assert.deepEqual(calls,['a']);
+    assert.equal(notified,1);
+  } finally { if (previous === undefined) delete process.env.FLEET_PROJECTS; else process.env.FLEET_PROJECTS = previous; }
+});
+
+test('voice status labels only allowlisted projects and bounds output', async () => {
+  const { activeStatus } = await import('./voice-room.js');
+  const previous = process.env.FLEET_PROJECTS;
+  process.env.FLEET_PROJECTS = 'atlas,web';
+  try {
+    const jobs = [
+      {taskNumber:1,status:'running',project:'atlas'},
+      {taskNumber:2,status:'queued',project:null},
+      {taskNumber:3,status:'waiting',project:'private/path'},
+      {taskNumber:4,status:'running',project:'web'},
+      {taskNumber:5,status:'queued',project:'unknown'},
+      {taskNumber:6,status:'running',project:'atlas'},
+      {taskNumber:7,status:'completed',project:'atlas'}
+    ];
+    const result=activeStatus(jobs)!;
+    assert.match(result,/Task 1 for project atlas is running/);
+    assert.match(result,/Task 2 for default project is queued/);
+    assert.match(result,/Task 3 for project unavailable is waiting/);
+    assert.match(result,/Task 4 for project web is running/);
+    assert.match(result,/There are 6 active tasks in total/);
+    assert.doesNotMatch(result,/private|unknown|Task 6|Task 7/);
+    assert.equal(activeStatus([{taskNumber:8,status:'completed',project:null}]),null);
+  } finally { if (previous === undefined) delete process.env.FLEET_PROJECTS; else process.env.FLEET_PROJECTS = previous; }
+});

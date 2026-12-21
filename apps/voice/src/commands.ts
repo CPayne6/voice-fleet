@@ -5,7 +5,7 @@ export interface ControlTransport {
   status(task?: number): Promise<string>;
   projects?(): Promise<string>;
   queue(requestId: string, goal: string, project?: string): Promise<void | string | null>;
-  steer?(requestId: string, message: string, task?: number): Promise<boolean>;
+  steer?(requestId: string, message: string, task?: number, project?: string): Promise<boolean | string>;
   updates?(mode: 'digest'|'live'|'batch'|'snooze'): string;
 }
 
@@ -22,6 +22,7 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
       await interrupt();
       return null;
     }
+    if (command.kind === 'ambiguous-project') return 'Choose a task number or say tell project and its name.';
     if (command.kind === 'projects') return control.projects ? await control.projects() : 'Project list unavailable.';
     if (command.kind === 'status') return await control.status(command.task);
     if (command.kind === 'queue') {
@@ -29,7 +30,9 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
       return response === null ? null : response || 'Job queued.';
     }
     if (command.kind === 'steer' && control.steer) {
-      if (!await control.steer(randomUUID(),command.message,command.task)) return 'Check the active task number.';
+      const result = await control.steer(randomUUID(),command.message,command.task,command.project);
+      if (typeof result === 'string') return result;
+      if (!result) return 'Check the active task number.';
       return command.task === undefined ? 'Instruction sent.' : 'Instruction sent to task '+command.task+'.';
     }
     if (control.updates && (command.kind === 'digest' || command.kind === 'live' || command.kind === 'batch' || command.kind === 'snooze')) return control.updates(command.kind);
@@ -48,7 +51,8 @@ export function localControl(): ControlTransport {
       if (task !== undefined) return taskStatus(task,jobs);
       return `${jobs.length} jobs in the fleet.`;
     },
-    async steer(requestId, message, task) {
+    async steer(requestId, message, task, project) {
+      if (project !== undefined) return 'Project steering is unavailable in this local transport.';
       const response = await fetch(`${base}/api/jobs`);
       if (!response.ok) throw Error('Control request failed');
       const jobs = await response.json() as Array<{ id: string; status: string; taskNumber:number }>;
@@ -64,4 +68,3 @@ export function localControl(): ControlTransport {
     },
   };
 }
-

@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Announcements, parseCommand, taskStatus } from '@fleet/core'
 import { CommandBar } from './CommandBar'
 import './voice.css'
@@ -75,6 +75,7 @@ export function VoiceControls({ jobs, ready, queue, steer }: { jobs: Job[]; read
         response = action.project ? 'Use the native headset call for named projects.' : await queue(action.goal)
         break
       case 'steer': {
+        if (action.project) { response = 'Use the native headset call for named projects.'; break }
         const eligible = jobs.filter(job => job.status === 'queued' || job.status === 'running')
         const target = action.task === undefined ? (eligible.length === 1 ? eligible[0] : undefined) : eligible.find(job => job.taskNumber === action.task)
         if (!target) {
@@ -94,6 +95,7 @@ export function VoiceControls({ jobs, ready, queue, steer }: { jobs: Job[]; read
         setMode(policy.current.mode)
         response = action.kind === 'live' ? 'Live updates selected.' : 'Digest mode selected.'
         break
+      case 'ambiguous-project': response = 'Choose a task number or use the native headset call for named projects.'; break
       case 'status': {
         if (action.task !== undefined) {
           response = taskStatus(action.task, jobs)
@@ -122,4 +124,3 @@ export function VoiceControls({ jobs, ready, queue, steer }: { jobs: Job[]; read
     <div className="voice-preview" role="status" aria-live="polite"><span>Latest update</span><p>{message}</p></div>
   </section></>
 }
-
