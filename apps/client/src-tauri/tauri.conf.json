@@ -1,0 +1,17 @@
+﻿{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Voice Fleet",
+  "version": "0.1.0",
+  "identifier": "com.voicefleet.app",
+  "build": {
+    "beforeDevCommand": "pnpm dev --host 127.0.0.1 --port 1420 --strictPort",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{ "label": "main", "title": "Voice Fleet", "width": 1100, "height": 750 }],
+    "security": { "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:1420 ws://127.0.0.1:1420; style-src 'self' 'unsafe-inline'" }
+  },
+  "bundle": { "active": false }
+}

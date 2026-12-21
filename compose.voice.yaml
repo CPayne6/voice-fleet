@@ -1,0 +1,34 @@
+services:
+  control:
+    environment:
+      LIVEKIT_URL: ${LIVEKIT_URL:?Set LIVEKIT_URL to the external wss URL}
+      LIVEKIT_INTERNAL_URL: ws://livekit:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET}
+      FLEET_LOCAL_STT: "1"
+      FLEET_EARLY_STT: "${FLEET_EARLY_STT:-1}"
+      FLEET_WAKE_PHRASE: ${FLEET_WAKE_PHRASE:-Fleet}
+  livekit:
+    image: livekit/livekit-server:latest
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET}"
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          node_ip: ${FLEET_LAN_IP:?Set FLEET_LAN_IP}
+          advertise_internal_ip: true
+    ports:
+      - "${FLEET_LAN_IP:?Set FLEET_LAN_IP}:7880:7880/tcp"
+      - "${FLEET_LAN_IP:?Set FLEET_LAN_IP}:7881:7881/tcp"
+      - "${FLEET_LAN_IP:?Set FLEET_LAN_IP}:7882:7882/udp"
+    restart: unless-stopped
+  whisper:
+    image: ghcr.io/ggml-org/whisper.cpp:main
+    network_mode: service:control
+    volumes:
+      - ${WHISPER_MODEL_DIR:?Set WHISPER_MODEL_DIR}:/models:ro
+    entrypoint: ["whisper-server"]
+    command: [ "--host", "127.0.0.1", "--port", "8080", "-m", "/models/ggml-base.en.bin", "--threads", "${FLEET_WHISPER_THREADS:-4}"]
+    restart: unless-stopped

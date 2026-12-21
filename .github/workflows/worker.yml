@@ -1,0 +1,66 @@
+name: Build worker image
+on:
+  workflow_dispatch:
+    inputs:
+      browser:
+        description: Include headless Chromium and Playwright checks
+        type: boolean
+        default: false
+      claude_version:
+        description: Exact Claude Code npm version
+        required: true
+        type: string
+      codex_version:
+        description: Exact Codex npm version
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fleet/runner build
+      - name: Build local image
+        env:
+          CLAUDE_VERSION: ${{ inputs.claude_version }}
+          CODEX_VERSION: ${{ inputs.codex_version }}
+          INCLUDE_BROWSER: ${{ inputs.browser }}
+        run: |
+          [[ "$CLAUDE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$CODEX_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          docker build -f infra/worker/Dockerfile --build-arg "CLAUDE_VERSION=$CLAUDE_VERSION" --build-arg "CODEX_VERSION=$CODEX_VERSION" -t fleet-worker:ci .
+          if [[ "$INCLUDE_BROWSER" == true ]]; then
+            docker build -f infra/worker/Dockerfile.browser -t fleet-worker:browser infra/worker
+            docker tag fleet-worker:browser fleet-worker:ci
+            docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+              fleet-worker:ci sh -ec 'mkdir site && echo "<main>Fleet</main>" > site/index.html && node /opt/fleet/browser.cjs site main'
+          fi
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            -v "$GITHUB_WORKSPACE/apps/runner/dist:/test/apps/runner/dist:ro" \
+            -v "$GITHUB_WORKSPACE/infra/check-worker:/test/infra/check-worker:ro" \
+            -v "$GITHUB_WORKSPACE/infra/gateway/server.js:/test/infra/gateway/server.js:ro" \
+            fleet-worker:ci node /test/infra/check-worker/clients.cjs
+          node infra/check-worker/docker.cjs
+          node infra/check-worker/gateway-discovery.cjs
+          docker image inspect fleet-worker:ci --format 'Local image ID: {{.Id}}'
+          docker image inspect fleet-worker:ci --format '{{.Id}}' > worker-image.id
+          docker save fleet-worker:ci -o worker-image.tar
+          sha256sum worker-image.tar | tee worker-image.tar.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fleet-worker-image
+          path: |
+            worker-image.tar
+            worker-image.tar.sha256
+            worker-image.id
+          retention-days: 3

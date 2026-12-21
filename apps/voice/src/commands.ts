@@ -1,0 +1,67 @@
+import { randomUUID } from 'node:crypto';
+import { parseCommand, taskStatus } from '@fleet/core';
+
+export interface ControlTransport {
+  status(task?: number): Promise<string>;
+  projects?(): Promise<string>;
+  queue(requestId: string, goal: string, project?: string): Promise<void | string | null>;
+  steer?(requestId: string, message: string, task?: number): Promise<boolean>;
+  updates?(mode: 'digest'|'live'|'batch'|'snooze'): string;
+}
+
+export async function handleTranscript(payload: Uint8Array, control: ControlTransport, interrupt?: () => Promise<void>): Promise<string | null> {
+  if (payload.length > 8192) return null;
+  let input: unknown;
+  try { input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload)); } catch { return null; }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const data = input as Record<string, unknown>;
+  if (data.type !== 'transcript' || typeof data.text !== 'string' || data.text.length > 2200) return null;
+  const command = parseCommand(data.text);
+  try {
+    if (command.kind === 'stop' && interrupt) {
+      await interrupt();
+      return null;
+    }
+    if (command.kind === 'projects') return control.projects ? await control.projects() : 'Project list unavailable.';
+    if (command.kind === 'status') return await control.status(command.task);
+    if (command.kind === 'queue') {
+      const response = await control.queue(randomUUID(), command.goal, command.project);
+      return response === null ? null : response || 'Job queued.';
+    }
+    if (command.kind === 'steer' && control.steer) {
+      if (!await control.steer(randomUUID(),command.message,command.task)) return 'Check the active task number.';
+      return command.task === undefined ? 'Instruction sent.' : 'Instruction sent to task '+command.task+'.';
+    }
+    if (control.updates && (command.kind === 'digest' || command.kind === 'live' || command.kind === 'batch' || command.kind === 'snooze')) return control.updates(command.kind);
+    return 'That command is not supported here.';
+  } catch { return 'The control service is unavailable.'; }
+}
+
+export function localControl(): ControlTransport {
+  const base = 'http://127.0.0.1:3210';
+  return {
+    async status(task) {
+      const response = await fetch(`${base}/api/jobs`);
+      if (!response.ok) throw Error('Control request failed');
+      const jobs = await response.json() as unknown;
+      if (!Array.isArray(jobs)) throw Error('Invalid response');
+      if (task !== undefined) return taskStatus(task,jobs);
+      return `${jobs.length} jobs in the fleet.`;
+    },
+    async steer(requestId, message, task) {
+      const response = await fetch(`${base}/api/jobs`);
+      if (!response.ok) throw Error('Control request failed');
+      const jobs = await response.json() as Array<{ id: string; status: string; taskNumber:number }>;
+      const active = jobs.filter(job => (job.status === 'queued' || job.status === 'running') && (task === undefined || job.taskNumber === task));
+      if (active.length !== 1) return false;
+      const result = await fetch(`${base}/api/jobs/${encodeURIComponent(active[0].id)}/instructions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requestId, message }) });
+      if (!result.ok) throw Error('Control request failed');
+      return true;
+    },
+    async queue(requestId, goal, project) {
+      const response = await fetch(`${base}/api/jobs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requestId, goal, project }) });
+      if (!response.ok) throw Error('Control request failed');
+    },
+  };
+}
+

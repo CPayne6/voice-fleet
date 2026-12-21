@@ -1,0 +1,19 @@
+{
+  "name": "voice-fleet",
+  "private": true,
+  "packageManager": "pnpm@10.26.2",
+  "scripts": {
+    "test:rtc": "pnpm build && node infra/voice-check/run.cjs",
+    "native": "pnpm --filter @fleet/client exec tauri",
+    "test:voice": "pnpm build && node apps/control/dist/voice-check.js",
+    "preview": "pnpm build && node apps/control/dist/preview.js",
+    "build": "tsc -b && pnpm --filter @fleet/client build",
+    "test": "pnpm build && node --test --test-concurrency=2 \"packages/fleet/dist/*.test.js\" \"apps/control/dist/*.test.js\" \"apps/voice/dist/*.test.js\"",
+    "dev": "pnpm build && node apps/control/dist/main.js",
+    "test:browser": "pnpm build && node apps/control/dist/browser-check.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "~5.9.3"
+  }
+}

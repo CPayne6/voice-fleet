@@ -1,0 +1,32 @@
+# Android phone setup
+
+The standalone phone APK is a debug-signed ARM64 build for Android 9 or newer. Download the **Standalone Android phone** workflow artifact or use `artifacts/phone/voice-fleet-arm64.apk`. Verify its SHA-256 against the matching build output before installing. Builds signed by different keys cannot update each other; uninstalling removes app data. See [native build notes](NATIVE.md) for rebuilding and signing.
+
+1. Enter your deployed Fleet server's trusted HTTPS origin, such as `https://fleet.example.com`, with no path. Sign in through Cloudflare Access; check the domain shown during redirects before entering credentials. The server must already be deployed and reachable. **Server** changes the address, stops the call and clears the app's web session.
+2. Connect the headset and install an offline English Android text-to-speech voice. Tap **Headset**, choose whether to use headset media buttons and whether to wait for a tap before sending, then tap **Start voice while screen is locked**. Grant the requested microphone, Bluetooth and notification permissions. Wait for “Voice Fleet connected” before locking the screen.
+3. Say “Fleet, check status.” To end the call, use **End** in the notification or **Headset** → **End voice**. The native notification's **Send / interrupt** action submits a buffered turn or stops spoken output.
+
+With headset media buttons enabled, a play/pause event interrupts speech or sends buffered audio. Next track snoozes routine updates for 15 minutes. Previous track requests a one-time digest. Two separate play/pause events within 80-380 ms also request snooze, after the first tap takes effect. On the Sony WF-1000XM6, [Sony's guide](https://helpguide.sony.net/mdr/2985/v1/en/contents/F038_Controlling_the_audio_device.html) maps the right earbud's single tap to play/pause, two quick taps to next track, and three quick taps to previous or current track. The left earbud's double and triple taps are Quick Access, not these media controls. Actual events depend on Bluetooth support, headset settings, Android routing and the active media session; they may be consumed by another app or differ on the device. Verify the mappings on the target earbuds before relying on them.
+
+With **Wait for a tap**, speak the wake phrase and command then tap; turns longer than one minute are discarded at the next tap. Otherwise, silence can submit the turn.
+
+Examples after the wake phrase include “check status,” “check task 2,” “what finished,” “snooze updates,” “stop speaking,” “live mode,” “digest mode,” “queue job review the changes,” and “tell task 2 check the tests.” Steering is queued for the selected task; approvals require the interface. Available actions depend on the server configuration.
+
+**Require Bluetooth call audio** is on by default. The app waits up to eight seconds for Android to report a Bluetooth call route before enabling the microphone. During a call it checks the route every 200 ms and ends the call if that route disappears. Android may briefly reroute audio before the app detects the change. To test with the phone alone, turn this option off before starting the call. The headset button option is independent.
+
+After a network disconnect, the service retries with increasing delays up to six times. The notification shows reconnection progress. The spoken reconnect alert depends on audio routing. The token request can store a refreshed Access cookie returned by the server. A redirect or 401/403 requires signing in again in the app before starting a new call; a connection failure alone does not establish that the session expired. Check that an offline English voice is installed if the call stops before connecting.
+
+Before relying on the phone, physically verify sign-in, permission denial and regrant, headset microphone and output routing, wake phrase and response, tap and double-tap behavior, screen lock, disconnect and reconnect, and ending the call from the notification. These interactions have not been established by the source code alone.
+
+With [named projects](RUNNER.md#named-projects) configured, say “Fleet, queue project Atlas to review the color scheme.” Listen for the project name and task number. Use the number for follow-ups. This feature requires a coding runner.
+
+## Headset sounds
+
+The short sounds option is on by default. A single tone acknowledges a local send tap. Wait for the spoken reply to confirm server acceptance. A double tone signals an observed worker start when speech is idle and live updates are enabled. An incoming announcement can play a cue with a 300 ms lead-in. Direct command replies skip this delay. Turn sounds off in **Headset** before starting a call. The app uses call audio and does not change system volume.
+
+## Offline replies
+
+Open **Headset → Recent replies** to read the last 30 server replies received by this phone, newest first. These snapshots can be stale. Approval decisions still require a live connection. The app stores reply text and timestamps in a private SQLite file excluded from Android backups. It does not cache microphone recordings or submitted commands here. Anyone with access to the unlocked app can read the history, even after a web session expires. **Clear history** removes all replies. Changing the server in the standalone app also clears history.
+
+
+If the phone reports the voice agent unavailable, check the server voice service and retry. If it reports a voice connection failure, check WARP and the private media route. A sign-in prompt means reopen the app and authenticate; a Bluetooth route message means reconnect the headset. The phone waits for the agent's readiness response before enabling the microphone or announcing a connection.

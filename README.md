@@ -1,0 +1,77 @@
+# Voice Fleet
+
+Run independent coding tasks from a headset and hear only the updates that need attention. See the [scaffolding plan](docs/PLAN.md) for the proposed system and delivery order.
+
+Start with [Linux and Android installation](docs/SETUP.md). The phone uses LiveKit audio and local transcription to control a PostgreSQL job queue. Execution is opt-in. The native Android call path still needs a device build and headset test.
+
+## Local preview
+
+Run `pnpm preview` from the repository root and open http://127.0.0.1:3211/. This loopback-only review server uses an in-memory database with sample jobs. New jobs run a fixed fixture, without a provider or cloud connection. Data disappears when the server stops; press Ctrl+C to stop it. Unset `PGHOST` before starting. This preview is for local review, not production.
+
+## Worker checks
+
+Run `pnpm test:browser` with Chrome installed. Playwright submits a job in one browser context and checks the result in both desktop and phone layouts using disposable embedded Postgres. Screenshots land in `artifacts/`. Run `pnpm test` for the access, queue, restart, worker and parser tests.
+
+With a dedicated development database, set `FLEET_WORKER_MODE=fixture` before starting the API to process the queue with a temporary file check. This consumes queued jobs regardless of their description. One job runs at a time. An interrupted lease fails after eleven minutes without automatic retry.
+
+For provider jobs, see [runner setup](docs/RUNNER.md). A separate Linux service uses disposable Docker containers and a [credential gateway](infra/gateway/README.md). The host saves validated patches locally. Real provider execution and deployment remain unverified.
+
+Use Node 22 and pnpm 10.26.2 from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm test
+pnpm dev
+```
+
+Configure the development database below before starting the app to enable jobs. Open [the dashboard](http://127.0.0.1:3210/) in two tabs, queue a job, select it in the second tab and cancel it. Both tabs should update. Restart the app and check that the job still has both events. Without a database only the [notification demo](http://127.0.0.1:3210/demo) works. Stop with Ctrl+C.
+
+- `apps/client` adapts the [Vite React TypeScript starter](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) from create-vite 9.4.1. See [license](apps/client/LICENSE).
+- `apps/control` hosts the dashboard, API and Socket.IO server. Production requires Cloudflare Access on HTTP and live connections. Local development without Access is loopback only.
+- `packages/fleet` contains the notification policy and tests. It expects ordered, trusted events and keeps state in memory for one simulation.
+
+## Development database
+
+The backend uses separate PostgreSQL 17 development and production stores, with identity, operations, and conversations schemas. Set DEV_DB_PASSWORD and run `docker compose -f compose.dev.yaml up -d db`. For `pnpm dev`, set PGHOST=127.0.0.1, PGPORT=5433, PGDATABASE=fleet_dev, PGUSER=postgres, and PGPASSWORD to the development password. Without PGHOST the app remains in simulation mode. Migrations run automatically.
+
+SQLite is planned for installed devices; browsers use IndexedDB. There is no staging database.
+
+## Deployment
+
+For the Linux server, tunnel, Android voice workflow, and current limitations, see [Linux setup](docs/SETUP.md).
+
+
+Push to GitHub main with Actions enabled and package write access. After the first successful build, copy the release bundle described in [Linux setup](docs/SETUP.md) to `/opt/voice-fleet` on the Linux server. Use lowercase names below. For private images, run `docker login ghcr.io` with read-only package access as the deployment user.
+
+```sh
+cd /opt/voice-fleet
+# Edit the existing .env without overwriting its secrets:
+# FLEET_IMAGE=ghcr.io/owner/repository
+# POSTGRES_PASSWORD=<strong unique password>
+# CF_ACCESS_TEAM=<team slug without .cloudflareaccess.com>
+# CF_ACCESS_AUD=<application audience tag>
+# CF_ACCESS_OWNER=<your sign-in email>
+chmod 600 .env
+docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml up -d --pull always --wait
+curl http://127.0.0.1:3210/health
+```
+
+The PostgreSQL 17 Compose service uses database fleet_prod and user postgres and a private persistent volume. Set POSTGRES_PASSWORD in the existing .env before startup; migrations run automatically.
+
+Back up with `docker compose exec -T db pg_dump -U postgres -d fleet_prod > fleet-backup.sql`. Protect the backup and copy it off-host. Test restores on an isolated database first. To restore a trusted backup, stop application traffic, verify the target, and run `docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d empty_restore_target < fleet-backup.sql`. Replace empty_restore_target with a fresh database name. Image rollback does not revert migrations.
+
+For a registry deployment with the packaged host runner, follow the [coordinated update guide](docs/SETUP.md#coordinated-registry-updates). Replace any existing Compose-only cron job. The following entry requires a deployment account with Docker and runner service management access.
+
+```cron
+*/5 * * * * cd /opt/voice-fleet && bash infra/host/update.sh
+```
+
+To roll back, set `FLEET_TAG=<full commit SHA>` in `.env` and run the same updater. Set the tag to `main` to resume tracking releases.
+
+## Cloudflare Tunnel
+
+1. Before production startup, protect the entire hostname (for example `fleet.example.com`) with a [Cloudflare Access application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/) allowing only your account. Copy its team slug, audience tag and your email into the server settings above. NestJS uses jose 6 and [Cloudflare's JWT validation guidance](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) to verify identity at the origin. Only the health check is anonymous.
+2. Create a [remotely managed tunnel](https://developers.cloudflare.com/tunnel/get-started/). Add `COMPOSE_PROFILES=tunnel` and `TUNNEL_TOKEN=<connector token>` to the server's existing `.env`. Keep it private with `chmod 600 .env`. Run `docker compose up -d --wait`.
+3. Route the protected hostname to `http://control:3210` inside Compose. Check that a private browser prompts for authentication before showing the dashboard or `/demo`. If you already run cloudflared directly on this host, skip step 2 and route to `http://127.0.0.1:3210`.
+
+

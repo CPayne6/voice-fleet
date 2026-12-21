@@ -1,0 +1,117 @@
+﻿package com.voicefleet.app
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.view.View
+import android.view.WindowInsets
+import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.net.URI
+import java.util.Locale
+
+class MainActivity : Activity() {
+    private lateinit var browser: WebView
+    private lateinit var address: TextView
+    private val preferences by lazy { getSharedPreferences("fleet", MODE_PRIVATE) }
+
+    private fun origin(input: String): String? = try {
+        val uri = URI(input.trim())
+        val host = uri.host?.lowercase(Locale.ROOT)
+        if (!uri.scheme.equals("https", true) || host.isNullOrBlank() || uri.userInfo != null ||
+            uri.rawQuery != null || uri.rawFragment != null || (uri.rawPath != "" && uri.rawPath != "/") ||
+            uri.port !in -1..65535 || uri.port == 0) null
+        else "https://" + host + (if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}")
+    } catch (_: Exception) { null }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        window.statusBarColor = Color.rgb(16, 18, 21)
+        window.navigationBarColor = Color.rgb(16, 18, 21)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(16, 18, 21)) }
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 6, 12, 6) }
+        address = TextView(this).apply { setTextColor(Color.rgb(118, 222, 208)); textSize = 13f; setPadding(4, 12, 4, 12) }
+        bar.addView(address, LinearLayout.LayoutParams(0, -2, 1f))
+        bar.addView(Button(this).apply { text = "Server"; setOnClickListener { editServer() } })
+        bar.addView(Button(this).apply {
+            text = "Headset"
+            setOnClickListener {
+                if (preferences.contains("origin")) startActivity(android.content.Intent(this@MainActivity,CallPermission::class.java))
+                else editServer()
+            }
+        })
+        root.addView(bar)
+        browser = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest) { request.deny() }
+                override fun onShowFileChooser(view: WebView?, callback: android.webkit.ValueCallback<Array<android.net.Uri>>?, params: FileChooserParams?): Boolean { callback?.onReceiveValue(null); return true }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    val uri = android.net.Uri.parse(url)
+                    address.text = if (uri.scheme == "https") uri.authority else ""
+                }
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = !request.url.scheme.equals("https", true)
+                @Suppress("DEPRECATION")
+                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = !android.net.Uri.parse(url).scheme.equals("https", true)
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    val scheme = request.url.scheme
+                    return if (scheme.equals("http", true) || scheme.equals("file", true) || scheme.equals("content", true)) WebResourceResponse("text/plain", "UTF-8", null) else null
+                }
+            }
+        }
+        root.addView(browser, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (android.os.Build.VERSION.SDK_INT >= 23) root.setOnApplyWindowInsetsListener { view, insets ->
+            @Suppress("DEPRECATION")
+            view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            insets
+        }
+        setContentView(root)
+        val saved = preferences.getString("origin", null)?.let(::origin)
+        if (saved == null) editServer() else loadServer(saved)
+    }
+
+    private fun loadServer(value: String) { address.text = value; browser.loadUrl(value) }
+    private fun editServer() {
+        val input = EditText(this).apply { hint = "https://fleet.example.com"; setSingleLine(); setText(preferences.getString("origin", "")) }
+        val dialog = AlertDialog.Builder(this).setTitle("Fleet server origin").setMessage("Enter a trusted HTTPS server address.").setView(input).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = origin(input.text.toString())
+                if (value == null) { input.error = "Enter an HTTPS origin without a path or credentials"; return@setOnClickListener }
+                val old = preferences.getString("origin", null)
+                if (old != value) {
+                    preferences.edit().remove("origin").apply()
+                    ReplyHistory.clear(this)
+                    stopService(Intent(this, FleetCall::class.java))
+                    browser.stopLoading(); browser.loadUrl("about:blank"); browser.clearHistory(); browser.clearCache(true); browser.clearFormData()
+                    android.webkit.WebStorage.getInstance().deleteAllData()
+                    CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush(); preferences.edit().putString("origin", value).apply(); loadServer(value) }
+                } else loadServer(value)
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() { if (browser.canGoBack()) browser.goBack() else super.onBackPressed() }
+    override fun onDestroy() { browser.destroy(); super.onDestroy() }
+}

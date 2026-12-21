@@ -1,0 +1,34 @@
+name: Standalone Android phone
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test infra/android/history.test.cjs
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - run: gradle --no-daemon -p infra/android/standalone resolvePhone
+      - run: node infra/android/standalone/build.mjs
+      - run: cd artifacts/phone && sha256sum voice-fleet-arm64.apk > voice-fleet-arm64.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-fleet-android-arm64
+          path: |
+            artifacts/phone/voice-fleet-arm64.apk
+            artifacts/phone/voice-fleet-arm64.apk.sha256
+          if-no-files-found: error

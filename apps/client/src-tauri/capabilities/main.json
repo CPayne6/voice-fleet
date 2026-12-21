@@ -1,0 +1,6 @@
+﻿{
+  "identifier": "main",
+  "description": "Main application window with no plugin permissions.",
+  "windows": ["main"],
+  "permissions": []
+}
