@@ -1,0 +1,26 @@
+{
+  "name": "@fleet/control",
+  "private": true,
+  "dependencies": {
+    "@fleet/core": "workspace:*",
+    "@fleet/runner": "workspace:*",
+    "@fleet/voice": "workspace:*",
+    "@nestjs/common": "^11",
+    "@nestjs/core": "^11",
+    "@nestjs/platform-express": "^11",
+    "drizzle-orm": "0.44.7",
+    "jose": "^6.3.1",
+    "livekit-server-sdk": "^2.21.0",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/express": "^5.0.6",
+    "@types/pg": "^8.23.1",
+    "playwright-core": "^1.66.1",
+    "socket.io-client": "^4.8.4"
+  }
+}

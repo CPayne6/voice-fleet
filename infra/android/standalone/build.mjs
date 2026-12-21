@@ -1,0 +1,54 @@
+import {execFileSync} from 'node:child_process';
+import {existsSync, mkdirSync, readFileSync, readdirSync, mkdtempSync, chmodSync, copyFileSync} from 'node:fs';
+import {join, resolve, delimiter} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const src=fileURLToPath(new URL('.',import.meta.url));
+const base=resolve(src,'../../../artifacts/phone');
+const work=mkdtempSync(join(base,'build-'));
+const run=(cmd,args,cwd=work)=>execFileSync(cmd,args,{cwd,stdio:'inherit',windowsHide:true});
+const files=(dir,ext)=>readdirSync(dir).filter(f=>f.endsWith(ext)).map(f=>join(dir,f));
+const tool=(name)=>files(join(base,'tools'),'.jar').find(f=>f.includes(name));
+const platform=files(join(base,'apiClasses'),'.jar')[0];
+const libs=join(base,'phone');
+const jars=files(libs,'.jar');
+const native=[];
+const packages=[];
+const overlays=[];
+run('jar',['xf',tool('aapt2-')]);
+const aapt=join(work,process.platform==='win32'?'aapt2.exe':'aapt2');
+chmodSync(aapt,0o755);
+for (const [i,aar] of files(libs,'.aar').entries()) {
+  const unpack=join(work,'lib'+i);
+  mkdirSync(unpack);
+  run('jar',['xf',aar],unpack);
+  const classes=join(unpack,'classes.jar');
+  if (existsSync(classes)) jars.push(classes);
+  const abi=join(unpack,'jni','arm64-v8a');
+  if(existsSync(abi)) native.push(...files(abi,'.so'));
+  const res=join(unpack,'res');
+  if(existsSync(res)) {
+    const pkg=readFileSync(join(unpack,'AndroidManifest.xml'),'utf8').match(/package="([^"]+)"/)?.[1];
+    if(pkg) packages.push(pkg);
+    const zip=join(work,'resources'+i+'.zip');
+    run(aapt,['compile','--dir',res,'-o',zip]);
+    overlays.push('-R',zip);
+  }
+}
+run(aapt,['compile','--dir',join(src,'res'),'-o','app.zip']);
+run(aapt,['link','-I',platform,'--manifest',join(src,'AndroidManifest.xml'),'--auto-add-overlay',
+  '--java','generated','--extra-packages',packages.join(':'),'-o','resources.apk',...overlays,'-R','app.zip']);
+const sources=readdirSync(join(work,'generated'),{recursive:true}).filter(f=>f.endsWith('R.java')).map(f=>join('generated',f));
+run('javac',['--release','11','-d','rclasses',...sources]);
+run('jar',['cf','resources.jar','-C','rclasses','.']);
+run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+  '-no-stdlib','-no-reflect','-classpath',[platform,...jars].join(delimiter),'-jvm-target','17','-d','phone.jar',
+  join(src,'MainActivity.kt'),join(src,'../FleetCall.kt')]);
+run('java',['-Xmx2g','-cp',tool('r8-'),'com.android.tools.r8.D8','--release','--min-api','28',
+  '--lib',platform,'--output','dex.zip','resources.jar','phone.jar',...jars]);
+const signing=join(base,'debug.p12');
+if (!existsSync(signing)) run('keytool',['-genkeypair','-storetype','PKCS12','-keystore',signing,
+  '-storepass','android','-alias','fleet','-keyalg','RSA','-keysize','3072','-validity','3650','-dname','CN=Voice Fleet Local Debug']);
+run('java',['-cp',tool('apksig-'),join(src,'PackagePhone.java'),signing,...native,'--',...jars]);
+run(aapt,['dump','badging','signed.apk']);
+copyFileSync(join(work,'signed.apk'),join(base,'voice-fleet-arm64.apk'));

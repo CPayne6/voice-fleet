@@ -1,0 +1,14 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env*
+!.env.example
+artifacts/
+*.log
+apps/client/src-tauri/target/
+apps/client/src-tauri/gen/
+apps/client/src-tauri/tauri.android-server.json
+infra/android/standalone/.gradle/
+infra/android/standalone/build/
+/fleet-linux-amd64.tar.gz*
+/runner.env

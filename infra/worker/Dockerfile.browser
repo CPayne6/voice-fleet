@@ -1,0 +1,8 @@
+FROM fleet-worker:ci
+USER root
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/fleet-browsers
+RUN npm install --prefix /opt/fleet --no-audit --no-fund playwright-core@1.66.1 \
+    && /opt/fleet/node_modules/.bin/playwright-core install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* && npm cache clean --force
+COPY browser.cjs /opt/fleet/browser.cjs
+USER 65532:65532

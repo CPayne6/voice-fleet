@@ -1,0 +1,115 @@
+name: Test and publish
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fleet-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres:
+    uses: ./.github/workflows/postgres.yml
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node --test infra/gateway/server.test.js
+      - run: pnpm test:browser
+      - run: pnpm test:voice
+      - name: Run offline provider fixtures in disposable containers
+        run: |
+          docker build -t fleet-check:ci infra/check-worker
+          export FLEET_WORKER_IMAGE="$(docker image inspect fleet-check:ci --format '{{.Id}}')"
+          node infra/check-worker/run.cjs
+      - name: Package Linux runner and deployment files
+        if: github.event_name == 'push'
+        run: bash infra/host/package.sh
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: fleet-linux-amd64
+          path: |
+            fleet-linux-amd64.tar.gz
+            fleet-linux-amd64.tar.gz.sha256
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and run tests
+        run: docker build -t fleet:ci .
+      - name: Check container health and access
+        env:
+          FLEET_IMAGE: fleet
+          FLEET_TAG: ci
+          POSTGRES_PASSWORD: disposable-ci-password
+          CF_ACCESS_TEAM: example
+          CF_ACCESS_AUD: example
+          CF_ACCESS_OWNER: test@example.com
+        run: |
+          docker compose -f compose.yaml -f compose.runner.yaml config --quiet
+          docker compose up -d --wait --wait-timeout 60
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:3210/api/voice/token)
+          case "$status" in 401|403) ;; *) echo "Unexpected voice endpoint response ($status)"; exit 1 ;; esac
+          curl --fail --silent --show-error http://127.0.0.1:3210/health > /dev/null
+          for path in / /demo /api/jobs /api/approvals; do
+            status=$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:3210$path")
+            if [ "$status" != 401 ] && [ "$status" != 403 ]; then
+              echo "Expected 401 or 403 for $path, got $status"
+              exit 1
+            fi
+          done
+      - name: Clean up smoke stack
+        if: always()
+        env:
+          FLEET_IMAGE: fleet
+          FLEET_TAG: ci
+          POSTGRES_PASSWORD: disposable-ci-password
+        run: docker compose down --volumes --remove-orphans
+      - name: Save tested image
+        if: github.event_name == 'push'
+        run: docker save -o fleet.tar fleet:ci
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: tested-image
+          path: fleet.tar
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [image, browser, postgres]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-image
+      - name: Publish tested release
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker load -i fleet.tar
+          docker tag fleet:ci "$image:$GITHUB_SHA"
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image:$GITHUB_SHA"
+          docker tag "$image:$GITHUB_SHA" "$image:main"
+          docker push "$image:main"

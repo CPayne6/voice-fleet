@@ -1,0 +1,469 @@
+package com.voicefleet.app
+
+import android.Manifest.permission.*
+import android.app.*
+import android.content.Intent
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import java.io.File
+import java.util.concurrent.Executors
+import java.text.DateFormat
+import java.util.Date
+import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.media.session.MediaSession
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.media.session.PlaybackState
+import android.view.KeyEvent
+import android.os.*
+import android.speech.tts.TextToSpeech
+import android.view.Gravity
+import android.webkit.CookieManager
+import android.widget.*
+import io.livekit.android.LiveKit
+import io.livekit.android.events.RoomEvent
+import io.livekit.android.events.collect
+import io.livekit.android.room.Room
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+
+private const val embeddedOrigin = "FLEET_ORIGIN"
+
+private fun Context.fleetOrigin() = if (embeddedOrigin.startsWith("https://")) embeddedOrigin
+    else getSharedPreferences("fleet", Context.MODE_PRIVATE).getString("origin", null)
+
+// Serial disk access keeps the audio thread free. No audio, commands or credentials are stored.
+internal object ReplyHistory {
+    private val io = Executors.newSingleThreadExecutor()
+    private fun database(context: Context, action: (SQLiteDatabase) -> Unit) {
+        val app = context.applicationContext
+        io.execute {
+            runCatching {
+                SQLiteDatabase.openOrCreateDatabase(File(app.noBackupFilesDir, "replies.db"), null).use { db ->
+                    db.execSQL("CREATE TABLE IF NOT EXISTS replies (id INTEGER PRIMARY KEY, origin TEXT NOT NULL, received INTEGER NOT NULL, body TEXT NOT NULL)")
+                    action(db)
+                }
+            }
+        }
+    }
+    fun add(context: Context, origin: String, text: String) = database(context) { db ->
+        if (context.fleetOrigin() != origin || text.isBlank()) return@database
+        db.beginTransaction()
+        try {
+            db.execSQL("INSERT INTO replies(origin,received,body) VALUES(?,?,?)", arrayOf(origin,System.currentTimeMillis(),text))
+            db.execSQL("DELETE FROM replies WHERE id NOT IN (SELECT id FROM replies ORDER BY id DESC LIMIT 30)")
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+    fun clear(context: Context) = database(context) { it.delete("replies", null, null) }
+    fun show(activity: Activity) {
+        val origin = activity.fleetOrigin() ?: return
+        database(activity) { db ->
+            val rows = mutableListOf<String>()
+            val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+            db.rawQuery("SELECT received,body FROM replies WHERE origin=? ORDER BY id DESC LIMIT 30", arrayOf(origin)).use {
+                while (it.moveToNext()) rows.add(date.format(Date(it.getLong(0))) + "\n" + it.getString(1))
+            }
+            activity.runOnUiThread {
+                if (!activity.isFinishing && !activity.isDestroyed && activity.fleetOrigin() == origin) {
+                    AlertDialog.Builder(activity).setTitle("Recent replies - saved on phone")
+                        .setMessage(rows.joinToString("\n\n").ifEmpty { "No saved replies." })
+                        .setPositiveButton("Close", null)
+                        .setNeutralButton("Clear history") { _, _ -> clear(activity) }.show()
+                }
+            }
+        }
+    }
+}
+
+fun installCallButton(host: Activity) {
+    val button = Button(host).apply {
+        text = "Headset"
+        setOnClickListener { host.startActivity(Intent(host, CallPermission::class.java)) }
+    }
+    host.addContentView(button, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
+}
+
+class CallPermission : Activity() {
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.setOnApplyWindowInsetsListener { view, insets ->
+            @Suppress("DEPRECATION")
+            view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            insets
+        }
+        val keys = CheckBox(this).apply {
+            text = "Use headset media buttons during this call"
+            isChecked = true
+        }
+        box.addView(keys)
+        val bluetooth = CheckBox(this).apply {
+            text = "Require Bluetooth call audio and end on headset loss"
+            isChecked = true
+        }
+        box.addView(bluetooth)
+        val cues = CheckBox(this).apply {
+            text = "Short sounds for taps, starts and incoming updates"
+            isChecked = true
+        }
+        box.addView(cues)
+        val manual = CheckBox(this).apply {
+            text = "Wait for a tap before sending (up to one minute)"
+        }
+        box.addView(manual)
+        box.addView(Button(this).apply {
+            text = "Start voice while screen is locked"
+            setOnClickListener {
+                intent.putExtra("headset", keys.isChecked)
+                intent.putExtra("bluetooth", bluetooth.isChecked)
+                intent.putExtra("cues", cues.isChecked)
+                intent.putExtra("manual", manual.isChecked)
+                val permissions = mutableListOf(RECORD_AUDIO)
+                if (Build.VERSION.SDK_INT >= 31) permissions.add(BLUETOOTH_CONNECT)
+                if (Build.VERSION.SDK_INT >= 33) permissions.add(POST_NOTIFICATIONS)
+                requestPermissions(permissions.toTypedArray(), 1)
+            }
+        })
+        box.addView(Button(this).apply {
+            text = "End voice"
+            setOnClickListener { stopService(Intent(this@CallPermission, FleetCall::class.java)); finish() }
+        })
+        box.addView(Button(this).apply {
+            text = "Recent replies"
+            setOnClickListener { ReplyHistory.show(this@CallPermission) }
+        })
+        setContentView(ScrollView(this).apply { addView(box) })
+    }
+    override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, names, results)
+        if (code != 1) return
+        if (results.isEmpty() || results.any { it != PERMISSION_GRANTED }) {
+            Toast.makeText(this, "Allow audio and notification permissions to start.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val call = Intent(this, FleetCall::class.java).putExtra("headset",intent.getBooleanExtra("headset",true))
+            .putExtra("bluetooth",intent.getBooleanExtra("bluetooth",true))
+            .putExtra("cues",intent.getBooleanExtra("cues",true))
+            .putExtra("manual",intent.getBooleanExtra("manual",false))
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(call) else startService(call)
+        finish()
+    }
+}
+
+class FleetCall : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var room: Room? = null
+    private var speech: TextToSpeech? = null
+    private var ready = false
+    private var media: MediaSession? = null
+    private var tones: ToneGenerator? = null
+    private var listening = false
+    private var bluetoothOnly = true
+    private fun cue(tone: Int, duration: Int): Boolean {
+        if (!listening || (bluetoothOnly && !hasBluetoothRoute())) return false
+        return runCatching { tones?.startTone(tone, duration) == true }.getOrDefault(false)
+    }
+    private class SignInRequired : SecurityException()
+    private class AgentUnavailable : Exception()
+    private class MediaUnavailable : Exception()
+    private class HeadsetLost : SecurityException()
+    private val audio by lazy { requireNotNull(getSystemService(AudioManager::class.java)) }
+    @Suppress("DEPRECATION")
+    private fun hasBluetoothRoute(): Boolean = if (Build.VERSION.SDK_INT >= 31) {
+        when (audio.communicationDevice?.type) {
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET -> true
+            else -> false
+        }
+    } else audio.isBluetoothScoOn
+    private var lastTap = -1000L
+    private fun tap(physical: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        val twice = physical && now - lastTap in 80L..380L
+        if (physical) lastTap = if (twice) -1000L else now
+        if (!twice && speech?.isSpeaking == true) {
+            tones?.stopTone()
+            speech?.stop()
+            return
+        }
+        val command = if (twice) "snooze" else "commit"
+        if (!twice) cue(ToneGenerator.TONE_PROP_BEEP, 70)
+        scope.launch {
+            runCatching { room?.localParticipant?.publishData(command.toByteArray()) }
+        }
+    }
+
+    private var lastTrackCommand = ""
+    private var lastTrackAt = -1000L
+    private fun trackCommand(command: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (command == lastTrackCommand && now - lastTrackAt < 300L) return
+        lastTrackCommand = command
+        lastTrackAt = now
+        scope.launch { runCatching { room?.localParticipant?.publishData(command.toByteArray()) } }
+    }
+
+    private fun activateHeadset() {
+        media = MediaSession(this,"Voice Fleet call").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onMediaButtonEvent(event: Intent): Boolean {
+                    val key = event.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return false
+                    if (key.keyCode !in listOf(KeyEvent.KEYCODE_HEADSETHOOK,
+                            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY,
+                            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_NEXT,
+                            KeyEvent.KEYCODE_MEDIA_PREVIOUS)) return false
+                    if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) {
+                        when (key.keyCode) {
+                            KeyEvent.KEYCODE_MEDIA_NEXT -> trackCommand("snooze")
+                            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> trackCommand("digest")
+                            else -> tap(true)
+                        }
+                    }
+                    return true
+                }
+                override fun onPlay() = tap(true)
+                override fun onPause() = tap(true)
+                override fun onSkipToNext() = trackCommand("snooze")
+                override fun onSkipToPrevious() = trackCommand("digest")
+            })
+            setPlaybackState(PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                .setState(PlaybackState.STATE_PLAYING,PlaybackState.PLAYBACK_POSITION_UNKNOWN,1f).build())
+            isActive = true
+        }
+    }
+    override fun onBind(intent: Intent?) = null
+
+    private fun notification(message: String): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            val manager = requireNotNull(getSystemService(NotificationManager::class.java))
+            manager.createNotificationChannel(NotificationChannel("voice", "Voice Fleet", NotificationManager.IMPORTANCE_LOW))
+            Notification.Builder(this, "voice")
+        } else Notification.Builder(this)
+        val end = PendingIntent.getService(this, 1, Intent(this, FleetCall::class.java).setAction("end"), PendingIntent.FLAG_IMMUTABLE)
+        val tap = PendingIntent.getService(this, 2, Intent(this, FleetCall::class.java).setAction("tap"), PendingIntent.FLAG_IMMUTABLE)
+        return builder.setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Voice Fleet")
+            .setContentText(message).setOngoing(true)
+            .addAction(android.R.drawable.ic_btn_speak_now, "Send / interrupt", tap)
+            .addAction(android.R.drawable.ic_delete, "End", end).build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "end") { stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "tap") {
+            tap(false)
+            if (speech == null) stopSelf()
+            return START_NOT_STICKY
+        }
+        if (room != null || speech != null) return START_NOT_STICKY
+        bluetoothOnly = intent?.getBooleanExtra("bluetooth",true) != false
+        if (intent?.getBooleanExtra("cues",true) != false)
+            tones = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 25) }.getOrNull()
+        startForeground(42, notification("Connecting..."))
+        scope.launch {
+            try {
+                val initialized = CompletableDeferred<Int>()
+                speech = TextToSpeech(this@FleetCall) { status -> initialized.complete(status) }
+                if (withTimeoutOrNull(8000) { initialized.await() } == TextToSpeech.SUCCESS) {
+                    speech?.voices?.firstOrNull { it.locale.language == "en" && !it.isNetworkConnectionRequired }?.let {
+                        ready = speech?.setVoice(it) == TextToSpeech.SUCCESS
+                    }
+                }
+                if (!ready) {
+                    Toast.makeText(this@FleetCall, "Install an offline English text-to-speech voice before starting a call.", Toast.LENGTH_LONG).show()
+                    stopSelf()
+                    return@launch
+                }
+                val origin = fleetOrigin() ?: error("No server configured")
+                val attributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+                check(speech?.setAudioAttributes(attributes) == TextToSpeech.SUCCESS)
+                check(origin.startsWith("https://"))
+                var retries = 0
+                var connectedBefore = false
+                while (isActive) {
+                    try {
+                        val started = SystemClock.elapsedRealtime()
+                        runCall(origin, intent, connectedBefore)
+                        if (SystemClock.elapsedRealtime() - started >= 60000) retries = 0
+                        connectedBefore = true
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (error: Exception) {
+                        if (!connectedBefore || error is SecurityException) throw error
+                    }
+                    if (retries >= 6) error("Reconnect limit reached")
+                    startForeground(42, notification("Connection lost. Reconnecting..."))
+                    if (retries == 0 && (intent?.getBooleanExtra("bluetooth",true) == false || hasBluetoothRoute()))
+                        speech?.speak("Connection lost. Reconnecting.", TextToSpeech.QUEUE_ADD, null, "lost")
+                    delay(minOf(30000L, 1000L shl retries))
+                    retries++
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: SignInRequired) {
+                speech?.stop()
+                Toast.makeText(this@FleetCall, "Open Voice Fleet, sign in again, then tap Headset.", Toast.LENGTH_LONG).show()
+                stopSelf()
+            }
+            catch (_: AgentUnavailable) {
+                Toast.makeText(this@FleetCall, "Voice agent unavailable. Check the server and try again.", Toast.LENGTH_LONG).show()
+                stopSelf()
+            }
+            catch (_: MediaUnavailable) {
+                Toast.makeText(this@FleetCall, "Voice connection failed. Check WARP and media routing, then retry.", Toast.LENGTH_LONG).show()
+                stopSelf()
+            }
+            catch (_: HeadsetLost) {
+                speech?.stop()
+                Toast.makeText(this@FleetCall, "Bluetooth call audio unavailable. Connect your headset and start again.", Toast.LENGTH_LONG).show()
+                stopSelf()
+            }
+            catch (_: Exception) {
+                Toast.makeText(this@FleetCall, "Voice unavailable. Check sign-in and connection.", Toast.LENGTH_LONG).show()
+                stopSelf()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun runCall(origin: String, intent: Intent?, reconnect: Boolean) = coroutineScope {
+        val endpoint = URL(origin + "/api/voice/token")
+        val cookies = CookieManager.getInstance()
+        val cookie = cookies.getCookie(endpoint.toString()).orEmpty()
+        fun accessCookie(value: String): List<String> = value.split(';')
+            .map { it.trim() }.filter { it.substringBefore('=').trim() == "CF_Authorization" }
+        val credentials = withContext(Dispatchers.IO) {
+            val http = endpoint.openConnection() as HttpsURLConnection
+            try {
+                http.instanceFollowRedirects = false
+                http.connectTimeout = 10000
+                http.readTimeout = 20000
+                http.requestMethod = "POST"
+                http.setRequestProperty("Cookie", cookie)
+                http.setRequestProperty("Content-Type", "application/json")
+                http.doOutput = true
+                val options = JSONObject().put("tapOnly", intent?.getBooleanExtra("manual",false) == true)
+                http.outputStream.use { it.write(options.toString().toByteArray()) }
+                val status = http.responseCode
+                if (status in 300..399 || status == 401 || status == 403) throw SignInRequired()
+                check(status in 200..299)
+                val body = JSONObject(http.inputStream.bufferedReader().use { it.readText() })
+                // A late response must not replace credentials after sign-out or a server switch.
+                if (fleetOrigin() != origin || accessCookie(cookies.getCookie(endpoint.toString()).orEmpty()) != accessCookie(cookie))
+                    throw SignInRequired()
+                val rotated = http.headerFields.entries
+                    .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
+                    .flatMap { it.value.orEmpty() }
+                    .filter { it.substringBefore('=').trim() == "CF_Authorization" }
+                for (header in rotated) cookies.setCookie(endpoint.toString(), header)
+                if (rotated.isNotEmpty()) cookies.flush()
+                body
+            } finally { http.disconnect() }
+        }
+        val session = LiveKit.create(applicationContext)
+        val expiresAt = credentials.optLong("expiresAt",Long.MAX_VALUE)
+        room = session
+        val disconnected = CompletableDeferred<Unit>()
+        val agentReady = CompletableDeferred<Unit>()
+        val requireBluetooth = intent?.getBooleanExtra("bluetooth",true) != false
+        val listener = launch(start = CoroutineStart.UNDISPATCHED) {
+            session.events.collect { event ->
+                if (event is RoomEvent.Disconnected) disconnected.complete(Unit)
+                if (event is RoomEvent.ParticipantDisconnected && event.participant.identity?.value == "voice-agent")
+                    disconnected.complete(Unit)
+                if (event is RoomEvent.DataReceived && event.participant?.identity?.value == "voice-agent") {
+                    val json = runCatching { JSONObject(String(event.data, Charsets.UTF_8)) }.getOrNull()
+                    if (json?.optString("type") == "ready") agentReady.complete(Unit)
+                    if (json?.optString("type") == "interrupt") {
+                        tones?.stopTone()
+                        speech?.stop()
+                    }
+                    if (json?.optString("type") == "started" && speech?.isSpeaking != true)
+                        cue(ToneGenerator.TONE_PROP_BEEP2, 220)
+                    if (json?.optString("type") == "response" && ready) {
+                        val text = json.optString("text").take(500)
+                        if (!requireBluetooth || hasBluetoothRoute()) {
+                            if (json.optBoolean("proactive") && speech?.isSpeaking != true && cue(ToneGenerator.TONE_PROP_ACK, 160))
+                                speech?.playSilentUtterance(300L, TextToSpeech.QUEUE_ADD, "lead-in")
+                            speech?.speak(text, TextToSpeech.QUEUE_ADD, null, "reply")
+                        }
+                        ReplyHistory.add(applicationContext, origin, text)
+                    }
+                }
+            }
+        }
+        try {
+            val endpoint = credentials.getString("url")
+            check(endpoint.startsWith("wss://"))
+            try {
+                if (withTimeoutOrNull(20000) { session.connect(endpoint, credentials.getString("token")); true } != true)
+                    throw MediaUnavailable()
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { throw MediaUnavailable() }
+            // The control service can restart independently of the LiveKit transport.
+            fun agentPresent() = session.remoteParticipants.values.any { it.identity?.value == "voice-agent" }
+            val joined = withTimeoutOrNull(5000) {
+                while (!disconnected.isCompleted && !agentPresent()) delay(100)
+                !disconnected.isCompleted
+            }
+            if (joined != true || !agentPresent()) throw AgentUnavailable()
+            if (credentials.optBoolean("readyProbe")) {
+                val confirmed = withTimeoutOrNull(8000) {
+                    while (!agentReady.isCompleted && !disconnected.isCompleted) {
+                        session.localParticipant.publishData("ready?".toByteArray())
+                        withTimeoutOrNull(400) { agentReady.await() }
+                    }
+                    agentReady.isCompleted && !disconnected.isCompleted
+                }
+                if (confirmed != true || !agentPresent()) throw AgentUnavailable()
+            } else throw AgentUnavailable()
+            if (requireBluetooth) {
+                val routed = withTimeoutOrNull(8000) {
+                    while (!hasBluetoothRoute()) delay(100)
+                    true
+                }
+                if (routed != true) throw HeadsetLost()
+            }
+            if (disconnected.isCompleted || !agentPresent() || System.currentTimeMillis() >= expiresAt) throw AgentUnavailable()
+            if (withTimeoutOrNull(10000) { session.localParticipant.setMicrophoneEnabled(true) } != true) throw MediaUnavailable()
+            if (disconnected.isCompleted || !agentPresent()) throw AgentUnavailable()
+            if (requireBluetooth && !hasBluetoothRoute()) throw HeadsetLost()
+            if (media == null && intent?.getBooleanExtra("headset",true) == true) activateHeadset()
+            listening = true
+            startForeground(42, notification("Listening for Fleet"))
+            speech?.speak(if (reconnect) "Voice Fleet reconnected." else "Voice Fleet connected.",
+                TextToSpeech.QUEUE_ADD, null, "connected")
+            while (!disconnected.isCompleted && agentPresent() && System.currentTimeMillis() < expiresAt) {
+                if (requireBluetooth && !hasBluetoothRoute()) throw HeadsetLost()
+                delay(200)
+            }
+        } finally {
+            listening = false
+            tones?.stopTone()
+            if (requireBluetooth) speech?.stop()
+            listener.cancel()
+            if (room === session) {
+                room = null
+                session.disconnect()
+                session.release()
+            }
+        }
+    }
+    override fun onDestroy() {
+        media?.release()
+        scope.cancel()
+        tones?.release()
+        tones = null
+        room?.disconnect()
+        room?.release()
+        room = null
+        speech?.stop()
+        speech?.shutdown()
+        super.onDestroy()
+    }
+}

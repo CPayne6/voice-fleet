@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: fleet_prod
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d fleet_prod"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+  control:
+    image: ${FLEET_IMAGE:?Set FLEET_IMAGE in .env}:${FLEET_TAG:-main}
+    ports:
+      - "127.0.0.1:3210:3210"
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      PGDATABASE: fleet_prod
+      FLEET_PROJECTS: ${FLEET_PROJECTS:-}
+      CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+      CF_ACCESS_OWNER: ${CF_ACCESS_OWNER:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+  tunnel:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      control:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  db_data:
+

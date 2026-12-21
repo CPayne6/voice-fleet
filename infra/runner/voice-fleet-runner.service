@@ -1,0 +1,24 @@
+[Unit]
+Description=Voice Fleet opt-in host worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fleet-runner
+Group=fleet-runner
+WorkingDirectory=/opt/voice-fleet
+EnvironmentFile=/etc/voice-fleet/runner.env
+ExecStart=/usr/bin/node /opt/voice-fleet/apps/control/dist/worker-main.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/tmp
+StateDirectory=voice-fleet
+
+[Install]
+WantedBy=multi-user.target

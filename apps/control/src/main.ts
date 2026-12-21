@@ -1,0 +1,221 @@
+import 'reflect-metadata';
+import { Controller, Get, Module, OnApplicationShutdown, ServiceUnavailableException } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import type { Request, Response, NextFunction } from 'express';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { resolve } from 'node:path';
+import { Pool } from 'pg';
+import { WorkerListener } from './listener';
+import { Announcements } from '@fleet/core';
+import { migrate } from './database';
+import { createAccessVerifier } from './access';
+import { JobStore } from './jobs';
+import { ApprovalStore } from './approvals';
+import { allowedProject } from './projects';
+import { VoiceRoom } from './voice-room';
+import { attachLive } from './live';
+import { supervise, workerMode, type Mode } from './supervisor';
+import { BadRequestException, Body, Param, ParseUUIDPipe, Post, Req, UnauthorizedException } from '@nestjs/common';
+
+const pool = process.env.PGHOST ? new Pool() : undefined;
+
+@Controller()
+class DemoController implements OnApplicationShutdown {
+  @Get('health')
+  async health() {
+    if (pool) {
+      try { await pool.query('SELECT 1'); }
+      catch { throw new ServiceUnavailableException('Database unavailable'); }
+    }
+    return { status: 'ok', simulation: !pool };
+  }
+
+  onApplicationShutdown() { return pool?.end(); }
+
+  @Get('demo')
+  demo() {
+    const voice = new Announcements();
+    voice.mode = 'digest';
+    voice.receive({ id: '1', task: 1, kind: 'verified' });
+    voice.receive({ id: '2', task: 1, kind: 'completed' });
+    const immediate = voice.receive({ id: '3', task: 2, kind: 'approval' });
+    return { immediate, digest: voice.drain() };
+  }
+}
+
+function accessVerifier() {
+  const { CF_ACCESS_TEAM: team, CF_ACCESS_AUD: audience, CF_ACCESS_OWNER: owner } = process.env;
+  if (!team && !audience && !owner) {
+    if (process.env.PGDATABASE === 'fleet_prod' || process.env.NODE_ENV === 'production' ||
+        (process.env.FLEET_BIND && process.env.FLEET_BIND !== '127.0.0.1')) {
+      throw new Error('Cloudflare Access configuration is required in production');
+    }
+    return undefined;
+  }
+  if (!team || !audience || !owner || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(team)) {
+    throw new Error('Invalid or incomplete Cloudflare Access configuration');
+  }
+  return createAccessVerifier({ issuer: `https://${team}.cloudflareaccess.com`, audience, owner });
+}
+
+async function bootstrap() {
+  const verify = accessVerifier();
+  if (pool) {
+    try {
+      const client = await pool.connect();
+      try { await migrate(sql => client.query(sql)); }
+      finally { client.release(); }
+    } catch (error) {
+      await pool.end();
+      throw error;
+    }
+  }
+  const { app, io } = await createApp(pool ? new JobStore(pool) : undefined, verify, workerMode(), pool ? new ApprovalStore(pool) : undefined);
+  app.enableShutdownHooks();
+  if (pool) await listenForWorkerChanges(app, io);
+  await app.listen(3210, process.env.FLEET_BIND ?? '127.0.0.1');
+}
+
+async function listenForWorkerChanges(app: NestExpressApplication, io: ReturnType<typeof attachLive>) {
+  const listener = new WorkerListener(() => io.emit('jobs:changed'));
+  listener.start();
+  app.getHttpServer().once('close', () => { void listener.close(); });
+}
+export async function createApp(store?: JobStore, verify?: (token: string) => Promise<string>, mode: Mode = 'disabled', approvals?: ApprovalStore) {
+  if (!store && mode !== 'disabled') throw Error('Workers require a database');
+  let stop: (() => Promise<void>) | undefined;
+  let voice: VoiceRoom | undefined;
+  @Controller('api/worker')
+  class WorkerController {
+    @Get()
+    async state() {
+      const runners = store ? await store.runners() : [];
+      return { mode, runners };
+    }
+    async onModuleDestroy() { await stop?.(); }
+  }
+  function jobs() {
+    if (!store) throw new ServiceUnavailableException('Configure PostgreSQL to enable jobs');
+    return store;
+  }
+
+  @Controller('api/jobs')
+  class JobsController {
+    @Get()
+    list() { return jobs().list(); }
+
+    @Get(':id/events')
+    history(@Param('id', ParseUUIDPipe) id: string) { return jobs().history(id); }
+
+    @Post()
+    async create(@Body() body: {requestId?: unknown; goal?: unknown; project?: unknown}) {
+      if (typeof body?.requestId !== 'string' || !/^[\w-]{1,100}$/.test(body.requestId) ||
+          typeof body.goal !== 'string' || !body.goal.trim() || body.goal.length > 2000) {
+        throw new BadRequestException('Provide a request ID and a goal of up to 2000 characters');
+      }
+      if (body.project !== undefined && !allowedProject(body.project)) throw new BadRequestException('Unknown project');
+      const job = await jobs().create(body.requestId, body.goal.trim(), body.project);
+      io.emit('jobs:changed');
+      return job;
+    }
+
+    @Post(':id/cancel')
+    async cancel(@Param('id', ParseUUIDPipe) id: string) {
+      const job = await jobs().cancel(id);
+      io.emit('jobs:changed');
+      return job;
+    }
+
+    @Post(':id/instructions')
+    async steer(@Param('id', ParseUUIDPipe) id: string, @Body() body: {requestId?: unknown; message?: unknown}) {
+      if (typeof body?.requestId !== 'string' || !/^[\w-]{1,100}$/.test(body.requestId) ||
+          typeof body.message !== 'string' || !body.message.trim() || body.message.length > 2000) {
+        throw new BadRequestException('Provide a request ID and a follow-up of up to 2000 characters');
+      }
+      await jobs().steer(id, body.requestId, body.message.trim());
+      io.emit('jobs:changed');
+      return { accepted: true };
+    }
+  }
+
+  @Controller('api/approvals')
+  class ApprovalsController {
+    @Get()
+    pending() { return approvals?.pending() ?? []; }
+
+    @Post('sample')
+    async sample() {
+      if (!approvals || mode !== 'fixture') throw new BadRequestException('Test workers only');
+      const item = await approvals.sample();
+      io.emit('jobs:changed');
+      return item;
+    }
+
+    @Post(':id')
+    async decide(@Param('id', ParseUUIDPipe) id:string, @Body('decision') decision: unknown) {
+      if (!approvals || (decision !== 'approved' && decision !== 'denied')) throw new BadRequestException();
+      const item = await approvals.decide(id, decision);
+      io.emit('jobs:changed');
+      return item;
+    }
+  }
+  @Controller('api/voice')
+  class VoiceController {
+    @Post('token')
+    issue(@Req() req: Request, @Body() body?: {tapOnly?: unknown}) {
+      if (!voice) throw new ServiceUnavailableException('Voice is unavailable');
+      let expiresAt: number | undefined;
+      if (verify) {
+        // The Access middleware has already authenticated this exact assertion.
+        try {
+          const claims = JSON.parse(Buffer.from(req.get('Cf-Access-Jwt-Assertion')!.split('.')[1], 'base64url').toString());
+          if (!Number.isSafeInteger(claims.exp) || claims.exp*1000 <= Date.now()) throw Error();
+          expiresAt = claims.exp*1000;
+        } catch { throw new UnauthorizedException(); }
+      }
+      return voice.issue(body?.tapOnly === true, expiresAt);
+    }
+    async onModuleDestroy() { await voice?.close(); }
+  }
+  @Module({ controllers: [DemoController, JobsController, WorkerController, ApprovalsController, VoiceController] })
+  class FleetModule {}
+  const app = await NestFactory.create<NestExpressApplication>(FleetModule);
+  const io = attachLive(app.getHttpServer(), verify);
+  if (store) {
+    const notify = () => io.emit('jobs:changed');
+    voice = new VoiceRoom(store, notify, mode !== 'disabled', approvals);
+    const quit = supervise(store, mode, notify);
+    let pendingExpiry: Promise<void> | undefined;
+    const expireApprovals = () => {
+      if (!approvals || pendingExpiry) return;
+      pendingExpiry = approvals.failExpired().then(n => { if (n) notify(); })
+        .catch(() => console.error('Approval expiry failed'))
+        .finally(() => { pendingExpiry = undefined; });
+    };
+    expireApprovals();
+    const expiry = setInterval(expireApprovals, 5000);
+    expiry.unref();
+    stop = async () => { clearInterval(expiry); await Promise.all([quit(), pendingExpiry]); };
+  }
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'POST' && (!req.is('application/json') ||
+        (req.headers.origin && !['https://' + req.headers.host, 'http://' + req.headers.host].includes(req.headers.origin)))) {
+      return res.sendStatus(403);
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    next();
+  });
+  if (verify) {
+    app.use(async (req: Request, res: Response, next: NextFunction) => {
+      if (req.method === 'GET' && req.path === '/health') return next();
+      const token = req.get('Cf-Access-Jwt-Assertion');
+      if (!token) return res.status(401).send('Unauthorized');
+      try { await verify(token); }
+      catch { return res.status(401).send('Unauthorized'); }
+      next();
+    });
+  }
+  app.useStaticAssets(resolve(__dirname, process.env.FLEET_UI ?? '../../client/dist'));
+  return { app, io };
+}
+if (require.main === module) void bootstrap();

@@ -1,0 +1,86 @@
+﻿name: Android debug APK
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: Trusted HTTPS Fleet server origin
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    env:
+      VITE_FLEET_SERVER: ${{ inputs.server_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate server origin
+        run: |
+          node -e 'const u = new URL(process.env.VITE_FLEET_SERVER); if (u.protocol !== "https:" || u.username || u.password || u.pathname !== "/" || u.search || u.hash) throw Error("Provide a trusted HTTPS origin without credentials, path, query or fragment")'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev librsvg2-dev patchelf
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fleet/core exec tsc -b
+      - name: Generate icons
+        run: pnpm native icon apps/client/src-tauri/icon.svg
+      - name: Initialize Android project
+        run: pnpm native android init --ci
+      - name: Add Android permissions
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          path = Path('apps/client/src-tauri/gen/android/app/src/main/AndroidManifest.xml')
+          android = 'http://schemas.android.com/apk/res/android'
+          ET.register_namespace('android', android)
+          tree = ET.parse(path)
+          root = tree.getroot()
+          name = f'{{{android}}}name'
+          existing = {element.get(name) for element in root.findall('uses-permission')}
+          for permission in ('android.permission.INTERNET', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS'):
+              if permission not in existing:
+                  root.insert(0, ET.Element('uses-permission', {name: permission}))
+          tree.write(path, encoding='utf-8', xml_declaration=True)
+          PY
+      - name: Integrate native microphone service
+        run: python3 infra/android/install.py
+      - name: Configure server window
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          config = {'app': {'windows': [{'label': 'main', 'title': 'Voice Fleet', 'width': 1100, 'height': 750, 'url': os.environ['VITE_FLEET_SERVER']}]}}
+          Path('apps/client/src-tauri/tauri.android-server.json').write_text(json.dumps(config), encoding='utf-8')
+          PY
+      - name: Build debug APK
+        run: pnpm native android build --debug --apk --target aarch64 --ci --config "$GITHUB_WORKSPACE/apps/client/src-tauri/tauri.android-server.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-fleet-android-debug-arm64
+          path: apps/client/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+
+

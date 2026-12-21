@@ -1,0 +1,36 @@
+// Resolve the Android runtime and open-source command-line tools for the standalone build.
+repositories {
+    mavenCentral { metadataSources { mavenPom(); ignoreGradleMetadataRedirection() } }
+    google {
+        metadataSources { mavenPom(); ignoreGradleMetadataRedirection() }
+        content { includeGroupByRegex 'androidx.*'; includeGroupByRegex 'com.android.*'; includeGroupByRegex 'com.google.android.*' }
+    }
+    maven { url = uri('https://jitpack.io'); content { includeGroup 'com.github.davidliu' } }
+}
+configurations {
+    phone
+    tools
+    kotlinCompiler
+    apiClasses
+}
+dependencies {
+    phone 'io.livekit:livekit-android:2.32.0'
+    phone 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10'
+    phone 'org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.5.0'
+    phone 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+    kotlinCompiler 'org.jetbrains.kotlin:kotlin-compiler-embeddable:2.2.10'
+    tools 'com.android.tools:r8:8.9.35'
+    tools 'com.android.tools.build:apksig:8.9.3'
+    tools "com.android.tools.build:aapt2:8.9.3-12782657:${System.getProperty('os.name').startsWith('Windows') ? 'windows' : 'linux'}"
+    apiClasses('org.robolectric:android-all:15-robolectric-12650502') { transitive = false }
+}
+tasks.register('resolvePhone') {
+    doLast {
+        ['phone','tools','kotlinCompiler','apiClasses'].each { name ->
+            project.sync { spec ->
+                spec.from(project.configurations.getByName(name))
+                spec.into(project.file("../../../artifacts/phone/${name}"))
+            }
+        }
+    }
+}

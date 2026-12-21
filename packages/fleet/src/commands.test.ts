@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseCommand, WakeGate } from './commands';
+
+test('spoken task numbers stay explicit and ambiguous targets are rejected',()=>{
+  assert.deepEqual(parseCommand('Tell task two, check login.'),{kind:'steer',task:2,message:'check login.'});
+  assert.equal(parseCommand('tell task 0 change it').kind,'unknown');
+  assert.equal(parseCommand('tell task too change it').kind,'unknown');
+  assert.equal(parseCommand('tell task 9007199254740993 change it').kind,'unknown');
+});
+
+test('handles a Whisper dash and cue homophone only in an explicit job request', () => {
+  const gate = new WakeGate();
+  const spoken = gate.receive(' Fleet - Cue a job to fix the login form.','Fleet');
+  assert.deepEqual(parseCommand(spoken!), {kind:'queue',goal:'fix the login form.'});
+  assert.equal(parseCommand('cue the music').kind,'unknown');
+  assert.equal(gate.receive('Fleeting thoughts','Fleet'),null);
+});
+
+test('parses explicit queue commands while preserving the goal', () => {
+  assert.deepEqual(parseCommand('Queue job Fix Login'), { kind: 'queue', goal: 'Fix Login' });
+  assert.deepEqual(parseCommand('queue a job to Review API'), { kind: 'queue', goal: 'Review API' });
+  assert.deepEqual(parseCommand('queue job ' + 'x'.repeat(2000)), { kind: 'queue', goal: 'x'.repeat(2000) });
+});
+
+test('recognizes explicit controls', () => {
+  for (const [input, kind] of Object.entries({ 'check status': 'status', 'what finished': 'digest', 'snooze updates': 'snooze', 'stop speaking': 'stop', 'live mode': 'live', 'digest mode': 'batch' })) {
+    assert.deepEqual(parseCommand(input), { kind });
+  }
+});
+
+test('rejects empty, oversized, ambiguous and administrative commands', () => {
+  for (const input of ['', 'queue job', 'queue a job to ', 'queue job ' + 'x'.repeat(2001), 'approve', 'delete all jobs', 'check status and approve', 'stop']) {
+    assert.deepEqual(parseCommand(input), { kind: 'unknown' });
+  }
+});
+
+test('wake gate matches leading phrase and consumes one follow-up', () => {
+  const gate = new WakeGate();
+  assert.equal(gate.receive('Potatoes, check status', 'Potatoes', 0), 'check status');
+  assert.equal(gate.receive('potatoesque check status', 'Potatoes', 0), null);
+  assert.equal(gate.receive('Potatoes!', 'Potatoes', 100), '');
+  assert.equal(gate.receive('check status', 'Potatoes', 8100), 'check status');
+  assert.equal(gate.receive('check status', 'Potatoes', 8101), null);
+  assert.equal(gate.receive('Potatoes', 'Potatoes', 10000), '');
+  assert.equal(gate.receive('check status', 'Potatoes', 18001), null);
+  assert.equal(gate.receive('Packet Panda', 'Packet Panda', 20000), '');
+  assert.equal(gate.receive('check status', 'Potatoes', 20001), null);
+  assert.equal(gate.receive('anything', '', 20002), null);
+  gate.reset();
+  assert.equal(gate.receive('Packet Panda: live mode', 'Packet Panda', 20003), 'live mode');
+});
+
+test('nonqueue commands tolerate final punctuation', () => {
+  assert.deepEqual(parseCommand('Check status?'), { kind: 'status' });
+  assert.deepEqual(parseCommand('queue job Fix it.'), { kind: 'queue', goal: 'Fix it.' });
+});
+
+test('parses task steering without accepting empty instructions', () => {
+  assert.deepEqual(parseCommand('tell the agent focus on tests'), { kind: 'steer', message: 'focus on tests' });
+  assert.deepEqual(parseCommand('tell task 2 check the layout'), { kind: 'steer', task: 2, message: 'check the layout' });
+  assert.deepEqual(parseCommand('tell the agent '), { kind: 'unknown' });
+  for (const [spoken,task] of [['eleven',11],['nineteen',19],['twenty',20],['thirty five',35],['ninety-nine',99],['120',120]]) {
+    assert.deepEqual(parseCommand('Tell task number '+spoken+', Run tests'), {kind:'steer',task,message:'Run tests'});
+  }
+  for (const value of ['one hundred fix it','twenty two','two or three fix it','two and task four fix it','zero fix it','12 13 fix it','forty 2 fix it']) {
+    assert.deepEqual(parseCommand('tell task '+value),{kind:'unknown'});
+  }
+});
+test('named projects never fall back to the default for malformed selectors', () => {
+  assert.deepEqual(parseCommand('Queue project Atlas to fix tests'),{kind:'queue',project:'atlas',goal:'fix tests'});
+  assert.deepEqual(parseCommand('Q Project Atlas to fix tests'),{kind:'queue',project:'atlas',goal:'fix tests'});
+  assert.deepEqual(parseCommand('queue job for project atlas to review'),{kind:'queue',project:'atlas',goal:'review'});
+  for(const input of ['queue job for project ../bad to fix','queue project atlas','queue job for project atlas']) {
+    assert.deepEqual(parseCommand(input),{kind:'unknown'});
+  }
+});
+
+test('project discovery requires an exact read-only command after the wake phrase', () => {
+  const gate = new WakeGate();
+  assert.equal(gate.receive('list projects', 'Fleet'), null);
+  for (const text of ['Fleet, list projects', 'Fleet, what projects are available?']) {
+    assert.deepEqual(parseCommand(gate.receive(text, 'Fleet')!), {kind:'projects'});
+  }
+  for (const text of ['list projects and queue a job', 'what projects are available to delete', 'project list', 'queue job list projects']) {
+    assert.notEqual(parseCommand(text).kind, 'projects');
+  }
+  assert.equal(parseCommand('queue project atlas to list projects').kind, 'queue');
+});
