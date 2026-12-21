@@ -18,6 +18,8 @@ Completion announcements use recorded patch and check evidence. Provider logs an
 
 The server keeps 200 ms of pre-roll for quiet initial consonants and starts inference only after Send. Silence, loss of the room and timeout release no commands. Automatic endpointing remains a research topic.
 
+Browser dictation under **More tools** fills an editable command draft and stops listening. Review the text and select **Send** to submit it.
+
 The production API authenticates the owner at `POST /api/voice/token`, joins a private room as the [LiveKit Node](https://github.com/livekit/node-sdks) agent and returns a short-lived phone credential. The voice service runs inside the control process and uses the same job store. The data channel accepts explicit Send requests, readiness probes, and snooze or digest controls. The server transcribes microphone audio. Spoken commands cannot approve destructive work.
 
 After [Android setup](NATIVE.md), start a call from Headset. Try “Fleet, queue a job to fix the failing tests”, “Fleet, check status”, and “Fleet, tell the agent to focus on login”. With multiple active jobs, use “Fleet, tell task 2 to check the mobile layout”. Use the numbers returned by voice status. “Fleet, digest mode”, “Fleet, what finished?”, “Fleet, live mode” and “Fleet, snooze updates” control spoken notifications. Use **Send** in Headset or the Android notification after each command. The notification has a separate **Stop speech** action. Android media button routing still needs hardware validation.

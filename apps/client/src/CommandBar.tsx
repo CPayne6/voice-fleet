@@ -53,7 +53,6 @@ export function CommandBar({ onCommand }: Props) {
       setStatus(continuousRef.current ? 'Listening for ' + phrase.trim() : 'Listening…')
       let received = false
       let finished = false
-      let processing = Promise.resolve()
       try {
         const cancel = await listenLocal(value => {
           if (received || generation.current !== run || !alive.current) return
@@ -62,12 +61,13 @@ export function CommandBar({ onCommand }: Props) {
           if (command === null) return
           window.speechSynthesis?.cancel()
           if (!command) { setResult('Ready for a command for eight seconds.'); return }
-          setText(command); setStatus('Processing…')
-          processing = submit(command)
+          setText(command)
+          setResult('Draft ready. Review and tap Send.')
+          stopListening()
         }, () => {
           if (generation.current !== run || !alive.current) return
           stop.current = null; finished = true
-          void processing.then(next)
+          next()
         }, message => {
           if (generation.current !== run || !alive.current) return
           continuousRef.current = false; setContinuous(false); generation.current++
