@@ -26,6 +26,7 @@ try {
     $phrases.interrupt = 'Fleet, stop speaking.'
     $phrases.parallel = 'Fleet, queue a job to review the color scheme.'
     $phrases.named = 'Fleet, queue project atlas to review the color scheme.'
+    $phrases.projectsteer = 'Fleet, tell project atlas to check the second case.'
     foreach ($name in @($phrases.Keys)) {
         $phrases["echo-$name"] = "Echo " + $phrases[$name]
     }
