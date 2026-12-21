@@ -11,7 +11,9 @@ test('registry updater defers busy jobs, pairs versions and restores the old rel
     const bin=path.join(root,'bin');
     fs.mkdirSync(bin);
     fs.mkdirSync(path.join(root,'infra/host'),{recursive:true});
-    fs.copyFileSync(path.join(__dirname,'update.sh'),path.join(root,'infra/host/update.sh'));
+    for (const file of ['update.sh','compose.cjs']) {
+      fs.copyFileSync(path.join(__dirname,file),path.join(root,'infra/host',file));
+    }
     fs.writeFileSync(path.join(root,'infra/host/preflight.cjs'),'');
     fs.writeFileSync(path.join(root,'infra/host/voice-ready.cjs'),'');
     fs.writeFileSync(path.join(root,'.env'),'FLEET_IMAGE=ghcr.io/owner/fleet\nFLEET_TAG=main\n');
@@ -22,7 +24,8 @@ test('registry updater defers busy jobs, pairs versions and restores the old rel
 if [[ $1 == show ]]; then echo /opt/voice-fleet/active-runner/dist/worker-main.js; fi`);
     stub('sleep','exit 0');
     stub('curl','exit 0');
-    stub('docker',`case "$1" in
+    stub('docker',`source ./fixture-state
+case "$1" in
 pull|tag|rm) ;;
 image) echo "sha256:$NEW" ;;
 inspect) echo "sha256:$OLD" ;;
@@ -31,20 +34,31 @@ cp) mkdir -p "$3/dist" "$3/node_modules/@fleet/runner/dist"
     echo stub > "$3/dist/worker-main.js"
     echo stub > "$3/node_modules/@fleet/runner/dist/process.js" ;;
 compose)
+  [[ $2 == --env-file && $3 == "$PWD/.env" && $COMPOSE_PROJECT_NAME == fleet-fixture ]]
+  [[ ! -v COMPOSE_PROFILES && ! -v COMPOSE_ENV_FILES && ! -v CF_ACCESS_OWNER && ! -v LIVEKIT_URL && ! -v WHISPER_MODEL_DIR ]]
   case "$*" in
   *" ps "*) echo control ;;
   *" exec -T control node "*) if [[ "$FAIL" == voice && "$(tail -n 1 revisions.log)" == "$NEW" ]]; then exit 1; fi ;;
   *" exec "*) echo "$BUSY" ;;
-  *" up "*) echo "$FLEET_TAG" >> revisions.log
+  *" up "*) [[ $FLEET_IMAGE == voice-fleet-release && "$*" == *" --no-deps "* && "$*" == *" control whisper" ]]
+    echo "$FLEET_TAG" >> revisions.log
     if [[ "$FAIL" == yes && "$FLEET_TAG" == "$NEW" ]]; then exit 1; fi ;;
   *) exit 2 ;;
   esac ;;
 *) exit 2 ;;
 esac`);
     const OLD='a'.repeat(64),NEW='b'.repeat(64);
-    const run=(BUSY,FAIL)=>spawnSync('bash',['infra/host/update.sh'],{
-      cwd:root,encoding:'utf8',env:{PATH:bin+':'+process.env.PATH,OLD,NEW,BUSY,FAIL},timeout:10000
-    });
+    const run=(BUSY,FAIL)=>{
+      fs.writeFileSync(path.join(root,'fixture-state'), `OLD=${OLD}\nNEW=${NEW}\nBUSY=${BUSY}\nFAIL=${FAIL}\n`);
+      return spawnSync('bash',['infra/host/update.sh'],{
+        cwd:root,encoding:'utf8',env:{
+          PATH:bin+':'+process.env.PATH,
+          COMPOSE_PROJECT_NAME:'fleet-fixture',COMPOSE_PROFILES:'*',COMPOSE_ENV_FILES:'wrong.env',
+          CF_ACCESS_OWNER:'different@example.invalid',LIVEKIT_URL:'wss://different.invalid',
+          WHISPER_MODEL_DIR:'/tmp/wrong',FLEET_IMAGE:'wrong',FLEET_TAG:'wrong',
+        },timeout:10000
+      });
+    };
     const link=()=>fs.readlinkSync(path.join(root,'active-runner'));
     assert.match(run('1','no').stdout,/deferred/);
     assert.equal(link(),'runner');

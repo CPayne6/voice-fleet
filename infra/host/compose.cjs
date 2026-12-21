@@ -24,7 +24,21 @@ function composeInvocation(dir, command, environment = process.env) {
 module.exports = { composeFiles, composeInvocation };
 
 if (require.main === module) {
-  const { args, options } = composeInvocation(process.cwd(), process.argv.slice(2));
+  const command = process.argv.slice(2);
+  let releaseImageId;
+  if (command[0] === '--release-image-id') {
+    releaseImageId = command.splice(0, 2)[1];
+    if (!/^sha256:[0-9a-f]{64}$/.test(releaseImageId ?? '') || command[0] !== 'up') {
+      console.error('A SHA-256 image ID and the Compose up command are required');
+      process.exit(2);
+    }
+  }
+  const { args, options } = composeInvocation(process.cwd(), command);
+  // The updater explicitly supplies the alias it just tagged for activation or recovery.
+  if (releaseImageId) {
+    options.env.FLEET_IMAGE = 'voice-fleet-release';
+    options.env.FLEET_TAG = releaseImageId.slice('sha256:'.length);
+  }
   const result = spawnSync('docker', args, { ...options, stdio: 'inherit' });
   if (result.error) console.error('Could not run Docker Compose');
   process.exitCode = result.status ?? 1;
