@@ -116,3 +116,28 @@ test('project steering requires one allowlisted active job and never falls back'
     assert.equal(notified,1);
   } finally { if (previous === undefined) delete process.env.FLEET_PROJECTS; else process.env.FLEET_PROJECTS = previous; }
 });
+
+test('voice status labels only allowlisted projects and bounds output', async () => {
+  const { activeStatus } = await import('./voice-room.js');
+  const previous = process.env.FLEET_PROJECTS;
+  process.env.FLEET_PROJECTS = 'atlas,web';
+  try {
+    const jobs = [
+      {taskNumber:1,status:'running',project:'atlas'},
+      {taskNumber:2,status:'queued',project:null},
+      {taskNumber:3,status:'waiting',project:'private/path'},
+      {taskNumber:4,status:'running',project:'web'},
+      {taskNumber:5,status:'queued',project:'unknown'},
+      {taskNumber:6,status:'running',project:'atlas'},
+      {taskNumber:7,status:'completed',project:'atlas'}
+    ];
+    const result=activeStatus(jobs)!;
+    assert.match(result,/Task 1 for project atlas is running/);
+    assert.match(result,/Task 2 for default project is queued/);
+    assert.match(result,/Task 3 for project unavailable is waiting/);
+    assert.match(result,/Task 4 for project web is running/);
+    assert.match(result,/There are 6 active tasks in total/);
+    assert.doesNotMatch(result,/private|unknown|Task 6|Task 7/);
+    assert.equal(activeStatus([{taskNumber:8,status:'completed',project:null}]),null);
+  } finally { if (previous === undefined) delete process.env.FLEET_PROJECTS; else process.env.FLEET_PROJECTS = previous; }
+});

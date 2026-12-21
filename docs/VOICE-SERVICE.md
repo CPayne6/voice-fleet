@@ -45,3 +45,5 @@ For a longer wake phrase set `FLEET_WAKE_PHRASE="Echo Fleet"` in the Compose env
 Say "Fleet, list projects" or "Fleet, what projects are available?" to hear up to five validated configured aliases and whether more exist. The default project is also available as a selection. This lists API configuration only; it does not check repository connectivity or runner availability and does not create a job.
 
 Named-project requests accept “queue a job to fix the login form on project atlas” and “tell project atlas to fix login.” The server validates aliases against configured projects; a project follow-up targets an eligible task only when the server can resolve it unambiguously. The browser command bar directs named-project requests to the native headset call rather than choosing a task itself.
+
+In the native call, �check status� identifies up to five active task numbers and their configured project aliases (or the default project), and gives the total when more are active. Numbered status also identifies the project when available. These responses do not read task goals or logs aloud.
