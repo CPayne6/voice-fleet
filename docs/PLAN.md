@@ -18,7 +18,7 @@ Run Claude and Codex jobs at home and manage them by voice across phone, desktop
 
 ## First usable workflow
 
-With the Android phone locked and earbuds connected, give an agent a goal in plain speech and tap Send in the notification. The home server acknowledges the task, runs it autonomously and keeps working when the phone disconnects. Ask for progress or give a follow-up instruction to the same agent with another explicit Send. Hear a brief result or blocker. Pause for explicit approval before destructive actions. GitHub work happens in the background. Reviewing a pull request on the phone is never required.
+With the Android phone locked and earbuds connected, give an agent a goal in plain speech and use the enabled earbud tap to send while the screen stays locked. The notification Send button is also available. The home server acknowledges the task, runs it autonomously and keeps working when the phone disconnects. Ask for progress or give a follow-up instruction to the same agent with another explicit Send. Hear a brief result or blocker. Pause for explicit approval before destructive actions. GitHub work happens in the background. Reviewing a pull request on the phone is never required.
 
 Prove this with one real task and one spoken correction on the same workspace, then two concurrent tasks. Confirm the intended change and its tests from the server. A browser simulation alone does not meet this milestone.
 

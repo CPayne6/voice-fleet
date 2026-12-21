@@ -158,6 +158,32 @@ class CallPermission : Activity() {
     }
 }
 
+class HeadsetTapRule {
+    enum class Action { IGNORE, INTERRUPT, SNOOZE, SEND_AFTER_WINDOW }
+    private var lastPress: Long? = null
+    private var firstTap: Long? = null
+
+    fun press(now: Long, speaking: Boolean): Action {
+        if (lastPress?.let { now - it < 80L } == true) return Action.IGNORE
+        lastPress = now
+        if (firstTap?.let { now - it <= DOUBLE_TAP_MS } == true) {
+            firstTap = null
+            return Action.SNOOZE
+        }
+        firstTap = now
+        return if (speaking) Action.INTERRUPT else Action.SEND_AFTER_WINDOW
+    }
+
+    fun reset() {
+        lastPress = null
+        firstTap = null
+    }
+
+    companion object {
+        const val DOUBLE_TAP_MS = 380L
+    }
+}
+
 class FleetCall : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var room: Room? = null
@@ -183,21 +209,39 @@ class FleetCall : Service() {
             else -> false
         }
     } else audio.isBluetoothScoOn
-    private var lastTap = -1000L
+    private val headsetTaps = HeadsetTapRule()
+    private var pendingHeadsetSend: Job? = null
     private var sendSequence = 0L
     private var sendingRoom: Room? = null
 
+    private fun cancelHeadsetSend() {
+        pendingHeadsetSend?.cancel()
+        pendingHeadsetSend = null
+    }
+
     private fun stopSpeech() {
+        cancelHeadsetSend()
         tones?.stopTone()
         speech?.stop()
     }
 
     private fun headsetTap() {
+        val session = room ?: return
         if (!listening) return
-        val now = SystemClock.elapsedRealtime()
-        val twice = now - lastTap in 80L..380L
-        lastTap = if (twice) -1000L else now
-        if (twice) trackCommand("snooze") else stopSpeech()
+        when (headsetTaps.press(SystemClock.elapsedRealtime(), speech?.isSpeaking == true)) {
+            HeadsetTapRule.Action.IGNORE -> return
+            HeadsetTapRule.Action.INTERRUPT -> stopSpeech()
+            HeadsetTapRule.Action.SNOOZE -> trackCommand("snooze")
+            HeadsetTapRule.Action.SEND_AFTER_WINDOW -> {
+                cancelHeadsetSend()
+                pendingHeadsetSend = scope.launch {
+                    delay(HeadsetTapRule.DOUBLE_TAP_MS + 1L)
+                    pendingHeadsetSend = null
+                    if (room !== session || !listening) return@launch
+                    if (speech?.isSpeaking == true) stopSpeech() else sendTurn()
+                }
+            }
+        }
     }
 
     private fun sendTurn() {
@@ -224,6 +268,7 @@ class FleetCall : Service() {
     private var lastTrackCommand = ""
     private var lastTrackAt = -1000L
     private fun trackCommand(command: String) {
+        cancelHeadsetSend()
         val now = SystemClock.elapsedRealtime()
         if (command == lastTrackCommand && now - lastTrackAt < 300L) return
         lastTrackCommand = command
@@ -400,6 +445,7 @@ class FleetCall : Service() {
             session.events.collect { event ->
                 if (event is RoomEvent.Disconnected || event is RoomEvent.Reconnecting) {
                     listening = false
+                    cancelHeadsetSend()
                     disconnected.complete(Unit)
                 }
                 if (event is RoomEvent.ParticipantDisconnected && event.participant.identity?.value == "voice-agent")
@@ -472,6 +518,8 @@ class FleetCall : Service() {
             }
         } finally {
             listening = false
+            cancelHeadsetSend()
+            headsetTaps.reset()
             tones?.stopTone()
             if (requireBluetooth) speech?.stop()
             listener.cancel()
@@ -485,6 +533,7 @@ class FleetCall : Service() {
     }
     override fun onDestroy() {
         listening = false
+        cancelHeadsetSend()
         media?.release()
         scope.cancel()
         tones?.release()

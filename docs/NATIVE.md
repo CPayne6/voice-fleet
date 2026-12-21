@@ -41,9 +41,9 @@ Run the **Android debug APK** workflow manually with the trusted HTTPS Fleet ser
 
 ### Android headset service
 
-The Headset screen offers two controls before the call starts. Enable media buttons to request a [media session](https://developer.android.com/media/legacy/media-buttons) during the call. Disable them to keep another player in control. A play/pause press interrupts local speech. A second press within 80–380 ms asks the server to snooze routine updates. The first press still takes effect. Headset firmware may consume double presses or map them to track changes. The notification **Send** button submits a buffered turn.
+The Headset screen offers two controls before the call starts. Enable media buttons to request a [media session](https://developer.android.com/media/legacy/media-buttons) during the call. Disable them to keep another player in control. A single play/pause press sends while listening and interrupts while Fleet speaks. A second press within 80–380 ms cancels the pending send and snoozes routine updates. Headset firmware may consume double presses or map them to track changes. The notification **Send** button submits a buffered turn.
 
-Speak the wake phrase and command, then tap **Send** in Headset or in the notification. The server holds the turn across pauses, starts buffering at the first loud sound and discards turns over one minute at the next Send. Hardware routing and timing are unverified on Sony earbuds.
+Speak the wake phrase and command, then use an enabled headset tap or tap **Send** in Headset or in the notification. The server holds the turn across pauses, starts buffering at the first loud sound and discards turns over one minute at the next Send. Hardware routing and timing are unverified on Sony earbuds.
 
 The CI step injects a native Headset button and a microphone foreground service into the generated Tauri project. Sign in through the app first. Tap Headset, start voice and grant microphone, Bluetooth and notification permissions. End the session from the notification or Headset controls. This path uses the [LiveKit Android SDK](https://github.com/livekit/client-sdk-android) 2.32.0 directly and Android offline English text-to-speech. It does not grant microphone access to remote web content.
 
