@@ -8,6 +8,9 @@ export type Command =
   | { kind: 'session-list' }
   | { kind: 'session-status'; session: SessionSelector }
   | { kind: 'session-steer'; session: SessionSelector; message: string }
+  | { kind: 'connector-session-list'; connector: string }
+  | { kind: 'connector-session-status'; connector: string; name: string }
+  | { kind: 'connector-session-steer'; connector: string; name: string; message: string }
   | { kind: 'digest' | 'snooze' | 'stop' | 'live' | 'batch' | 'projects' | 'ambiguous-project' | 'unknown' };
 
 function spokenNumber(value: string) {
@@ -35,6 +38,34 @@ function sessionSelector(value: string): SessionSelector | null {
   }
   const name = normalizeSessionName(input);
   return name ? { name } : null;
+}
+
+function connectorSessionCommand(input: string): Command | null {
+  const list = /^list sessions on ([a-z0-9-]+)[.!?]*$/i.exec(input);
+  if (list) {
+    const connector = normalizeSessionName(list[1]);
+    return connector ? { kind: 'connector-session-list', connector } : { kind: 'unknown' };
+  }
+  const status = /^check session ([a-z0-9-]+) on ([a-z0-9-]+)[.!?]*$/i.exec(input);
+  if (status) {
+    const name = normalizeSessionName(status[1]);
+    const connector = normalizeSessionName(status[2]);
+    return name && connector ? { kind: 'connector-session-status', connector, name } : { kind: 'unknown' };
+  }
+  const steer = /^tell session ([a-z0-9-]+) on ([a-z0-9-]+) to\s+([\s\S]+)$/i.exec(input);
+  if (steer) {
+    const name = normalizeSessionName(steer[1]);
+    const connector = normalizeSessionName(steer[2]);
+    const message = steer[3].trim();
+    if (!name || !connector || !message || message.length > 2000 || /\b(?:on|for) (?:connector|project|session)\b/i.test(message)) {
+      return { kind: 'unknown' };
+    }
+    return { kind: 'connector-session-steer', connector, name, message };
+  }
+  // An invalid qualifier belongs to this command family, never the local one.
+  const target = input.split(/\s+to(?:\s|$)/i, 1)[0];
+  if (/^list sessions\s+on\b|^(?:check|tell) session\s+.+?\s+on\b/i.test(target)) return { kind: 'unknown' };
+  return null;
 }
 
 function sessionCommand(input: string): Command | null {
@@ -75,7 +106,7 @@ export function taskStatus(task: number, jobs: ReadonlyArray<{taskNumber:number;
 
 export function parseCommand(text: string): Command {
   const input = text.trim();
-  const session = sessionCommand(input);
+  const session = connectorSessionCommand(input) ?? sessionCommand(input);
   if (session) return session;
   const status = /^(?:check (?:the )?(?:status (?:of |on )?)?|status (?:of |on )?|how(?:'s| is) )task (?:number )?([a-z0-9 -]+?)(?: doing)?[.?!]*$/i.exec(input);
   if (status) {

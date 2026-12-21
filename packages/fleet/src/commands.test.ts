@@ -151,3 +151,30 @@ test('invalid or conflicting session selectors cannot become ordinary queue or s
     'resume session login', 'approve session login',
   ]) assert.deepEqual(parseCommand(input), { kind: 'unknown' }, input);
 });
+test('connector qualifiers produce distinct commands with exact normalized names', () => {
+  assert.deepEqual(parseCommand('List sessions on Cloud-West.'), {
+    kind: 'connector-session-list', connector: 'cloud-west',
+  });
+  assert.deepEqual(parseCommand('Check session Atlas on Cloud?'), {
+    kind: 'connector-session-status', connector: 'cloud', name: 'atlas',
+  });
+  assert.deepEqual(parseCommand('Tell session Atlas on Lab to Review the form.'), {
+    kind: 'connector-session-steer', connector: 'lab', name: 'atlas', message: 'Review the form.',
+  });
+  assert.deepEqual(parseCommand('tell session atlas to focus on login'), {
+    kind: 'session-steer', session: { name: 'atlas' }, message: 'focus on login',
+  });
+});
+
+test('malformed connector targets are rejected without selecting a local session', () => {
+  for (const input of [
+    'list sessions on', 'list sessions on cloud or lab', 'list sessions on ../cloud',
+    'check session atlas on cloud on lab', 'check session atlas on cloud--west',
+    'check session number two on cloud', 'check session atlas on clKud',
+    'tell session atlas on cloud', 'tell session atlas on cloud to ',
+    'tell session atlas on cloud and lab to review',
+    'tell session atlas on cloud to review for connector lab',
+    'tell session atlas on cloud to '+ 'x'.repeat(2001),
+    'start session atlas on cloud to review',
+  ]) assert.deepEqual(parseCommand(input), {kind:'unknown'}, input);
+});
