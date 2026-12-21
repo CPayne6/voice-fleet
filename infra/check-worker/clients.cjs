@@ -142,11 +142,11 @@ async function scriptedSession(provider,signal,bundle,_settings,gatewayOnly=fals
         const events = output.split('\n').flatMap(line => {
           try {
             const item = JSON.parse(line);
-const status = ['failed','completed','in_progress'].includes(item.item?.status) ? ':' + item.item.status : '';
+            const status = ['failed','completed','in_progress'].includes(item.item?.status) ? ':' + item.item.status : '';
             return [String(item.type || 'unknown') + (item.item?.type ? ':' + String(item.item.type) : '') + status];
           } catch { return []; }
         }).filter(value => /^[a-z_.:]+$/.test(value)).slice(-20);
-let user = 'user-unknown';
+        let user = 'user-unknown';
         try { require('node:os').userInfo(); user = 'user-present'; } catch { /* Numeric UID has no passwd entry. */ }
         throw Error(provider+' did not produce the expected fixture file; '+user+'; event categories: '+events.join(', ')+'; diagnostics: '+[...diagnostics].join(', '));
       }
