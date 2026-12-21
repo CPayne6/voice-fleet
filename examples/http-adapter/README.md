@@ -88,9 +88,11 @@ normal request timeouts and rate limits at your existing ingress.
 
 ## Pin a conversation generation
 
-For each pinned grant entry set `requireGeneration: true`, `allowFollowUp: true`
-and an immutable `generation`. Configure the same value as `expectedGeneration`
-in Fleet. Implement `provider.acceptIfGeneration(command)` for the separate
+For each pinned grant entry set `requireGeneration: true` and an immutable
+`generation`. Configure the same value as `expectedGeneration` in Fleet.
+Leave `allowFollowUp` unset or false on both sides for read-only monitoring.
+To opt in to guarded writes, set `allowFollowUp: true` on both sides and
+implement `provider.acceptIfGeneration(command)` for the separate
 `POST /v1/sessions/guarded-follow-ups` route. A pinned grant denies ordinary
 writes. Unpinned grants retain the existing API and reject guarded requests.
 

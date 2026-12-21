@@ -35,13 +35,13 @@ Read access is the default. Use `allowFollowUp: true` only with a trusted adapte
 
 ### Pin a conversation for writes
 
-For providers that support guarded follow-ups, add the exact provider-issued generation to the private HTTP session entry. A generation identifies one conversation and workspace. Obtain it through a trusted operator interface. Never derive it from the latest session listing or a spoken command.
+For providers that support guarded reads, add the exact provider-issued generation to the private HTTP session entry. A generation identifies one conversation and workspace. Obtain it through a trusted operator interface. Never derive it from the latest session listing or a spoken command. Omit `allowFollowUp` or set it to `false` for read-only monitoring, even when the provider reports that the session accepts follow-ups.
 
 ```json
-{ "id": "<opaque-id>", "alias": "build", "allowFollowUp": true, "expectedGeneration": "<opaque-generation>" }
+{ "id": "<opaque-id>", "alias": "build", "expectedGeneration": "<opaque-generation>" }
 ```
 
-Enable `requireGeneration: true` in the corresponding [example adapter grant](../examples/http-adapter/README.md) first. The grant then rejects ordinary writes. Change the private Fleet setting and restart control. Until both ends agree, writes fail closed. Updating a pin for a replacement is an explicit operator action. Keep old requests bound to their original generation.
+Enable `requireGeneration: true` in the corresponding [example adapter grant](../examples/http-adapter/README.md) first. The grant supplies the read echo and rejects ordinary writes. Change the private Fleet setting and restart control. To enable guarded writes, explicitly opt in on both sides and use an adapter that supports guarded follow-ups. Until both ends agree, writes fail closed. Updating a pin for a replacement is an explicit operator action. Keep old requests bound to their original generation.
 
 For pinned entries Fleet also requires an exact generation echo in both list and progress responses. A missing or different echo hides the alias from the list or makes its status unavailable. Reconnecting preserves the configured pin. Fleet speaks only configured aliases and fixed state labels. Update the adapter to provide both read echoes before using a pin. Unpinned entries keep ordinary v1 reads and writes. Use unpinned writes only when the provider guarantees immutable targets. AoE remains read-only.
 
@@ -65,7 +65,7 @@ services:
 
 ### Private read-only AoE process
 
-Use the `aoe` driver with the Agent of Empires v1.30.0 Unix API only when the control process is private and runs under the daemon owner's Linux UID. Set `socketPath` to the absolute socket path inside a directory owned by that UID with mode 700. The socket must have mode 600 and the path must resolve without symlinks. Fleet reads the live session snapshot and maps only the configured IDs. Follow-ups are disabled and the AoE schema rejects `allowFollowUp`, `token` and `baseUrl`.
+Use the `aoe` driver with the Agent of Empires v1.30.0 Unix API only when the control process is private and runs under the daemon owner's Linux UID. Set `socketPath` to the absolute socket path inside a directory owned by that UID with mode 700. The socket must have mode 600 and the path must resolve without symlinks. Fleet reads the live session snapshot and maps only the configured IDs. Follow-ups are disabled and the AoE schema rejects `expectedGeneration`, `allowFollowUp`, `token` and `baseUrl`.
 
 ```json
 {

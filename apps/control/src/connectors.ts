@@ -59,7 +59,7 @@ function scopes(entries: unknown, followUps: boolean): ReadonlyMap<string, Sessi
   for (const entry of entries) {
     const { id, alias, allowFollowUp = false, expectedGeneration } = settings(entry,
       followUps ? ['id', 'alias', 'allowFollowUp', 'expectedGeneration'] : ['id', 'alias']);
-    if (expectedGeneration !== undefined && (!allowFollowUp || typeof expectedGeneration !== 'string' ||
+    if (expectedGeneration !== undefined && (typeof expectedGeneration !== 'string' ||
         !expectedGeneration.trim() || expectedGeneration.length > 256 || INVALID_ID.test(expectedGeneration))) invalidConfig();
     if (typeof id !== 'string' || !id.trim() || id.length > 256 || INVALID_ID.test(id) ||
         !slug(alias) || typeof allowFollowUp !== 'boolean' || byId.has(id) || aliases.has(alias)) invalidConfig();
