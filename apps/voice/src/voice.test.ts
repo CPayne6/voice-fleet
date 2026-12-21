@@ -183,3 +183,14 @@ test('project discovery calls only the read-only project transport', async () =>
   assert.equal(queued, 0);
   assert.equal(await handleTranscript(payload, { async status() { return ''; }, async queue() {} }), 'Project list unavailable.');
 });
+
+test('project steering forwards explicit project selector and preserves response', async () => {
+  const sent: unknown[] = [];
+  const payload = new TextEncoder().encode(JSON.stringify({type:'transcript',text:'tell project atlas to fix login'}));
+  const reply = await handleTranscript(payload, {
+    async status(){ return ''; }, async queue(){ throw Error('must not queue'); },
+    async steer(_id,message,task,project) { sent.push({message,task,project}); return 'Instruction sent to task 4 for project atlas.'; }
+  });
+  assert.equal(reply,'Instruction sent to task 4 for project atlas.');
+  assert.deepEqual(sent,[{message:'fix login',task:undefined,project:'atlas'}]);
+});

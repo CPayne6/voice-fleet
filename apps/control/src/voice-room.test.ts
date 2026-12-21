@@ -90,3 +90,27 @@ test('one start cue per observed task, quiet modes suppress it, completion is pr
   assert.deepEqual(packets.map(p=>p.type),['started','response']);
   assert.equal(packets[1].proactive,true);
 });
+
+test('project steering requires one allowlisted active job and never falls back', async () => {
+  const { steerVoice } = await import('./voice-room.js');
+  const previous = process.env.FLEET_PROJECTS;
+  process.env.FLEET_PROJECTS = 'atlas,web';
+  try {
+    const calls: string[] = [];
+    let active = [
+      {id:'a',taskNumber:1,status:'running',project:'atlas'},
+      {id:'b',taskNumber:2,status:'queued',project:'web'}
+    ];
+    const jobs = {list:async()=>active, steer:async(id:string)=>{calls.push(id);}} as unknown as Pick<JobStore,'list'|'steer'>;
+    let notified=0;
+    const steer = (project:string) => steerVoice(jobs,()=>{notified++;},'request','fix login',undefined,project);
+    assert.equal(await steer('missing'),'Unknown project. No instruction sent.');
+    assert.equal(await steer('atlas'),'Instruction sent to task 1 for project atlas.');
+    active.push({id:'c',taskNumber:3,status:'queued',project:'atlas'});
+    assert.equal(await steer('atlas'),'Project atlas has active tasks 1, 3. Which task number?');
+    active = active.filter(job=>job.project !== 'atlas');
+    assert.equal(await steer('atlas'),'No active task for project atlas. No instruction sent.');
+    assert.deepEqual(calls,['a']);
+    assert.equal(notified,1);
+  } finally { if (previous === undefined) delete process.env.FLEET_PROJECTS; else process.env.FLEET_PROJECTS = previous; }
+});

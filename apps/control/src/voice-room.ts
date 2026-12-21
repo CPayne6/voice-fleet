@@ -12,6 +12,23 @@ export async function queueAcknowledgement(job: Job, embedded: boolean, runners:
   return 'Task '+job.taskNumber+' queued'+(job.project ? ' for '+job.project : '')+'.'+(online ? '' : ' No runner is reporting in yet.');
 }
 
+export async function steerVoice(jobs: Pick<JobStore, 'list' | 'steer'>, notify: () => void,
+  id: string, message: string, task?: number, project?: string): Promise<boolean | string> {
+  if (message.length > 2000) return false;
+  if (project !== undefined && !allowedProject(project)) return 'Unknown project. No instruction sent.';
+  const active = (await jobs.list()).filter(job => ['queued','running'].includes(job.status)
+    && (task === undefined || job.taskNumber === task) && (project === undefined || job.project === project));
+  if (project !== undefined && !active.length) return 'No active task for project '+project+'. No instruction sent.';
+  if (project !== undefined && active.length > 1) {
+    const numbers = active.map(job => job.taskNumber).sort((a,b) => a-b);
+    return 'Project '+project+' has active tasks '+numbers.join(', ')+'. Which task number?';
+  }
+  if (active.length !== 1) return false;
+  await jobs.steer(active[0].id, id, message);
+  notify();
+  return project === undefined ? true : 'Instruction sent to task '+active[0].taskNumber+' for project '+project+'.';
+}
+
 export class VoiceRoom {
   private connection?: Promise<Room>;
   private timer?: ReturnType<typeof setInterval>;
@@ -91,13 +108,7 @@ export class VoiceRoom {
           }
           return queueAcknowledgement(job, this.embedded, () => this.jobs.runners());
         },
-        steer: async (id, message, task) => {
-          const active = (await this.jobs.list()).filter(job => ['queued','running'].includes(job.status) && (task === undefined || job.taskNumber === task));
-          if (active.length !== 1 || message.length > 2000) return false;
-          await this.jobs.steer(active[0].id,id,message);
-          this.notify();
-          return true;
-        },
+        steer: (id, message, task, project) => steerVoice(this.jobs, this.notify, id, message, task, project),
       }, identity=>this.authorized(identity));
       if (!this.initialized) {
         const initial = await this.jobs.list();
@@ -186,6 +197,8 @@ export class VoiceRoom {
     await room?.disconnect();
   }
 }
+
+
 
 
 
