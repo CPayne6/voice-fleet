@@ -1,3 +1,4 @@
+import type { Provider } from './runner';
 import { sql } from 'drizzle-orm';
 import { bigint, check, index, integer, jsonb, pgSchema, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
@@ -11,10 +12,12 @@ export const jobs = operations.table('jobs', {
   leaseId: uuid('lease_id'),
   leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
   project: text('project'),
+  agentProvider: text('agent_provider').$type<Provider>(),
   instructionSequence: bigint('instruction_sequence', { mode: 'bigint' }).notNull().default(0n),
   taskNumber: integer('task_number').generatedAlwaysAsIdentity().notNull().unique('jobs_task_number_unique'),
 }, table => [
   check('jobs_status_check', sql`${table.status} IN ('queued','running','waiting','verifying','publishing','completed','failed','cancelled')`),
+  check('jobs_agent_provider_check', sql`${table.agentProvider} IN ('fixture','claude','codex')`),
   check('jobs_lease_pair', sql`(${table.leaseId} IS NULL) = (${table.leaseExpiresAt} IS NULL)`),
   index('jobs_queue').on(table.status, table.createdAt),
   index('jobs_expired_leases').on(table.leaseExpiresAt).where(sql`${table.status} = 'running'`),

@@ -1,15 +1,16 @@
 ﻿import { ConflictException, NotFoundException } from '@nestjs/common';
 import { asc, desc, eq } from 'drizzle-orm';
+import type { Provider } from './runner';
 import { orm } from './orm';
 import { jobs, events } from './schema';
 
-export interface Job { taskNumber: number; id: string; goal: string; status: string; createdAt: string; project: string | null }
+export interface Job { taskNumber: number; id: string; goal: string; status: string; createdAt: string; project: string | null; agentProvider?: Provider | null }
 export interface WorkerEvidence { provider: 'fixture' | 'claude' | 'codex'; elapsedMs: number; checks: string[]; changes: 'discarded' | 'retained' | 'none'; outcome: 'completed' | 'failed' }
 export interface JobEvent { sequence: string; kind: string; createdAt: string; detail?: string; evidence?: WorkerEvidence }
 type Database = { query(sql: string, params?: any[]): Promise<{ rows: any[] }> };
 
 function job(row: any): Job {
-  return { taskNumber: row.task_number, id: row.id, goal: row.goal, status: row.status, project: row.project ?? null, createdAt: new Date(row.created_at).toISOString() };
+  return { taskNumber: row.task_number, id: row.id, goal: row.goal, status: row.status, project: row.project ?? null, agentProvider: row.agent_provider ?? null, createdAt: new Date(row.created_at).toISOString() };
 }
 
 // This is an intent safeguard, not an authorization or execution security boundary.
@@ -31,7 +32,7 @@ export class JobStore {
   }
 
   async list(): Promise<Job[]> {
-    const rows = await orm(this.db).select({ id: jobs.id, goal: jobs.goal, status: jobs.status, createdAt: jobs.createdAt, project: jobs.project, taskNumber: jobs.taskNumber }).from(jobs).orderBy(desc(jobs.createdAt), desc(jobs.id));
+    const rows = await orm(this.db).select({ id: jobs.id, goal: jobs.goal, status: jobs.status, createdAt: jobs.createdAt, project: jobs.project, agentProvider: jobs.agentProvider, taskNumber: jobs.taskNumber }).from(jobs).orderBy(desc(jobs.createdAt), desc(jobs.id));
     return rows.map(row => ({ ...row, createdAt: new Date(row.createdAt).toISOString() }));
   }
 
@@ -41,7 +42,7 @@ export class JobStore {
       WITH inserted AS (
         INSERT INTO operations.jobs(request_id, goal, project, status) VALUES ($1, $2, $3, CASE WHEN $4::text IS NULL THEN 'queued' ELSE 'waiting' END)
         ON CONFLICT (request_id) DO NOTHING
-        RETURNING id, goal, status, created_at, project, task_number
+        RETURNING id, goal, status, created_at, project, agent_provider, task_number
       ), approval AS (
         INSERT INTO operations.approvals(job_id, operation, expires_at)
         SELECT id, $4::text, now() + interval '15 minutes' FROM inserted WHERE $4::text IS NOT NULL RETURNING *
@@ -52,7 +53,7 @@ export class JobStore {
       )
       SELECT * FROM inserted`, [requestId, goal, project ?? null, operation]);
     if (result.rows.length) return job(result.rows[0]);
-    const existing = await this.db.query('SELECT id, goal, status, created_at, project, task_number FROM operations.jobs WHERE request_id = $1', [requestId]);
+    const existing = await this.db.query('SELECT id, goal, status, created_at, project, agent_provider, task_number FROM operations.jobs WHERE request_id = $1', [requestId]);
     if (!existing.rows.length || existing.rows[0].goal !== goal || existing.rows[0].project !== (project ?? null)) throw new ConflictException('Conflicting request ID');
     return job(existing.rows[0]);
   }
@@ -61,7 +62,7 @@ export class JobStore {
     const result = await this.db.query(`
       WITH updated AS (
         UPDATE operations.jobs SET status = 'cancelled' WHERE id = $1 AND status = 'queued'
-        RETURNING id, goal, status, created_at, project, task_number
+        RETURNING id, goal, status, created_at, project, agent_provider, task_number
       ), event AS (
         INSERT INTO operations.events(job_id, kind)
         SELECT id, 'cancelled' FROM updated
@@ -73,20 +74,20 @@ export class JobStore {
     throw new ConflictException('Only queued jobs can be cancelled');
   }
 
-  async claim(leaseSeconds: number): Promise<(Job & { leaseId: string }) | null> {
+  async claim(leaseSeconds: number, provider: Provider): Promise<(Job & { leaseId: string }) | null> {
     if (!Number.isFinite(leaseSeconds) || leaseSeconds <= 0) throw new RangeError('Lease duration must be positive');
     const result = await this.db.query(`
       WITH candidate AS (
         SELECT id FROM operations.jobs WHERE status = 'queued'
         ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
       ), updated AS (
-        UPDATE operations.jobs SET status = 'running', lease_id = gen_random_uuid(),
+        UPDATE operations.jobs SET status = 'running', agent_provider = $2, lease_id = gen_random_uuid(),
           lease_expires_at = now() + $1 * interval '1 second'
         WHERE id IN (SELECT id FROM candidate)
-        RETURNING id, goal, status, created_at, project, task_number, lease_id
+        RETURNING id, goal, status, created_at, project, agent_provider, task_number, lease_id
       ), event AS (
         INSERT INTO operations.events(job_id, kind) SELECT id, 'running' FROM updated
-      ) SELECT * FROM updated`, [leaseSeconds]);
+      ) SELECT * FROM updated`, [leaseSeconds, provider]);
     return result.rows.length ? { ...job(result.rows[0]), leaseId: result.rows[0].lease_id } : null;
   }
 

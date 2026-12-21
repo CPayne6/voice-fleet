@@ -10,7 +10,7 @@ test('worker evidence is atomic with completion and legacy events remain readabl
     await migrate(sql => db.query(sql));
     const jobs = new JobStore(db);
     const first = await jobs.create('evidence', 'Example');
-    const lease = (await jobs.claim(60))!;
+    const lease = (await jobs.claim(60, 'fixture'))!;
     const evidence: WorkerEvidence = { provider: 'fixture', elapsedMs: 12, checks: ['file check'], changes: 'none', outcome: 'completed' };
     assert.equal(await jobs.finish(first.id, crypto.randomUUID(), 'completed', 'stale', evidence), false);
     assert.equal((await jobs.history(first.id)).length, 2);
@@ -24,7 +24,7 @@ test('worker evidence is atomic with completion and legacy events remain readabl
     assert.equal(published[3].kind,'draft_opened');
     assert.deepEqual(published[2].evidence,evidence);
     const legacy = await jobs.create('legacy', 'Legacy');
-    const legacyLease = (await jobs.claim(60))!;
+    const legacyLease = (await jobs.claim(60, 'fixture'))!;
     assert.equal(await jobs.finish(legacy.id, legacyLease.leaseId, 'failed', 'failed'), true);
     assert.equal((await jobs.history(legacy.id))[2].evidence, undefined);
     await jobs.recordPublication(legacy.id);

@@ -18,7 +18,7 @@ test('task numbers survive migration, retries and state transitions', async () =
     const created = await Promise.all(Array.from({length: 10}, (_, i) => store.create(`new-${i}`, 'test')));
     assert.equal(new Set([...old, ...created].map(job => job.taskNumber)).size, 12);
     assert.equal((await store.create('new-0', 'test')).taskNumber, created[0].taskNumber);
-    const claim = await store.claim(60);
+    const claim = await store.claim(60, 'fixture');
     assert.equal(claim?.taskNumber, old.find(job => job.id === claim?.id)?.taskNumber);
     const cancelled = await store.cancel(created[0].id);
     assert.equal(cancelled.taskNumber, created[0].taskNumber);

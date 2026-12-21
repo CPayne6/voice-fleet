@@ -11,7 +11,7 @@ async function preview() {
     await migrate(sql => db.exec(sql));
     const store = new JobStore(db);
     await store.create('sample-completed', 'Sample: check the dashboard layout');
-    const claimed = await store.claim(60);
+    const claimed = await store.claim(60, 'fixture');
     if (!claimed || !await store.finish(claimed.id, claimed.leaseId, 'completed', 'Sample: dashboard check completed.')) {
       throw new Error('Could not seed completed sample');
     }

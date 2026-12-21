@@ -19,6 +19,7 @@ test('two active worker slots keep instructions and results separate', async t =
     for (let i=0;i<50 && (await store.list()).some(j=>j.status!=='running');i++)
       await new Promise(resolve=>setTimeout(resolve,20));
     assert.equal((await store.list()).filter(j=>j.status==='running').length,2);
+    assert.ok((await store.list()).every(job => job.agentProvider === 'fixture'));
     await store.steer(second.id,'extra','follow up only on second');
     await both;
     assert.equal((await store.history(first.id)).at(-1)?.detail,'Fixture passed');
@@ -32,13 +33,13 @@ test('a stalled worker loses its lease and cannot replace failure with a late su
   await migrate(sql => db.exec(sql));
   const store = new JobStore(db);
   const job = await store.create('stale','test failure');
-  const lease = await store.claim(60);
+  const lease = await store.claim(60, 'fixture');
   assert.ok(lease);
-  assert.equal(await store.claim(60), null);
+  assert.equal(await store.claim(60, 'fixture'), null);
   await db.exec("UPDATE operations.jobs SET lease_expires_at=now()-interval '1 second'");
   assert.equal(await store.failExpired(),1);
   assert.equal(await store.finish(job.id,lease.leaseId,'completed','late'),false);
-  assert.equal(await store.claim(60), null);
+  assert.equal(await store.claim(60, 'fixture'), null);
   assert.deepEqual((await store.history(job.id)).map(e=>e.kind),['queued','running','failed']);
   const failed = await store.create('error','simulate a worker error');
   await runNext(store,'fixture',()=>{},new AbortController().signal,async()=>{ throw Error('private detail'); });
@@ -85,7 +86,7 @@ test('destructive job creation atomically requires approval and follow-ups are b
     assert.ok(approvals.rows[0].operation);
     assert.deepEqual((await store.history(job.id)).map(e => e.kind), ['approval']);
   }
-  assert.equal(await store.claim(60), null);
+  assert.equal(await store.claim(60, 'fixture'), null);
   const ordinary = await store.create('normal', 'Check status');
   await assert.rejects(store.steer(ordinary.id, 'danger', 'force-push main'));
   assert.deepEqual(await store.instructions(ordinary.id, '0'), []);
