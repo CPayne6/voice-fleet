@@ -76,6 +76,7 @@ jobs:
             esac
           done
       - name: Rehearse private LiveKit media with synthetic audio
+        shell: bash
         timeout-minutes: 2
         run: |
           cd "$RUNNER_TEMP/fleet-rehearsal"
