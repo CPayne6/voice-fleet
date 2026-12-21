@@ -30,3 +30,13 @@ Open **Headset → Recent replies** to read the last 30 server replies received 
 
 
 If the phone reports the voice agent unavailable, check the server voice service and retry. If it reports a voice connection failure, check WARP and the private media route. A sign-in prompt means reopen the app and authenticate; a Bluetooth route message means reconnect the headset. The phone waits for the agent's readiness response before enabling the microphone or announcing a connection.
+
+## Optional personal signing
+
+For repeated personal installs, keep a user-controlled Android signing keystore offline and use the same key for each update. The CI artifact is debug-signed with a newly generated key and is not a production release. The following helper does not create a key or install an app. Install Android SDK Build Tools and Java separately, verify the downloaded artifact and its SHA-256 through a trusted channel, and obtain the expected certificate fingerprint from your trusted key independently. Use absolute paths; replace the example hashes and version with independently checked values:
+
+```sh
+node infra/android/standalone/local-sign.cjs /private/input.apk /private/new-output.apk /private/release-key.p12 alias INPUT_SHA256 com.voicefleet.app 1 CERT_SHA256 /path/to/android-sdk/build-tools/35.0.0
+```
+
+Set `JAVA_HOME` first. The Android signer prompts interactively for the existing keystore and key passwords; do not place passwords in arguments or upload keys to CI. The helper checks the source hash, package and version, signs a private copy, verifies v2/v3 signatures and the expected certificate, and writes a new private APK and SHA-256 sidecar without overwriting existing files. Verify the new checksum and certificate fingerprint independently before installation. Keep backups of the key and recovery information securely; losing the key prevents ordinary same-identity updates. An installed build signed by a different key requires a supported signing-key rotation or uninstalling it, which clears app data. Android also requires a compatible nondecreasing version code. This personal workflow has not been validated as a production distribution process.

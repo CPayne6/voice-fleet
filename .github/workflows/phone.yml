@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test infra/android/history.test.cjs
+      - run: node --test infra/android/history.test.cjs infra/android/standalone/local-sign.test.cjs
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
