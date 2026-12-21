@@ -1,0 +1,128 @@
+name: Packaged gateway rehearsal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/gateway-rehearsal.yml
+      - infra/gateway/**
+      - infra/host/runner.cjs
+      - infra/host/package.sh
+
+permissions:
+  contents: read
+
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: gateway-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+      FLEET_WORKER_NETWORK: gateway-rehearsal-worker-${{ github.run_id }}-${{ github.run_attempt }}
+      DOCKER_HOST: unix:///var/run/docker.sock
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Package and extract the Linux release
+        run: |
+          bash infra/host/package.sh
+          sha256sum --check fleet-linux-amd64.tar.gz.sha256
+          install -d -m 700 "$RUNNER_TEMP/gateway-rehearsal" "$RUNNER_TEMP/gateway-fixtures"
+          tar -xzf fleet-linux-amd64.tar.gz -C "$RUNNER_TEMP/gateway-rehearsal"
+      - name: Start and inspect the packaged gateway in isolation
+        run: |
+          umask 077
+          cd "$RUNNER_TEMP/gateway-rehearsal"
+          keys="$RUNNER_TEMP/gateway-fixtures"
+          openssl rand -hex 24 > "$keys/openai"
+          openssl rand -hex 24 > "$keys/anthropic"
+          chmod 0444 "$keys/openai" "$keys/anthropic"
+          export OPENAI_KEY_FILE="$keys/openai" ANTHROPIC_KEY_FILE="$keys/anthropic"
+
+          # The release has an outbound network for real use. Isolate it for this test.
+          printf 'networks:\n  outbound:\n    internal: true\n' > isolate.yaml
+          compose=(docker compose -f infra/gateway/compose.yaml -f isolate.yaml)
+          docker network create --internal "$FLEET_WORKER_NETWORK" >/dev/null
+          if ! "${compose[@]}" up -d --build --wait --wait-timeout 90 > "$keys/start-output" 2>&1; then
+            echo 'FAIL: Packaged gateway startup'
+            "${compose[@]}" ps --all --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null || true
+            exit 1
+          fi
+          id=$("${compose[@]}" ps -q gateway)
+          export GATEWAY_CONTAINER_ID="$id"
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { execFileSync } = require('node:child_process');
+          const { discoverGateway } = require('./infra/host/runner.cjs');
+          const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+          try {
+            const { DOCKER_HOST, FLEET_WORKER_NETWORK, GATEWAY_CONTAINER_ID } = process.env;
+            assert.deepEqual(discoverGateway(DOCKER_HOST, FLEET_WORKER_NETWORK), {
+              healthy: true, providers: ['codex', 'claude'],
+            });
+            const inspect = format => docker(['inspect', '--format', format, GATEWAY_CONTAINER_ID]);
+            const ports = JSON.parse(inspect('{{json .NetworkSettings.Ports}}'));
+            assert.ok(Object.values(ports ?? {}).every(bindings => bindings == null));
+            const networks = Object.keys(JSON.parse(inspect('{{json .NetworkSettings.Networks}}')));
+            assert.equal(networks.length, 2);
+            for (const network of networks) {
+              assert.equal(docker(['network', 'inspect', '--format', '{{.Internal}}', network]), 'true');
+            }
+            console.log('PASS: Healthy gateway discovered for both providers with private networks and no published ports');
+          } catch {
+            console.error('FAIL: Gateway health, discovery or network isolation');
+            process.exitCode = 1;
+          }
+          NODE
+
+          image=$(docker inspect --format '{{.Image}}' "$id")
+          probe() {
+            docker run --rm --network "$FLEET_WORKER_NETWORK" --entrypoint node "$image" -e '
+              const mode = process.argv[1];
+              const path = mode === "disabled" ? "/v1/responses" : "/";
+              const options = mode === "disabled" ? {
+                method: "POST", body: "{}", headers: {"content-type": "application/json"},
+              } : {};
+              fetch("http://fleet-gateway:8080" + path, {...options, signal: AbortSignal.timeout(5000)})
+                .then(response => { process.exitCode = response.status === (mode === "disabled" ? 503 : 404) ? 0 : 1; })
+                .catch(() => { process.exitCode = 1; });
+            ' "$1"
+          }
+          probe initial || { echo "FAIL: Gateway listener on the private alias"; exit 1; }
+          # Empty the existing inode so the gateway sees an unavailable credential on the next request.
+          chmod u+w "$OPENAI_KEY_FILE"
+          : > "$OPENAI_KEY_FILE"
+          chmod 0444 "$OPENAI_KEY_FILE"
+          probe disabled || { echo "FAIL: Gateway request with an empty key"; exit 1; }
+          echo 'PASS: Gateway declined a request after its mounted provider key became empty'
+
+          failed="$COMPOSE_PROJECT_NAME-empty-key"
+          if ! "${compose[@]}" run --detach --no-deps --name "$failed" gateway >/dev/null 2>&1; then
+            echo 'FAIL: Could not start the empty-key fixture container'
+            exit 1
+          fi
+          test "$(timeout 15s docker wait "$failed")" = 1
+          test -z "$(docker inspect --format '{{.State.Error}}' "$failed")"
+          echo 'PASS: Gateway process exited when a required key was empty at startup'
+      - name: Remove the disposable gateway and networks
+        if: always()
+        run: |
+          bundle="$RUNNER_TEMP/gateway-rehearsal"
+          if [ ! -f "$bundle/isolate.yaml" ]; then exit 0; fi
+          cd "$bundle"
+          export OPENAI_KEY_FILE="$RUNNER_TEMP/gateway-fixtures/openai"
+          export ANTHROPIC_KEY_FILE="$RUNNER_TEMP/gateway-fixtures/anthropic"
+          failed="$COMPOSE_PROJECT_NAME-empty-key"
+          if docker container inspect --format '{{.Id}}' "$failed" >/dev/null 2>&1; then
+            docker rm -f "$failed" >/dev/null
+          fi
+          docker compose -f infra/gateway/compose.yaml -f isolate.yaml down --remove-orphans > /dev/null 2>&1
+          docker network rm "$FLEET_WORKER_NETWORK" >/dev/null
