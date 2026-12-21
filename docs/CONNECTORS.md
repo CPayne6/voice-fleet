@@ -43,7 +43,7 @@ For providers that support guarded follow-ups, add the exact provider-issued gen
 
 Enable `requireGeneration: true` in the corresponding [example adapter grant](../examples/http-adapter/README.md) first. The grant then rejects ordinary writes. Change the private Fleet setting and restart control. Until both ends agree, writes fail closed. Updating a pin for a replacement is an explicit operator action. Keep old requests bound to their original generation.
 
-List and progress still describe the currently authorized ID. A running status can refer to a replacement. The generation check applies to writes, including retries. Without a pin, existing v1 integrations keep their ordinary write contract. Use that mode only when the provider guarantees immutable targets. Otherwise keep access read-only. AoE remains read-only.
+For pinned entries Fleet also requires an exact generation echo in both list and progress responses. A missing or different echo hides the alias from the list or makes its status unavailable. Reconnecting preserves the configured pin. Fleet speaks only configured aliases and fixed state labels. Update the adapter to provide both read echoes before using a pin. Unpinned entries keep ordinary v1 reads and writes. Use unpinned writes only when the provider guarantees immutable targets. AoE remains read-only.
 
 ### Compose
 
@@ -88,12 +88,14 @@ Paths below are relative to the configured prefix. Every request carries `Author
 
 | Operation | Request | Success |
 | --- | --- | --- |
-| List visible sessions | `GET /v1/sessions` | HTTP 200 with `{ sessions: [{ id, name, state, canFollowUp }] }` |
-| Inspect progress | `GET /v1/sessions/progress?sessionId=<encoded ID>` | HTTP 200 with `{ sessionId, state, canFollowUp, summary? }` |
+| List visible sessions | `GET /v1/sessions` | HTTP 200 with `{ sessions: [{ id, name, state, canFollowUp, generation? }] }` |
+| Inspect progress | `GET /v1/sessions/progress?sessionId=<encoded ID>` | HTTP 200 with `{ sessionId, state, canFollowUp, summary?, generation? }` |
 | Submit a follow-up | `POST /v1/sessions/follow-ups` with JSON `{ sessionId, message }` and an `Idempotency-Key` header | HTTP 202 with `{ sessionId, idempotencyKey, requestId }` |
 | Submit a guarded follow-up | `POST /v1/sessions/guarded-follow-ups` with JSON `{ sessionId, message, expectedGeneration }` and an `Idempotency-Key` header | HTTP 202 with `{ sessionId, generation, idempotencyKey, requestId }` |
 
 The guarded request requires a nonblank generation up to 256 UTF-16 code units, without control characters or unpaired surrogates. Compare it exactly and echo the accepted value in `generation`. Fleet rejects missing or mismatched echoes and never retries on the ordinary route. Return 409 on a generation mismatch. A receipt mismatch can follow actual acceptance, so inspect the original provider before considering another instruction.
+
+For a guarded grant, return `generation` from the same authorized provider snapshot as each listed session or progress response. Never reuse a generation for a different conversation or workspace under the same ID, including after grant reassignment. Ordinary v1 reads can omit this field.
 
 Use the listed opaque `id` unchanged. It is unique within a connector. Display names can be ambiguous. A caller that selects a session by name must resolve a unique match within the explicitly selected connector before using its ID. Progress and follow-up responses must echo the exact ID. Follow-up receipts must also echo the key.
 

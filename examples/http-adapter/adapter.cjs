@@ -69,7 +69,8 @@ function visible(scope, rows, writable) {
     seen.add(row.sessionId);
     const canFollowUp = writable(target) && target.allowFollowUp && row.state === 'running' && row.canFollowUp === true;
     // Deliberately omit raw titles, tool output, history and provider fields.
-    result.push({ id: target.sessionId, name: target.name, state: row.state, canFollowUp });
+    result.push({ id: target.sessionId, name: target.name, state: row.state, canFollowUp,
+      ...(target.requireGeneration ? { generation: row.generation } : {}) });
   }
   return result;
 }
@@ -100,7 +101,8 @@ function createAdapter({ authenticate, provider }) {
         if (!target) return reply(res, 404);
         const [row] = visible(new Map([[sessionId, target]]), await provider.read([target]), writable);
         if (!row) return reply(res, 404);
-        return reply(res, 200, { sessionId, state: row.state, canFollowUp: row.canFollowUp });
+        const { state, canFollowUp, generation } = row;
+        return reply(res, 200, { sessionId, state, canFollowUp, generation });
       }
       const guarded = req.url === '/v1/sessions/guarded-follow-ups';
       if (req.method !== 'POST' || (!guarded && req.url !== '/v1/sessions/follow-ups')) return reply(res, 404);

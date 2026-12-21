@@ -163,3 +163,23 @@ test('guarded writes require explicit support and verify generation again on ret
   await assert.rejects(client.sendFollowUp(target, { ...command, expectedGeneration: 'Original' }), { code: 'conflict' });
   assert.equal(provider.deliveries.length, 1);
 });
+
+test('guarded reads echo the generation of the authorized provider row only', async t => {
+  const { client, provider, grant } = await setup(t);
+  const scope = grant.sessions[0];
+  scope.requireGeneration = true;
+  const listed = async () => (await client.listSessions()).find(row => row.id === target);
+  assert.equal((await listed()).generation, 'original');
+  assert.equal((await client.inspectProgress(target)).generation, 'original');
+  assert.equal((await client.inspectProgress(other)).generation, undefined);
+
+  // Replacing a provider conversation alone does not update the grant.
+  provider.rows.set(target, { ...provider.rows.get(target), generation: 'replacement', state: 'completed' });
+  assert.equal(await listed(), undefined);
+  await assert.rejects(client.inspectProgress(target), { code: 'not-found' });
+  scope.generation = 'replacement';
+  assert.equal((await listed()).generation, 'replacement');
+  assert.deepEqual(await client.inspectProgress(target), {
+    sessionId: target, generation: 'replacement', state: 'completed', canFollowUp: false,
+  });
+});

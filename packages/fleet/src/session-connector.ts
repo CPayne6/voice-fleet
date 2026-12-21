@@ -3,6 +3,7 @@ export type ExternalSessionState = typeof STATES[number];
 
 export interface ExternalSession {
   id: string;
+  generation?: string;
   name: string;
   state: ExternalSessionState;
   canFollowUp: boolean;
@@ -10,6 +11,7 @@ export interface ExternalSession {
 
 export interface ExternalSessionProgress {
   sessionId: string;
+  generation?: string;
   state: ExternalSessionState;
   canFollowUp: boolean;
   summary?: string;
@@ -92,11 +94,11 @@ function state(value: unknown): value is ExternalSessionState {
 }
 
 function readSession(value: unknown): ExternalSession {
-  const { id: sessionId, name, state: sessionState, canFollowUp } = object(value);
+  const { id: sessionId, generation, name, state: sessionState, canFollowUp } = object(value);
   if (!id(sessionId) || !text(name, 256) || !state(sessionState) || typeof canFollowUp !== 'boolean') {
     invalidResponse();
   }
-  return { id: sessionId, name, state: sessionState, canFollowUp };
+  return { id: sessionId, name, state: sessionState, canFollowUp, ...(id(generation) ? { generation } : {}) };
 }
 
 function endpoint(baseUrl: string): URL {
@@ -177,10 +179,14 @@ export class HttpSessionConnector implements SessionConnector {
     const url = new URL('v1/sessions/progress', this.#base);
     url.searchParams.set('sessionId', sessionId);
     const response = object(await this.#request(url, 200, options));
-    const { state: sessionState, summary, canFollowUp } = response;
+    const { state: sessionState, summary, canFollowUp, generation } = response;
     if (response.sessionId !== sessionId || !state(sessionState) || typeof canFollowUp !== 'boolean' ||
         (summary !== undefined && !text(summary, MAX_SUMMARY_LENGTH))) invalidResponse();
-    return { sessionId, state: sessionState, canFollowUp, ...(summary === undefined ? {} : { summary }) };
+    return {
+      sessionId, state: sessionState, canFollowUp,
+      ...(summary === undefined ? {} : { summary }),
+      ...(id(generation) ? { generation } : {}),
+    };
   }
 
   async sendFollowUp(sessionId: string, followUp: FollowUp, options?: ConnectorRequestOptions): Promise<FollowUpReceipt> {
