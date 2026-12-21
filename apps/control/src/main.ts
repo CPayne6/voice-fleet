@@ -162,7 +162,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   @Controller('api/voice')
   class VoiceController {
     @Post('token')
-    issue(@Req() req: Request, @Body() body?: {tapOnly?: unknown}) {
+    issue(@Req() req: Request) {
       if (!voice) throw new ServiceUnavailableException('Voice is unavailable');
       let expiresAt: number | undefined;
       if (verify) {
@@ -173,7 +173,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
           expiresAt = claims.exp*1000;
         } catch { throw new UnauthorizedException(); }
       }
-      return voice.issue(body?.tapOnly === true, expiresAt);
+      return voice.issue(expiresAt);
     }
     async onModuleDestroy() { await voice?.close(); }
   }

@@ -6,8 +6,6 @@ services:
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET}
       FLEET_LOCAL_STT: "1"
-      FLEET_EARLY_STT: "${FLEET_EARLY_STT:-1}"
-      FLEET_SPEECH_QUIET_MS: "${FLEET_SPEECH_QUIET_MS:-500}"
       FLEET_WAKE_PHRASE: ${FLEET_WAKE_PHRASE:-Fleet}
   livekit:
     image: livekit/livekit-server:latest

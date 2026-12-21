@@ -1,5 +1,7 @@
 # Voice recognition and response time
 
+The MVP requires explicit Send. Automatic endpointing and Smart Turn below are deferred research for offline evaluation.
+
 **First experiment.** Keep LiveKit and Android offline playback. Compare the existing voice detector with a local speech detector on the same command audio. Measure how often Fleet gets the wake phrase, action and exact session right. Then shorten the wait for a complete status question. A fast response to the wrong session is a failure.
 
 ## What public evidence supports

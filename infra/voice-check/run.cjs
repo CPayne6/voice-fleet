@@ -113,7 +113,7 @@ async function run() {
         replies.push(packet.type==='interrupt' ? '[interrupt]' : packet.text);
       }
     });
-    const manual = process.env.FLEET_TEST_HANDS_FREE !== '1';
+    let sequence = 0;
     let token;
     if(provider){
       const {createApp}=control('./dist/main');
@@ -121,14 +121,14 @@ async function run() {
       ({app,io}=await createApp(store,async value=>{assert.equal(value,identity);return 'local@example.invalid';}));
       await app.listen(0,loopback);
       const endpoint=await app.getUrl()+'/api/voice/token';
-      const issue=auth=>fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...auth},body:JSON.stringify({tapOnly:manual})});
+      const issue=auth=>fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...auth},body:JSON.stringify({tapOnly:true})});
       assert.equal((await issue({})).status,401);
       const response=await issue({'Cf-Access-Jwt-Assertion':identity});
       assert.ok(response.ok);
       token=(await response.json()).token;
     } else {
       server=new VoiceRoom(store,()=>{});
-      token=(await server.issue(manual)).token;
+      token=(await server.issue()).token;
     }
     await phone.connect(ws,token,{autoSubscribe:false,dynacast:false});
     source = new rtc.AudioSource(16000,1,100);
@@ -149,20 +149,13 @@ async function run() {
       }
       await source.waitForPlayout();
       // WebRTC media and data have independent transport delays.
-      if (manual) await sleep(150);
+      await sleep(150);
       const sent=performance.now();
-      if (manual) await phone.localParticipant.publishData(Buffer.from('commit'),{reliable:true});
-      else for (let n=0;n<32;n++) await source.captureFrame(new rtc.AudioFrame(new Int16Array(320),16000,1,320));
-      // A wake phrase followed by a pause may produce a separate acknowledgement.
-      let index=start;
-      for(let i=0;i<400;i++) {
-        if (!manual && replies[start]==='Listening.') index=start+1;
-        if (replies[index]) break;
-        await sleep(25);
-      }
-      assert.match(replies[index] || '',expected);
-      assert.ok(arrivals[index]>=sent,'Task executed before the end of speech');
-      console.log(file,Math.round(arrivals[index]-sent)+' ms from '+(manual?'commit':'trimmed sample end')+' to data response',replies[index]);
+      await phone.localParticipant.publishData(Buffer.from('commit:' + (++sequence)),{reliable:true});
+      for(let i=0;i<400 && !replies[start];i++) await sleep(25);
+      assert.match(replies[start] || '',expected);
+      assert.ok(arrivals[start]>=sent,'Task executed before Send');
+      console.log(file,Math.round(arrivals[start]-sent)+' ms from Send to data response',replies[start]);
       if (file==='queue' || file==='parallel') {
         // Keep both workspaces live until the targeted spoken correction arrives.
         workers.push(runNext(store,provider||(projectSteer?'codex':'fixture'),()=>{},AbortSignal.timeout(90000),async (...args)=>{
@@ -250,7 +243,7 @@ async function run() {
         else afterRestart.push(packet.text);
       });
       try {
-        const fresh=await server.issue(manual,Date.now()+5000);
+        const fresh=await server.issue(Date.now()+5000);
         await replacement.connect(ws,fresh.token,{autoSubscribe:false});
         assert.ok(replacement.remoteParticipants.has('voice-agent'));
         assert.equal(fresh.readyProbe,true);
