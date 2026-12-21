@@ -82,19 +82,21 @@ function discoverGateway(host, name, run = execFileSync) {
   return matches[0] || null;
 }
 
+function inspectDocker(host, type, name) {
+  if (type === 'gateway') return discoverGateway(host, name);
+  const out = execFileSync('docker', ['--host', host, type, 'inspect', name],
+    { timeout: 10000, stdio: ['ignore','pipe','ignore'] });
+  return JSON.parse(out)[0];
+}
+
 function generate(args) {
   const stat = fs.lstatSync('.env');
   if (!stat.isFile() || stat.mode & 0o077) throw Error('Expected private .env file');
   const cfg = parseEnv(fs.readFileSync('.env', 'utf8'));
-  const lines = settings(cfg.POSTGRES_PASSWORD, args, (host, type, name) => {
-    if (type === 'gateway') return discoverGateway(host, name);
-    const out = execFileSync('docker', ['--host', host, type, 'inspect', name],
-      { timeout: 10000, stdio: ['ignore','pipe','ignore'] });
-    return JSON.parse(out)[0];
-  }, cfg);
+  const lines = settings(cfg.POSTGRES_PASSWORD, args, inspectDocker, cfg);
   fs.writeFileSync('runner.env', lines.join('\n')+'\n', {flag:'wx', mode:0o600});
 }
-module.exports = {settings, generate, discoverGateway};
+module.exports = {settings, generate, discoverGateway, inspectDocker};
 if (require.main === module) {
   try { generate(process.argv.slice(2)); console.log('Created private runner.env. Install it as described in docs/RUNNER.md.'); }
   catch (e) {
