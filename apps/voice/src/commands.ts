@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { parseCommand, taskStatus } from '@fleet/core';
+import { parseCommand, taskStatus, type SessionSelector } from '@fleet/core';
 
 export interface ControlTransport {
   status(task?: number): Promise<string>;
   projects?(): Promise<string>;
+  createSession?(requestId: string, name: string, goal: string, project?: string): Promise<string>;
+  listSessions?(): Promise<string>;
+  sessionStatus?(session: SessionSelector): Promise<string>;
+  steerSession?(requestId: string, session: SessionSelector, message: string): Promise<string>;
   queue(requestId: string, goal: string, project?: string): Promise<void | string | null>;
   steer?(requestId: string, message: string, task?: number, project?: string): Promise<boolean | string>;
   updates?(mode: 'digest'|'live'|'batch'|'snooze'): string;
@@ -24,6 +28,18 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
     }
     if (command.kind === 'ambiguous-project') return 'Choose a task number or say tell project and its name.';
     if (command.kind === 'projects') return control.projects ? await control.projects() : 'Project list unavailable.';
+    if (command.kind === 'session-start') {
+      return control.createSession
+        ? await control.createSession(randomUUID(), command.name, command.goal, command.project)
+        : 'Named sessions are unavailable here.';
+    }
+    if (command.kind === 'session-list') return control.listSessions ? await control.listSessions() : 'Named sessions are unavailable here.';
+    if (command.kind === 'session-status') return control.sessionStatus ? await control.sessionStatus(command.session) : 'Named sessions are unavailable here.';
+    if (command.kind === 'session-steer') {
+      return control.steerSession
+        ? await control.steerSession(randomUUID(), command.session, command.message)
+        : 'Named sessions are unavailable here.';
+    }
     if (command.kind === 'status') return await control.status(command.task);
     if (command.kind === 'queue') {
       const response = await control.queue(randomUUID(), command.goal, command.project);

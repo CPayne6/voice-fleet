@@ -1,7 +1,13 @@
+export type SessionSelector = { name: string } | { sessionNumber: number };
+
 export type Command =
   | { kind: 'queue'; goal: string; project?: string }
   | { kind: 'steer'; message: string; task?: number; project?: string }
   | { kind: 'status'; task?: number }
+  | { kind: 'session-start'; name: string; goal: string; project?: string }
+  | { kind: 'session-list' }
+  | { kind: 'session-status'; session: SessionSelector }
+  | { kind: 'session-steer'; session: SessionSelector; message: string }
   | { kind: 'digest' | 'snooze' | 'stop' | 'live' | 'batch' | 'projects' | 'ambiguous-project' | 'unknown' };
 
 function spokenNumber(value: string) {
@@ -13,6 +19,47 @@ function spokenNumber(value: string) {
   const digit = suffix ? units.indexOf(suffix)+1 : 0;
   if (extra !== undefined || !tens.includes(prefix) || (suffix && (!digit || digit > 9))) return 0;
   return (tens.indexOf(prefix)+2)*10+digit;
+}
+
+export function normalizeSessionName(value: string): string | null {
+  const name = value.trim();
+  return name.length <= 32 && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/i.test(name) ? name.toLowerCase() : null;
+}
+
+function sessionSelector(value: string): SessionSelector | null {
+  const input = value.trim();
+  const numeric = /^number\s+([a-z0-9 -]+)$/i.exec(input)?.[1] ?? (/^\d+$/.test(input) ? input : null);
+  if (numeric !== null) {
+    const sessionNumber = spokenNumber(numeric.toLowerCase());
+    return Number.isSafeInteger(sessionNumber) && sessionNumber > 0 ? { sessionNumber } : null;
+  }
+  const name = normalizeSessionName(input);
+  return name ? { name } : null;
+}
+
+function sessionCommand(input: string): Command | null {
+  const start = /^start session ([\w-]+)(?: on project ([a-z][a-z0-9-]{0,31}))? to\s+([\s\S]+)$/i.exec(input);
+  if (start) {
+    const name = normalizeSessionName(start[1]);
+    const project = start[2]?.toLowerCase();
+    const goal = start[3].trim();
+    if (!name || !goal || goal.length > 2000 || /\b(?:on|for) (?:project|session)\b/i.test(goal)) return { kind: 'unknown' };
+    return { kind: 'session-start', name, goal, ...(project ? {project} : {}) };
+  }
+  if (/^list sessions[.!?]*$/i.test(input)) return { kind: 'session-list' };
+  const status = /^check session (.+?)[.!?]*$/i.exec(input);
+  if (status) {
+    const session = sessionSelector(status[1]);
+    return session ? { kind: 'session-status', session } : { kind: 'unknown' };
+  }
+  const steer = /^tell session (.+?) to\s+([\s\S]+)$/i.exec(input);
+  if (steer) {
+    const session = sessionSelector(steer[1]);
+    const message = steer[2].trim();
+    if (!session || !message || message.length > 2000 || /\b(?:on|for) (?:project|session)\b/i.test(message)) return { kind: 'unknown' };
+    return { kind: 'session-steer', session, message };
+  }
+  return null;
 }
 
 export function taskStatus(task: number, jobs: ReadonlyArray<{taskNumber:number;status:string}>) {
@@ -28,6 +75,8 @@ export function taskStatus(task: number, jobs: ReadonlyArray<{taskNumber:number;
 
 export function parseCommand(text: string): Command {
   const input = text.trim();
+  const session = sessionCommand(input);
+  if (session) return session;
   const status = /^(?:check (?:the )?(?:status (?:of |on )?)?|status (?:of |on )?|how(?:'s| is) )task (?:number )?([a-z0-9 -]+?)(?: doing)?[.?!]*$/i.exec(input);
   if (status) {
     const task = spokenNumber(status[1].toLowerCase().trim());

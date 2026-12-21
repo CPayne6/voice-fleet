@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { VoiceRoom } from './voice-room';
-import type { JobStore } from './jobs';
+import { PGlite } from '@electric-sql/pglite';
+import { ApprovalStore } from './approvals';
+import { migrate } from './database';
+import { JobStore } from './jobs';
 
 test('only active approval requests are spoken once, using safe operation categories', async () => {
   const jobs = [{id:'a',taskNumber:7,status:'waiting'}];
@@ -140,4 +143,59 @@ test('voice status labels only allowlisted projects and bounds output', async ()
     assert.doesNotMatch(result,/private|unknown|Task 6|Task 7/);
     assert.equal(activeStatus([{taskNumber:8,status:'completed',project:null}]),null);
   } finally { if (previous === undefined) delete process.env.FLEET_PROJECTS; else process.env.FLEET_PROJECTS = previous; }
+});
+
+test('named sessions use durable identity, exact task routing and the existing approval gate', async () => {
+  const previous = process.env.FLEET_PROJECTS;
+  process.env.FLEET_PROJECTS = 'atlas,web';
+  const db = new PGlite();
+  try {
+    await migrate(sql => db.exec(sql));
+    const jobs = new JobStore(db);
+    const approvals = new ApprovalStore(db);
+    let changes = 0;
+    const voice = new VoiceRoom(jobs, () => { changes++; }, true, approvals);
+    const unrelated = await jobs.create('other-task', 'check an unrelated task', 'atlas');
+    await jobs.claim(60, 'fixture');
+
+    assert.equal(await voice['startNamedSession']('bad', 'login', 'review the form', 'missing'), 'Unknown project. No session started.');
+    assert.equal((await jobs.listSessions()).length, 0);
+    assert.match(await voice['startNamedSession']('login', 'login', 'review the form', 'atlas'), /Session 1, login for project atlas\. Task 2 queued/);
+    const [login] = await jobs.listSessions();
+    assert.equal(login.sessionNumber, 1);
+    assert.notEqual(login.sessionNumber, login.taskNumber);
+    assert.equal(await voice['startNamedSession']('duplicate', 'login', 'review another form', 'web'), 'That session name is already in use. Choose a new name.');
+    assert.match(await voice['listNamedSessions'](), /Session 1, login for project atlas\. Task 2 is queued/);
+    assert.equal(await voice['checkNamedSession']({name:'log'}), 'No session matches that name or number.');
+    assert.match(await voice['checkNamedSession']({sessionNumber:1}), /Session 1, login for project atlas\. Task 2 is queued/);
+
+    assert.match(await voice['steerNamedSession']('missing', {sessionNumber:2}, 'check the layout'), /No session matches/);
+    assert.match(await voice['steerNamedSession']('steer', {sessionNumber:1}, 'check the layout'), /Instruction queued for task 2/);
+    assert.deepEqual(await jobs.instructions(unrelated.id, '0'), []);
+    const target = (await jobs.list()).find(job => job.taskNumber === login.taskNumber)!;
+    assert.deepEqual((await jobs.instructions(target.id, '0')).map(item => item.message), ['check the layout']);
+    assert.match(await voice['steerNamedSession']('destructive', {name:'login'}, 'delete the repository'), /could not be queued/);
+    assert.equal((await jobs.instructions(target.id, '0')).length, 1);
+    assert.equal(changes, 2);
+
+    const claim = await jobs.claim(60, 'fixture');
+    assert.equal(claim?.id, target.id);
+    assert.ok(await jobs.finish(claim!.id, claim!.leaseId, 'completed', 'finished test task'));
+    assert.match(await voice['checkNamedSession']({name:'login'}), /Task 2 finished/);
+    assert.match(await voice['steerNamedSession']('late', {name:'login'}, 'check again'), /no queued or running task/);
+    assert.equal((await jobs.instructions(target.id, '0')).length, 1);
+    assert.equal((await jobs.listSessions()).length, 1);
+
+    assert.match(await voice['startNamedSession']('waiting', 'cleanup', 'delete the repository', 'web'), /Session \d+, cleanup for project web\. Task \d+ needs approval/);
+    assert.match(await voice['checkNamedSession']({name:'cleanup'}), /needs approval for repository deletion/);
+    assert.match(await voice['steerNamedSession']('pending', {name:'cleanup'}, 'continue'), /no queued or running task/);
+    assert.equal((await approvals.pending()).length, 1);
+    process.env.FLEET_PROJECTS = 'atlas';
+    assert.doesNotMatch(await voice['listNamedSessions'](), /cleanup|web/);
+    assert.equal(await voice['checkNamedSession']({name:'cleanup'}), 'No session matches that name or number.');
+  } finally {
+    await db.close();
+    if (previous === undefined) delete process.env.FLEET_PROJECTS;
+    else process.env.FLEET_PROJECTS = previous;
+  }
 });

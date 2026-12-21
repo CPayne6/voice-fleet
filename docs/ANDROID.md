@@ -20,6 +20,14 @@ Before relying on the phone, physically verify sign-in, permission denial and re
 
 With [named projects](RUNNER.md#named-projects) configured, say “Fleet, queue project Atlas to review the color scheme.” Listen for the project name and task number. Use the number for follow-ups. This feature requires a coding runner.
 
+## Named sessions
+
+After the wake phrase, say “start session login on project Atlas to review the form.” Use an allowlisted project from [named projects](RUNNER.md#named-projects), or say “start session login to review the form” for the default project. Choose a unique short name beginning with a letter. Names accept letters, digits and single hyphens.
+
+Say “list sessions” to hear up to five sessions and their current task status. Say “check session login” or use its session number, for example “check session number two.” Session numbers and task numbers may differ. “Tell session login to check the mobile layout” queues a follow-up for that session's queued or running task. Finished sessions remain available for status checks. Use a new unique name to start another session after the earlier one finishes.
+
+A task that requires approval waits for a decision in the interface. Use the native headset call or the dashboard's **Join voice** control for named session commands.
+
 ## Headset sounds
 
 The short sounds option is on by default. A single tone acknowledges a local send tap. Wait for the spoken reply to confirm server acceptance. A double tone signals an observed worker start when speech is idle and live updates are enabled. An incoming announcement can play a cue with a 300 ms lead-in. Direct command replies skip this delay. Turn sounds off in **Headset** before starting a call. The app uses call audio and does not change system volume.

@@ -119,3 +119,35 @@ test('generic and numbered steering reject conflicting project selectors', () =>
   assert.deepEqual(parseCommand('tell the agent review project documentation'), {kind:'steer',message:'review project documentation'});
   assert.deepEqual(parseCommand('tell task one fix login'), {kind:'steer',task:1,message:'fix login'});
 });
+
+test('named session commands select exactly one normalized slug or positive session number', () => {
+  assert.deepEqual(parseCommand('Start session Login-Flow on project Atlas to Review the form.'), {
+    kind: 'session-start', name: 'login-flow', project: 'atlas', goal: 'Review the form.',
+  });
+  assert.deepEqual(parseCommand('start session login to review the form'), {
+    kind: 'session-start', name: 'login', goal: 'review the form',
+  });
+  assert.deepEqual(parseCommand('list sessions.'), { kind: 'session-list' });
+  assert.deepEqual(parseCommand('check session LOGIN.'), { kind: 'session-status', session: { name: 'login' } });
+  assert.deepEqual(parseCommand('check session 42'), { kind: 'session-status', session: { sessionNumber: 42 } });
+  assert.deepEqual(parseCommand('check session one'), { kind: 'session-status', session: { name: 'one' } });
+  assert.deepEqual(parseCommand('tell session number twenty one to Check the layout'), {
+    kind: 'session-steer', session: { sessionNumber: 21 }, message: 'Check the layout',
+  });
+  assert.deepEqual(parseCommand('tell session LOGIN to check the layout'), {
+    kind: 'session-steer', session: { name: 'login' }, message: 'check the layout',
+  });
+});
+
+test('invalid or conflicting session selectors cannot become ordinary queue or steer commands', () => {
+  for (const input of [
+    'start session 1 to review', 'start session login--flow to review',
+    'start session login on project ../other to review', 'start session login on project atlas to review on project web',
+    'start session login to ', 'start session login to '+ 'x'.repeat(2001),
+    'list sessions and approve', 'check session login and layout', 'check session 0', 'check session \u212Aelvin',
+    'check session 9007199254740993', 'check session number one hundred',
+    'tell session login or layout to check the form', 'tell session login to check the form for project web',
+    'tell session login to check the form on session other', 'tell session 1 to '+ 'x'.repeat(2001),
+    'resume session login', 'approve session login',
+  ]) assert.deepEqual(parseCommand(input), { kind: 'unknown' }, input);
+});

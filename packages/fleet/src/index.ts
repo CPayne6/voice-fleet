@@ -66,7 +66,7 @@ export class Announcements {
   }
 }
 
-export { parseCommand } from './commands';
-export type { Command } from './commands';
+export { normalizeSessionName, parseCommand } from './commands';
+export type { Command, SessionSelector } from './commands';
 export { WakeGate } from './commands';
 export { taskStatus } from './commands';
