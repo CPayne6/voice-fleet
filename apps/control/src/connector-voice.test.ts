@@ -10,6 +10,7 @@ import { HttpSessionConnector, type ExternalSession, type SessionConnector } fro
 import { handleTranscript, type ControlTransport } from '@fleet/voice/dist/commands';
 import type { JobStore } from './jobs';
 import { createApp } from './main';
+import { connectorsFromSettings } from './connectors';
 import { VoiceRoom } from './voice-room';
 
 const token = 'loopback-connector-fixture';
@@ -18,8 +19,8 @@ const payload = (text: string) => new TextEncoder().encode(JSON.stringify({ type
 async function loopbackConnector(rows: ExternalSession[], timeoutMs = 2000) {
   const calls: Array<[string, string?]> = [];
   const writes: Array<{sessionId: string; message: string; idempotencyKey: string | undefined}> = [];
-  const progress = new Map<string, Pick<ExternalSession, 'state' | 'canFollowUp'>>();
-  const fixture = { hangAfterWrite: false };
+  const progress = new Map<string, Pick<ExternalSession, 'state' | 'canFollowUp' | 'generation'>>();
+  const fixture = { hangAfterWrite: false, denyList: false, denyProgress: false };
   const server = createServer(async (request, response) => {
     const json = (status: number, body: unknown) => {
       response.writeHead(status, {'Content-Type':'application/json'});
@@ -29,13 +30,16 @@ async function loopbackConnector(rows: ExternalSession[], timeoutMs = 2000) {
     const url = new URL(request.url!, 'http://127.0.0.1');
     if (request.method === 'GET' && url.pathname === '/v1/sessions') {
       calls.push(['list']);
+      if (fixture.denyList) { json(403, {}); return; }
       json(200, { sessions: rows });
     } else if (request.method === 'GET' && url.pathname === '/v1/sessions/progress') {
       const sessionId = url.searchParams.get('sessionId') ?? '';
       calls.push(['inspect', sessionId]);
+      if (fixture.denyProgress) { json(403, {}); return; }
       const row = progress.get(sessionId) ?? rows.find(item => item.id === sessionId);
       if (!row) { json(404, {}); return; }
-      json(200, { sessionId, state: row.state, canFollowUp: row.canFollowUp, summary:'private backend summary' });
+      json(200, { sessionId, state: row.state, canFollowUp: row.canFollowUp, generation: row.generation,
+        summary:'private backend summary' });
     } else if (request.method === 'POST' && url.pathname === '/v1/sessions/follow-ups') {
       let body = '';
       for await (const chunk of request) body += chunk;
@@ -114,6 +118,55 @@ test('connector voice keeps identical names isolated on actual loopback transpor
   } finally {
     await Promise.all([cloud.close(),lab.close()]);
   }
+});
+
+test('two-provider voice reads stay bound to the pinned generation across reconnect and replacement', async t => {
+  const original = 'opaque-original-generation';
+  const replacement = 'opaque-replacement-generation';
+  const id = 'shared-provider-id';
+  const cloudRow: ExternalSession = { id, name:'provider-title', state:'running', canFollowUp:true, generation:original };
+  const cloud = await loopbackConnector([cloudRow]);
+  t.after(cloud.close);
+  const lab = await loopbackConnector([{ id, name:'other-provider-title', state:'waiting', canFollowUp:false }]);
+  t.after(lab.close);
+  const settings = { connectors: [
+    { name:'cloud', driver:'http', baseUrl:cloud.baseUrl, token,
+      sessions:[{ id, alias:'atlas', allowFollowUp:true, expectedGeneration:original }] },
+    { name:'lab', driver:'http', baseUrl:lab.baseUrl, token, sessions:[{ id, alias:'atlas' }] },
+  ] };
+  const connectors = connectorsFromSettings(settings);
+  const scoped = connectors.get('cloud')!;
+  assert.deepEqual(await scoped.listSessions(), [{ id, name:'atlas', state:'running', canFollowUp:true }]);
+  assert.deepEqual(await scoped.inspectProgress(id),
+    { sessionId:id, state:'running', canFollowUp:true, summary:'private backend summary' });
+  const { ask, localCalls } = voiceTranscript(connectors);
+  assert.equal(await ask('list sessions on cloud'), 'Sessions on cloud: atlas.');
+  assert.equal(await ask('check session atlas on cloud'), 'Session atlas on cloud is running.');
+  assert.equal(await ask('check session atlas on lab'), 'Session atlas on lab is waiting. Follow-ups are disabled.');
+
+  // A previously listed original must not authorize progress for the replacement.
+  cloud.progress.set(id, { state:'completed', canFollowUp:false, generation:replacement });
+  assert.equal(await ask('check session atlas on cloud'), 'Could not check session atlas on cloud.');
+  cloud.progress.set(id, { state:'running', canFollowUp:true });
+  assert.equal(await ask('check session atlas on cloud'), 'Could not check session atlas on cloud.');
+  cloud.progress.delete(id);
+  cloud.fixture.denyProgress = true;
+  assert.equal(await ask('check session atlas on cloud'), 'Could not check session atlas on cloud.');
+  cloud.fixture.denyProgress = false;
+
+  // Both a reassigned provider grant and an old adapter omitting the echo hide the pinned alias.
+  cloudRow.generation = replacement;
+  const reconnected = voiceTranscript(connectorsFromSettings(settings));
+  assert.equal(await reconnected.ask('list sessions on cloud'), 'No unambiguous session names on cloud.');
+  assert.equal(await reconnected.ask('check session atlas on cloud'), 'No session named atlas on cloud.');
+  assert.equal(await reconnected.ask('tell session atlas on cloud to review'), 'No session named atlas on cloud.');
+  delete cloudRow.generation;
+  assert.equal(await reconnected.ask('list sessions on cloud'), 'No unambiguous session names on cloud.');
+  cloud.fixture.denyList = true;
+  assert.equal(await reconnected.ask('list sessions on cloud'), 'Could not list sessions on cloud.');
+  assert.equal(await reconnected.ask('list sessions on lab'), 'Sessions on lab: atlas.');
+  assert.equal(await reconnected.ask('check session atlas on lab'), 'Session atlas on lab is waiting. Follow-ups are disabled.');
+  assert.deepEqual([...cloud.writes, ...lab.writes, ...localCalls, ...reconnected.localCalls], []);
 });
 
 test('app bootstrap wires private HTTP and read-only Unix connector configuration to authenticated transcripts',

@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from '
 import { isAbsolute } from 'node:path';
 import { AoeSessionConnector } from '@fleet/core/dist/aoe-connector';
 import {
-  HttpSessionConnector, SessionConnectorError, type SessionConnector,
+  HttpSessionConnector, SessionConnectorError, type ConnectorRequestOptions, type SessionConnector,
 } from '@fleet/core/dist/session-connector';
 
 const MAX_CONFIG_BYTES = 64 * 1024;
@@ -83,21 +83,25 @@ function scoped(connector: SessionConnector, byId: ReadonlyMap<string, SessionSc
     if (!scope) throw new SessionConnectorError('denied');
     return scope;
   };
+  const matchesGeneration = (scope: SessionScope, generation: string | undefined) =>
+    scope.expectedGeneration === undefined || scope.expectedGeneration === generation;
+  const inspect = async (sessionId: string, options?: ConnectorRequestOptions) => {
+    const scope = scopeFor(sessionId);
+    const { generation, ...progress } = await connector.inspectProgress(sessionId, options);
+    if (!matchesGeneration(scope, generation)) throw new SessionConnectorError('denied');
+    return { ...progress, canFollowUp: scope.allowFollowUp && progress.state === 'running' && progress.canFollowUp };
+  };
   return {
     async listSessions(options) {
-      return (await connector.listSessions(options)).flatMap(session => {
+      return (await connector.listSessions(options)).flatMap(({ generation, ...session }) => {
         const scope = byId.get(session.id);
-        return scope ? [{
+        return scope && matchesGeneration(scope, generation) ? [{
           ...session, name: scope.alias,
           canFollowUp: scope.allowFollowUp && session.state === 'running' && session.canFollowUp,
         }] : [];
       });
     },
-    async inspectProgress(sessionId, options) {
-      const scope = scopeFor(sessionId);
-      const progress = await connector.inspectProgress(sessionId, options);
-      return { ...progress, canFollowUp: scope.allowFollowUp && progress.state === 'running' && progress.canFollowUp };
-    },
+    inspectProgress: inspect,
     async sendFollowUp(sessionId, followUp, options) {
       const scope = scopeFor(sessionId);
       const message = followUp?.message;
@@ -106,8 +110,7 @@ function scoped(connector: SessionConnector, byId: ReadonlyMap<string, SessionSc
           !scope.allowFollowUp || typeof message !== 'string' || approvalSensitive(message)) {
         throw new SessionConnectorError('denied');
       }
-      const progress = await connector.inspectProgress(sessionId, options);
-      if (progress.state !== 'running' || !progress.canFollowUp) throw new SessionConnectorError('denied');
+      if (!(await inspect(sessionId, options)).canFollowUp) throw new SessionConnectorError('denied');
       return connector.sendFollowUp(sessionId, { message, idempotencyKey, expectedGeneration: scope.expectedGeneration }, options);
     },
   };

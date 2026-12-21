@@ -86,13 +86,18 @@ Keep the bearer credential in the provider and Fleet backend only. Exclude
 request headers, query strings, bodies and upstream errors from logs. Apply
 normal request timeouts and rate limits at your existing ingress.
 
-## Require generation checks on writes
+## Pin a conversation generation
 
 For each pinned grant entry set `requireGeneration: true`, `allowFollowUp: true`
 and an immutable `generation`. Configure the same value as `expectedGeneration`
 in Fleet. Implement `provider.acceptIfGeneration(command)` for the separate
 `POST /v1/sessions/guarded-follow-ups` route. A pinned grant denies ordinary
 writes. Unpinned grants retain the existing API and reject guarded requests.
+
+List and progress include the authorized provider row's generation for a
+pinned grant. Fleet suppresses a pinned alias or status when the value is
+missing or differs from its own pin. Use the generation from the same read
+as the status, and never reuse a generation for a replacement conversation.
 
 Apply the same atomic rules as above. Inside the transaction, compare
 `command.expectedGeneration` exactly with the authenticated grant generation
