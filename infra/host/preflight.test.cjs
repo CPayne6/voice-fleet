@@ -16,11 +16,13 @@ const has = (list, key) => list.some(error => error.includes(key));
 
 test('valid settings and defaults need no tunnel token', () => {
   assert.deepEqual(errors({}), []);
+  assert.deepEqual(errors({ COMPOSE_PROFILES: '', TUNNEL_TOKEN: '', LIVEKIT_URL: 'wss://voice.private.domain.test' }), []);
   assert.deepEqual(errors({ COMPOSE_PROFILES: 'other' }), []);
 });
 
 test('tunnel token is required only when tunnel profile is active', () => {
   assert.ok(has(errors({ COMPOSE_PROFILES: 'other,tunnel' }), 'TUNNEL_TOKEN'));
+  assert.ok(has(errors({ COMPOSE_PROFILES: '*' }), 'TUNNEL_TOKEN'));
   assert.ok(has(errors({ COMPOSE_PROFILES: 'tunnel', TUNNEL_TOKEN: '<token>' }), 'TUNNEL_TOKEN'));
   assert.deepEqual(errors({ COMPOSE_PROFILES: 'tunnel', TUNNEL_TOKEN: 'real-token-value' }), []);
 });

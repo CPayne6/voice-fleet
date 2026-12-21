@@ -4,7 +4,7 @@ CI builds the container and starts it with a private PostgreSQL service and disp
 
 ## Verify the private-only route
 
-Use these checks for first activation and after any update or rollback of a [private-only installation](SETUP.md#private-only-cloudflare-trial). Keep the private DNS, private connector, Access audience, origin TLS and device policy consistent with the intended deployment.
+Use these checks for first activation and after any update or rollback of a [private-only installation](SETUP.md#private-only-cloudflare-trial). Keep the private DNS, private connector, Access audience, origin TLS and device policy consistent with the intended deployment. Keep `COMPOSE_PROFILES=` and `TUNNEL_TOKEN=` empty in the restored deployment settings and unset them in the shell before running manual Compose commands or the updater. Profile changes do not stop a previously running connector, so inspect actual service state before resuming traffic.
 
 | Where | Expected result |
 | --- | --- |
@@ -32,7 +32,7 @@ Record pass, fail or unverified for each row. Capture status and transport only.
     up -d --force-recreate --no-deps --pull never --wait --wait-timeout 150 control whisper
   ```
 
-  Include any site-specific override files in the original order before `up`. Run `config --quiet` with the same file list to validate the configuration without printing private values. Keep other services on known-good images and avoid pulling mutable dependency tags during recovery.
+  This command and the registry updater target only control and Whisper with `--no-deps`. Before a full stack restart, check the intended profile and active services as described in [private-only setup](SETUP.md#private-only-cloudflare-trial). Include any site-specific override files in the original order before `up`. Run `config --quiet` with the same file list to validate the configuration without printing private values. Keep other services on known-good images and avoid pulling mutable dependency tags during recovery.
 
 A registry updater run covers the control image and its packaged runner. If the rollback also crosses changes to Compose files, LiveKit, Whisper, the systemd unit, gateway, or worker images, restore the previously verified versions of those parts of the deployment as well. For provider jobs, use the runner account's existing rootless Docker daemon and internal network. Restore the compatible pinned worker image and gateway configuration, preserve the mounted private credential files, and confirm gateway health before starting the matching runner. Start the service again if you stopped it for manual activation and this deployment uses it. See [runner setup](RUNNER.md) and the [gateway guide](../infra/gateway/README.md).
 
@@ -40,4 +40,4 @@ A registry updater run covers the control image and its packaged runner. If the 
 
 Check `curl --fail http://127.0.0.1:3210/health` and run `node infra/host/readiness.cjs` from the live deployment directory. If using the runner and gateway, check the runner's systemd status and run the readiness tool with `--runner` for runner checks or `--gateway` for runner and gateway checks. Confirm the protected dashboard and `/api/jobs` reject unauthenticated requests, then sign in through Access and verify the dashboard and a disposable job when the runner is enabled.
 
-For a private-only installation, repeat the [private route checks](#verify-the-private-only-route) before resuming traffic. Internal readiness checks cover service health and voice dependencies. For the first authenticated phone session after rollback, connect the phone to the private WARP route, enter the trusted app origin, sign in through Access, and follow the [Android guide](ANDROID.md). Verify the headset route and readiness announcement before saying “Fleet, check status,” tap **Send**, then end the call from the notification. Check application and runner logs before resuming submissions or automatic updates if any check fails.
+For a private-only installation, repeat the [private route checks](#verify-the-private-only-route) before resuming traffic. Internal readiness checks cover service health and voice dependencies. For the first authenticated phone session after rollback, connect the phone to the private WARP route, complete the [private Android trust and sign-in checks](ANDROID-PRIVATE.md) and follow the [Android guide](ANDROID.md). Verify the headset route and readiness announcement before saying “Fleet, check status,” tap **Send**, then end the call from the notification. Check application and runner logs before resuming submissions or automatic updates if any check fails.

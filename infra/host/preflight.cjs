@@ -23,7 +23,7 @@ function validate(env, addresses) {
   if (env.LIVEKIT_URL) {
     try { const url = new URL(env.LIVEKIT_URL); if (url.protocol !== 'wss:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash || /^(localhost|127\.|\[)/i.test(url.hostname) || !url.hostname.includes('.')) throw Error(); } catch { errors.push('LIVEKIT_URL must be a reachable wss origin, for example wss://voice.your-domain'); }
   }
-  const tunnelEnabled = env.COMPOSE_PROFILES?.split(',').map(x => x.trim()).includes('tunnel');
+  const tunnelEnabled = env.COMPOSE_PROFILES?.split(',').some(profile => ['tunnel', '*'].includes(profile.trim()));
   if (tunnelEnabled && (!env.TUNNEL_TOKEN?.trim() || /[<>]|\$\{|^(?:replace|change|example|dummy|your[-_]|placeholder)/i.test(env.TUNNEL_TOKEN.trim()))) errors.push('TUNNEL_TOKEN is required when the tunnel profile is enabled');
   if (env.FLEET_LAN_IP && !addresses.includes(env.FLEET_LAN_IP)) errors.push('FLEET_LAN_IP must match a non-loopback local IPv4 address');
   if (env.WHISPER_MODEL_DIR && (!path.isAbsolute(env.WHISPER_MODEL_DIR) || env.WHISPER_MODEL_DIR.includes(':'))) errors.push('WHISPER_MODEL_DIR must be an absolute path without a colon');

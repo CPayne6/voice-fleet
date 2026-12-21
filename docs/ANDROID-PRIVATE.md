@@ -4,9 +4,9 @@ Keep the dashboard, voice signaling and WebRTC media on private routes for
 enrolled Cloudflare One clients. Use two hostnames in a domain you control,
 such as `fleet.example.com` for the dashboard and `voice.example.com` for
 LiveKit. Use private hostname routes and private DNS, with no published
-application routes or WAN port forwarding. The [standard setup](SETUP.md)
-uses published hostnames for dashboard and signaling, so its hostname
-publication steps differ from this design.
+application routes or WAN port forwarding. Follow the
+[private-only Linux setup](SETUP.md#private-only-cloudflare-trial) to
+configure the routes, Access application and Fleet installer.
 
 ## Why the stock APK needs a different trust path
 
@@ -54,7 +54,8 @@ the connection. [Private Access authentication flows](https://developers.cloudfl
    Set `LIVEKIT_URL=wss://voice.example.com` for clients, keeping
    `LIVEKIT_INTERNAL_URL` on the Compose network for the agent. Keep
    Cloudflare's browser Access challenge on the dashboard only. [Gateway HTTP policies](https://developers.cloudflare.com/cloudflare-one/traffic-controls/http-policies/) · [LiveKit ports](https://docs.livekit.io/transport/self-hosting/ports-firewall/)
-4. Build and privately sign an owner-specific APK that declares Android
+4. Follow the [optional private Access build instructions](ANDROID.md#optional-private-access-build)
+   to build and privately sign an owner-specific APK that declares Android
    Network Security Configuration. Bundle only the public certificate for
    the account's selected Gateway inspection CA. Restrict its trust anchor
    to the exact dashboard hostname with subdomains disabled and retain system
@@ -64,7 +65,7 @@ the connection. [Private Access authentication flows](https://developers.cloudfl
    cancellation. Do not opt into the user CA store, install a global trust
    override, or bundle CA private keys. Verify the CA fingerprint through
    the trusted account console and plan an APK update before CA rotation.
-   The current build does not supply this profile. [Cloudflare user-side certificates](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/user-side-certificates/) · [Android domain-specific trust](https://developer.android.com/privacy-and-security/security-config#CustomTrust) · [WebView SSL errors](https://developer.android.com/reference/android/webkit/WebViewClient#onReceivedSslError(android.webkit.WebView,%20android.webkit.SslErrorHandler,%20android.net.http.SslError))
+   The stock APK retains default Android trust. [Cloudflare user-side certificates](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/user-side-certificates/) · [Android domain-specific trust](https://developer.android.com/privacy-and-security/security-config#CustomTrust) · [WebView SSL errors](https://developer.android.com/reference/android/webkit/WebViewClient#onReceivedSslError(android.webkit.WebView,%20android.webkit.SslErrorHandler,%20android.net.http.SslError))
 
 ## If both connections must use only system CAs
 
@@ -102,6 +103,5 @@ tokens or shared credentials in the APK.
   Signaling alone does not establish media connectivity. Keep cookies,
   assertions, tokens and audio out of verification logs.
 
-This design is based on the documented vendor behavior and current Fleet
-networking code. The owner-specific build, private WSS and end-to-end Android
-validation remain pending.
+The owner-build profile is available for local builds. Live WebView sign-in,
+native token fetch, private WSS and end-to-end Android media remain unverified.
