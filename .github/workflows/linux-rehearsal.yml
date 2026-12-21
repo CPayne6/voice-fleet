@@ -87,7 +87,15 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/fleet-rehearsal"
           set -o pipefail
-          timeout 90s node "$GITHUB_WORKSPACE/infra/check-postgres/private-media.cjs" 2>&1 |
+          control=$(docker compose -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml ps -q control)
+          image=$(docker inspect --format '{{.Image}}' "$control")
+          probe="$GITHUB_WORKSPACE/infra/check-postgres/private-media.cjs"
+          # The probe must reach the published LAN address from outside the Compose bridge.
+          timeout 90s docker run --rm --network bridge --user "$(id -u):$(id -g)" \
+            --env GITHUB_ACTIONS --env COMPOSE_PROJECT_NAME --env RUNNER_TEMP \
+            --volume "$PWD:$PWD:ro" --workdir "$PWD" \
+            --volume "$probe:/private-media.cjs:ro" \
+            --entrypoint node "$image" /private-media.cjs 2>&1 |
             awk '
               /^Private media rehearsal failed: [a-zA-Z ]+$/ { print }
               /^Synthetic audio crossed the installed LiveKit service using its private LAN UDP media port\.$/ { print; verified = 1 }
