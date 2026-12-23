@@ -26,7 +26,7 @@ test('hosted group approval is previewed, single-use and scoped to issuer and su
     const claimed=await service.claim(pending.id,proof);
     assert.equal(claimed.bindings.length,2);
     assert.ok(claimed.bindings.every(item=>item.grant==='followup'));
-    await assert.rejects(service.claim(pending.id,proof));
+    assert.deepEqual(await service.claim(pending.id,proof),claimed);
     assert.equal((await service.list(alice)).length,2);
     assert.deepEqual(await service.list(bob),[]); assert.deepEqual(await service.list(foreign),[]);
     const a=claimed.bindings.find(item=>item.sessionId==='session-a')!;
@@ -36,9 +36,11 @@ test('hosted group approval is previewed, single-use and scoped to issuer and su
     await service.revoke(alice,pending.id,a.id);
     assert.equal(await service.authorize(pending.id,a.id,proof,'session-a','g1'),null);
     assert.equal((await service.list(alice)).length,1);
+    assert.deepEqual((await service.claim(pending.id,proof)).bindings.map(item=>item.id),claimed.bindings.filter(item=>item.id!==a.id).map(item=>item.id));
     await service.revokeDevice(alice,pending.id);
     assert.deepEqual(await service.list(alice),[]);
     assert.equal((await service.poll(pending.id,proof)).status,'revoked');
+    await assert.rejects(service.claim(pending.id,proof));
   } finally {await db.close();}
 });
 

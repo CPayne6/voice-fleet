@@ -71,17 +71,17 @@ export class HostedDevices {
   async claim(id:string,proof:string) {
     await this.throttle('claim',120);
     if (!uuid(id) || !proofOk(proof)) throw new ConflictException('Device unavailable');
-    const {rows}=await this.db.query(`UPDATE identity.hosted_devices SET status='claimed' WHERE id=$1 AND proof_hash=$2 AND status='approved' AND expires_at>now() RETURNING id,grant_kind`,[id,digest('proof',proof)]);
+    const {rows}=await this.db.query(`UPDATE identity.hosted_devices SET status='claimed' WHERE id=$1 AND proof_hash=$2 AND (status='claimed' OR (status='approved' AND expires_at>now())) RETURNING id,grant_kind`,[id,digest('proof',proof)]);
     if (!rows.length) throw new ConflictException('Device unavailable');
     const result=await this.db.query(`SELECT id,provider,display_name,session_id,generation FROM identity.hosted_bindings WHERE device_id=$1 AND revoked_at IS NULL ORDER BY id`,[id]);
     return {id,bindings:result.rows.map(row=>({id:row.id,provider:row.provider,displayName:row.display_name,sessionId:row.session_id,generation:row.generation,grant:rows[0].grant_kind as HostedGrant}))};
   }
   async list(owner:HostedOwner) {
     ownerOk(owner);
-    const {rows}=await this.db.query(`SELECT d.id AS device_id,b.id,b.provider,b.display_name,b.session_id,b.generation,d.grant_kind
+    const {rows}=await this.db.query(`SELECT d.id AS device_id,b.id,b.provider,b.display_name,b.session_id,b.generation,d.grant_kind,d.status
       FROM identity.hosted_devices d JOIN identity.hosted_bindings b ON b.device_id=d.id
       WHERE d.issuer=$1 AND d.subject=$2 AND d.status IN ('approved','claimed') AND b.revoked_at IS NULL ORDER BY d.created_at DESC,b.id`,[owner.issuer,owner.subject]);
-    return rows.map(row=>({deviceId:row.device_id,id:row.id,provider:row.provider,displayName:row.display_name,sessionId:row.session_id,generation:row.generation,grant:row.grant_kind}));
+    return rows.map(row=>({deviceId:row.device_id,id:row.id,provider:row.provider,displayName:row.display_name,sessionId:row.session_id,generation:row.generation,grant:row.grant_kind,status:row.status}));
   }
   async revoke(owner:HostedOwner,deviceId:string,bindingId:string) {
     ownerOk(owner); if(!uuid(deviceId)||!uuid(bindingId)) throw new NotFoundException('Binding unavailable');
@@ -93,6 +93,11 @@ export class HostedDevices {
     ownerOk(owner); if(!uuid(id)) throw new NotFoundException('Device unavailable');
     const {rows}=await this.db.query(`UPDATE identity.hosted_devices SET status='revoked' WHERE id=$1 AND issuer=$2 AND subject=$3 AND status IN ('approved','claimed') RETURNING id`,[id,owner.issuer,owner.subject]);
     if(!rows.length) throw new NotFoundException('Device unavailable');
+  }
+  async authorizeBinding(bindingId:string,proof:string,sessionId:string,generation:string) {
+    if(!uuid(bindingId)) return null;
+    const {rows}=await this.db.query('SELECT device_id FROM identity.hosted_bindings WHERE id=$1',[bindingId]);
+    return rows.length ? this.authorize(rows[0].device_id,bindingId,proof,sessionId,generation) : null;
   }
   async authorize(deviceId:string,bindingId:string,proof:string,sessionId:string,generation:string) {
     if(!uuid(deviceId)||!uuid(bindingId)||!proofOk(proof)||!field(sessionId)||!field(generation)) return null;
