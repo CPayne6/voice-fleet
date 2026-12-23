@@ -150,6 +150,28 @@ const migrations = [`
     pairing_id uuid PRIMARY KEY REFERENCES identity.pairings(id),
     window_start timestamptz NOT NULL, attempts integer NOT NULL
   );
+`, `
+  CREATE TABLE identity.hosted_devices (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), proof_hash text NOT NULL, code_hash text NOT NULL UNIQUE,
+    descriptors jsonb NOT NULL, status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','claimed','revoked')),
+    issuer text, subject text, grant_kind text CHECK (grant_kind IN ('read','followup')),
+    created_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz NOT NULL,
+    CHECK ((issuer IS NULL) = (subject IS NULL)),
+    CHECK ((status='pending' AND issuer IS NULL AND grant_kind IS NULL) OR (status IN ('approved','claimed') AND issuer IS NOT NULL AND grant_kind IS NOT NULL) OR status='revoked')
+  );
+  CREATE TABLE identity.hosted_previews (
+    device_id uuid NOT NULL REFERENCES identity.hosted_devices(id), issuer text NOT NULL, subject text NOT NULL,
+    expires_at timestamptz NOT NULL, PRIMARY KEY(device_id,issuer,subject)
+  );
+  CREATE TABLE identity.hosted_bindings (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), device_id uuid NOT NULL REFERENCES identity.hosted_devices(id),
+    provider text NOT NULL CHECK (provider IN ('claude','codex')), display_name text NOT NULL,
+    session_id text NOT NULL, generation text NOT NULL, revoked_at timestamptz,
+    UNIQUE(device_id,provider,session_id,generation)
+  );
+  CREATE TABLE identity.hosted_throttle (
+    bucket text PRIMARY KEY, window_start timestamptz NOT NULL, attempts integer NOT NULL
+  );
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */

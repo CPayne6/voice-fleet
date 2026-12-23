@@ -69,6 +69,7 @@ function accessVerifier() {
 }
 
 async function bootstrap() {
+  if (process.env.FLEET_HOSTED_MODE) throw Error('Hosted mode is not yet available; refusing single-owner startup');
   const verify = accessVerifier();
   if (pool) {
     try {
@@ -97,6 +98,7 @@ async function listenForWorkerChanges(app: NestExpressApplication, io: ReturnTyp
 }
 export async function createApp(store?: JobStore, verify?: (token: string) => Promise<string>, mode: Mode = 'disabled',
   approvals?: ApprovalStore, beforeStatic?: RequestHandler, pluginDb: ConstructorParameters<typeof PluginLinks>[0] | undefined = pool, verifyAgent?: (token:string)=>Promise<void>) {
+  if (process.env.FLEET_HOSTED_MODE) throw Error('Hosted mode is not yet available; refusing single-owner startup');
   if (!store && mode !== 'disabled') throw Error('Workers require a database');
   const connectors = loadConnectors();
   const catalog = loadPlugins();

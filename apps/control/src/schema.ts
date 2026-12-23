@@ -109,4 +109,18 @@ export const pairedEventLimits = identity.table('paired_event_limits', {
   pairingId: uuid('pairing_id').primaryKey().references(()=>pairings.id),
   windowStart: timestamp('window_start',{withTimezone:true}).notNull(), attempts: integer('attempts').notNull(),
 });
-export const schema = { pairedEvents, pairedEventLimits, pairings, pairingAttempts, jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };
+export const hostedDevices = identity.table('hosted_devices', {
+  id:uuid('id').primaryKey().defaultRandom(), proofHash:text('proof_hash').notNull(), codeHash:text('code_hash').notNull().unique(),
+  descriptors:jsonb('descriptors').notNull(), status:text('status').notNull().default('pending'), issuer:text('issuer'), subject:text('subject'), grantKind:text('grant_kind'),
+  createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(), expiresAt:timestamp('expires_at',{withTimezone:true}).notNull(),
+});
+export const hostedPreviews = identity.table('hosted_previews', {
+  deviceId:uuid('device_id').notNull().references(()=>hostedDevices.id), issuer:text('issuer').notNull(), subject:text('subject').notNull(), expiresAt:timestamp('expires_at',{withTimezone:true}).notNull(),
+}, table=>[primaryKey({columns:[table.deviceId,table.issuer,table.subject]})]);
+export const hostedBindings = identity.table('hosted_bindings', {
+  id:uuid('id').primaryKey().defaultRandom(), deviceId:uuid('device_id').notNull().references(()=>hostedDevices.id), provider:text('provider').notNull(), displayName:text('display_name').notNull(), sessionId:text('session_id').notNull(), generation:text('generation').notNull(), revokedAt:timestamp('revoked_at',{withTimezone:true}),
+});
+export const hostedThrottle = identity.table('hosted_throttle', {
+  bucket:text('bucket').primaryKey(),windowStart:timestamp('window_start',{withTimezone:true}).notNull(),attempts:integer('attempts').notNull(),
+});
+export const schema = { hostedDevices, hostedPreviews, hostedBindings, hostedThrottle, pairedEvents, pairedEventLimits, pairings, pairingAttempts, jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };
