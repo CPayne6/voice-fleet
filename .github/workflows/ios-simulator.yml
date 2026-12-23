@@ -19,4 +19,4 @@ jobs:
         working-directory: ios/FleetHeadset
         run: |
           xcodegen generate
-          xcodebuild -project FleetHeadset.xcodeproj -scheme FleetHeadset -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project FleetHeadset.xcodeproj -scheme FleetHeadset -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build
