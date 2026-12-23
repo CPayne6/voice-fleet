@@ -3,8 +3,10 @@ import {existsSync, mkdirSync, readFileSync, readdirSync, mkdtempSync, chmodSync
 import {join, resolve, delimiter} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ownerTrust, ownerTrustXml} from './owner-trust.mjs';
+import {hostedOrigin, appLinkFilter} from './app-links.mjs';
 
 const trust=ownerTrust(process.argv.slice(2));
+const hosted=hostedOrigin(process.env.FLEET_HOSTED_ORIGIN);
 const src=fileURLToPath(new URL('.',import.meta.url));
 const base=resolve(src,'../../../artifacts/phone');
 const work=mkdtempSync(join(base,'build-'));
@@ -56,6 +58,18 @@ if (trust) {
   writeFileSync(manifest,stockManifest.replace('<application ',
     '<application android:networkSecurityConfig="@xml/fleet_owner_trust" '));
 }
+if (hosted) {
+  const hostedRes=join(work,'hosted-res','values');
+  mkdirSync(hostedRes,{recursive:true});
+  writeFileSync(join(hostedRes,'hosted.xml'),`<resources><string name="fleet_hosted_origin">${hosted}</string></resources>`);
+  run(aapt,['compile','--dir',join(work,'hosted-res'),'-o','hosted.zip']);
+  overlays.push('-R','hosted.zip');
+  const original=readFileSync(manifest,'utf8');
+  const anchor='<activity android:name=".MainActivity" android:exported="true">';
+  if (!original.includes(anchor)) throw Error('Main activity manifest anchor missing');
+  manifest=join(work,'hosted-manifest.xml');
+  writeFileSync(manifest,original.replace(anchor,anchor.replace('android:exported="true"','android:exported="true" android:launchMode="singleTop"') + appLinkFilter(hosted)));
+}
 run(aapt,['link','-I',platform,'--manifest',manifest,'--auto-add-overlay',
   '--java','generated','--extra-packages',packages.join(':'),'-o','resources.apk',...overlays]);
 const sources=readdirSync(join(work,'generated'),{recursive:true}).filter(f=>f.endsWith('R.java')).map(f=>join('generated',f));
@@ -63,12 +77,13 @@ run('javac',['--release','11','-d','rclasses',...sources]);
 run('jar',['cf','resources.jar','-C','rclasses','.']);
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',[platform,...jars].join(delimiter),'-jvm-target','17','-d','phone.jar',
-  join(src,'MainActivity.kt'),join(src,'../FleetCall.kt')]);
+  join(src,'MainActivity.kt'),join(src,'OwnerGuard.kt'),join(src,'../FleetCall.kt')]);
 const testClasspath=[join(work,'phone.jar'),...jars.filter(file=>file.includes('kotlin-stdlib'))];
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',testClasspath.join(delimiter),'-jvm-target','17','-d','headset-test.jar',
-  join(src,'HeadsetTapCheck.kt')]);
+  join(src,'HeadsetTapCheck.kt'),join(src,'OwnerGuardCheck.kt')]);
 run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.HeadsetTapCheckKt']);
+run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.OwnerGuardCheckKt']);
 run('java',['-Xmx2g','-cp',tool('r8-'),'com.android.tools.r8.D8','--release','--min-api','28',
   '--lib',platform,'--output','dex.zip','resources.jar','phone.jar',...jars]);
 const signing=join(base,'debug.p12');

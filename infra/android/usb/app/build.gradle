@@ -31,7 +31,7 @@ kotlin {
     jvmToolchain(17)
     sourceSets.main {
         kotlin.srcDir '../../'
-        kotlin.include 'FleetCall.kt', 'standalone/MainActivity.kt', 'com/voicefleet/app/usb/**'
+        kotlin.include 'FleetCall.kt', 'standalone/MainActivity.kt', 'standalone/OwnerGuard.kt', 'com/voicefleet/app/usb/**'
     }
 }
 
