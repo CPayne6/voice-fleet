@@ -27,7 +27,8 @@ export class HostedInstructions {
   try {
    const connector=this.brokers.broker(owner).connector(row,row.displayName);
    const result=await connector.inspectProgress(row.sessionId);
-   await this.target(owner,deviceId,bindingId,target,false);
+   const current=await this.target(owner,deviceId,bindingId,target,false);
+   if(current.grant!==row.grant)throw new ConflictException('Session unavailable');
    return {sessionId:row.sessionId,generation:row.generation,state:result.state,canFollowUp:result.canFollowUp,...(result.summary?{summary:result.summary}:{})};
   } catch(error) { this.failure(error); }
  }

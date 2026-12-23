@@ -59,10 +59,12 @@ test('hosted voice clarifies duplicate paired aliases without dispatching',async
   const voices=new HostedVoices(brokers,new HostedEvents(db));const room=voices.room(owner) as any;
   assert.match(await room.checkExternalSession('paired','atlas'),/ambiguous/i);
   assert.match(await room.steerExternalSession('request','paired','atlas','check tests'),/ambiguous/i);
-  const controls={status:async()=>'',queue:async()=>{throw Error('must not queue');},...room.connectorVoiceControls(),steer:async()=>hostedSessionGuidance,ambiguousProject:()=>hostedSessionGuidance};
+  const controls={status:async()=>'',queue:async()=>{throw Error('must not queue');},...room.connectorVoiceControls(),...room.sessionVoiceControls()};
   const ask=(text:string)=>handleTranscript(new TextEncoder().encode(JSON.stringify({type:'transcript',text})),controls);
   assert.equal(await ask('tell the agent check tests'),hostedSessionGuidance);
   assert.equal(await ask('tell the agent check tests on project atlas'),hostedSessionGuidance);
+  assert.equal(await ask('tell project atlas to check tests'),hostedSessionGuidance);
+  assert.equal(await ask('tell session atlas to check tests'),hostedSessionGuidance);
   assert.match((await ask('tell session atlas on paired to check tests'))!,/ambiguous/i);
   await voices.close();
  }finally{await db.close();}
