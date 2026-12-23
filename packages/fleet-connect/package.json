@@ -14,5 +14,8 @@
     "session.cjs",
     "state.cjs",
     "vendor"
-  ]
+  ],
+  "dependencies": {
+    "qrcode-terminal": "0.12.0"
+  }
 }
