@@ -3,7 +3,7 @@ import { AccessToken } from 'livekit-server-sdk';
 import { randomUUID } from 'node:crypto';
 import { destructiveIntent, type Job, type JobStore, type Session } from './jobs';
 import type { ApprovalStore } from './approvals';
-import type { PairedEvents } from './paired-events';
+import type { PairedEvents, PairedEvent } from './paired-events';
 import { allowedProject, projectSummary } from './projects';
 import { Announcements, normalizeSessionName, taskStatus, type SessionSelector } from '@fleet/core';
 import { SessionConnectorError, type ExternalSession, type ExternalSessionState, type SessionConnector } from '@fleet/core/dist/session-connector';
@@ -13,6 +13,26 @@ import type { LinkedPlugins } from './plugins';
 type Room = Awaited<ReturnType<typeof import('@fleet/voice').joinVoice>>;
 type ConnectorVoiceControls = Pick<ControlTransport, 'listConnectorSessions' | 'connectorSessionStatus' | 'steerConnectorSession'>;
 type ResolvedConnectorSession = { connector: SessionConnector; session: ExternalSession } | { message: string };
+
+/** Only fixed same-turn result labels are spoken; provider text is never projected. */
+export function pairedAnnouncement(event:PairedEvent):string {
+  const subject='Session '+event.alias+' on paired';
+  if(event.kind==='completed' && event.result==='edit_checked_js') return subject+' finished. Git diff and JavaScript syntax checks passed.';
+  if(event.kind==='completed' && event.result==='edit_checked') return subject+' finished. The Git diff check passed.';
+  if(event.kind==='failed' && event.result==='edit_unavailable') return subject+' failed. The task or its checks did not complete.';
+  const phrases={started:'has started.',progress:'has an update.',completed:'is finished.',failed:'failed. Check the task details.',blocked:'needs your input.'};
+  return subject+' '+phrases[event.kind];
+}
+function safePairedStatus(summary:unknown):string {
+  if(typeof summary!=='string') return '';
+  const match=/^Workspace edit checked: ([1-8]) file\(s\)\. Git diff check passed\. JavaScript syntax checked: ([0-8]) file\(s\)\.$/.exec(summary);
+  if(match && Number(match[2])<=Number(match[1])) return Number(match[2])>0?' The latest Git diff check passed. JavaScript syntax check passed.':' The latest Git diff check passed.';
+  if(summary==='Workspace edit or provider request failed. Check the local workspace.') return ' The latest edit or provider request failed.';
+  if(summary==='Local task completed.') return ' The latest task completed.';
+  if(summary==='Local task failed.') return ' The latest task failed.';
+  if(summary==='Local task running.') return ' A task is running.';
+  return '';
+}
 
 const externalStatus: Record<ExternalSessionState, string> = {
   idle: 'is idle', running: 'is running', waiting: 'is waiting', completed: 'finished',
@@ -247,7 +267,7 @@ export class VoiceRoom {
         return 'Could not check session '+name+' on '+key+'.';
       }
       const readOnly = !target.session.canFollowUp || !progress.canFollowUp;
-      const summary = progress.summary && progress.summary.length <= 500 && await this.pairedConnector?.(key) ? ' Response: '+progress.summary : '';
+      const summary = progress.summary && progress.summary.length <= 500 && await this.pairedConnector?.(key) ? (key==='paired' ? safePairedStatus(progress.summary) || ' Response: '+progress.summary : ' Response: '+progress.summary) : '';
       return 'Session '+name+' on '+key+' '+externalStatus[progress.state]+'.'+(readOnly ? ' Follow-ups are disabled.' : '')+summary;
     } catch {
       return 'Could not check session '+name+' on '+key+'.';
@@ -284,6 +304,35 @@ export class VoiceRoom {
     }
   }
 
+  /** Actual status and update callbacks, shared with hardware-free integration tests. */
+  statusVoiceControls(): Pick<ControlTransport,'status'|'updates'> {
+    return {
+      status: async task => {
+        if (this.hostedOnly) {
+          if (task !== undefined) return 'Numbered tasks are unavailable here. Say check session, its name, on paired.';
+          return (await this.listExternalSessions('paired'))+' Say check session, its name, on paired for details.';
+        }
+        const jobs = await this.jobs.list();
+        if (task !== undefined) {
+          const job = jobs.find(item => item.taskNumber === task);
+          if (job?.status === 'waiting') return ((await this.approvalPrompt(job))?.text ?? 'Task '+task+' has no active approval request.')+' '+projectLabel(job.project)+'.';
+          return taskStatus(task,jobs)+(job ? ' '+projectLabel(job.project)+'.' : '');
+        }
+        const counts = new Map<string,number>();
+        for (const job of jobs) counts.set(job.status, (counts.get(job.status) ?? 0)+1);
+        const active = activeStatus(jobs);
+        if (active) return active;
+        return Array.from(counts, ([state,n]) => n+' '+state).join(', ') || 'No jobs yet.';
+      },
+      updates: mode => {
+        if (mode === 'digest') return this.digestUpdates();
+        if (mode === 'snooze') { this.updates.snooze(); return 'Routine updates paused for fifteen minutes.'; }
+        this.updates.mode = mode === 'batch' ? 'digest' : 'live';
+        return this.updates.mode === 'digest' ? 'Digest mode.' : 'Live mode.';
+      },
+    };
+  }
+
   async issue(expiresAt = Date.now()+86400000) {
     const { LIVEKIT_API_KEY: key, LIVEKIT_API_SECRET: secret, LIVEKIT_URL: url,
       LIVEKIT_INTERNAL_URL: internal, FLEET_LOCAL_STT: speech } = process.env;
@@ -298,25 +347,7 @@ export class VoiceRoom {
     const connect = async () => {
       const { joinVoice, RoomEvent } = await import('@fleet/voice');
       const room = await joinVoice(internal, await token('voice-agent',true), {
-        status: async task => {
-          const jobs = await this.jobs.list();
-          if (task !== undefined) {
-            const job = jobs.find(item => item.taskNumber === task);
-            if (job?.status === 'waiting') return ((await this.approvalPrompt(job))?.text ?? 'Task '+task+' has no active approval request.')+' '+projectLabel(job.project)+'.';
-            return taskStatus(task,jobs)+(job ? ' '+projectLabel(job.project)+'.' : '');
-          }
-          const counts = new Map<string,number>();
-          for (const job of jobs) counts.set(job.status, (counts.get(job.status) ?? 0)+1);
-          const active = activeStatus(jobs);
-          if (active) return active;
-          return Array.from(counts, ([state,n]) => n+' '+state).join(', ') || 'No jobs yet.';
-        },
-        updates: mode => {
-          if (mode === 'digest') return this.digestUpdates();
-          if (mode === 'snooze') { this.updates.snooze(); return 'Routine updates paused for fifteen minutes.'; }
-          this.updates.mode = mode === 'batch' ? 'digest' : 'live';
-          return this.updates.mode === 'digest' ? 'Digest mode.' : 'Live mode.';
-        },
+        ...this.statusVoiceControls(),
         ...this.sessionVoiceControls(),
         ...this.connectorVoiceControls(),
         prepareCopilotTask: (identity,repo,branch,goal) => this.authorized(identity)&&this.copilotControls ? this.copilotControls.prepare(identity,repo,branch,goal) : Promise.resolve('Copilot task preparation is unavailable.'),
@@ -372,8 +403,7 @@ export class VoiceRoom {
       for (const event of await this.pairedEvents.pending()) {
         if (messages.length >= 3) break;
         if (!await this.pairedEvents.markDelivered(event)) continue;
-        const phrases={started:'has started.',progress:'has an update.',completed:'is finished.',failed:'failed. Check the task details.',blocked:'needs your input.'};
-        messages.push('Session '+event.alias+' on paired '+phrases[event.kind]);
+        messages.push(pairedAnnouncement(event));
       }
     }
     return messages.join(' ') || 'No pending updates.';
@@ -387,7 +417,8 @@ export class VoiceRoom {
       if (event.kind !== 'blocked' && !this.updates.routineAllowed()) continue;
       if (!await this.pairedEvents.markDelivered(event)) continue;
       const id='paired-event:'+event.sequence;
-      const message=this.updates.receive({id,task:'paired:'+event.pairingId,subject:'Session '+event.alias+' on paired',kind:event.kind});
+      const policyMessage=this.updates.receive({id,task:'paired:'+event.pairingId,subject:'Session '+event.alias+' on paired',kind:event.kind});
+      const message=policyMessage ? pairedAnnouncement(event) : null;
       if (message) {
         try {
           const live=targets.filter(id=>this.authorized(id));

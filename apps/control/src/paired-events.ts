@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { ConflictException } from '@nestjs/common';
 type Database = {query(sql:string,params?:any[]):Promise<{rows:any[]}>};
 export type PairedKind = 'started'|'progress'|'completed'|'failed'|'blocked';
-export type PairedEvent = {sequence:string; pairingId:string; alias:string; kind:PairedKind};
+export type PairedResult = 'edit_checked_js'|'edit_checked'|'edit_unavailable';
+export type PairedEvent = {sequence:string; pairingId:string; alias:string; kind:PairedKind; result?:PairedResult};
 const hash = (proof:string) => createHash('sha256').update('proof\0'+proof,'utf8').digest('hex');
 export class PairedEvents {
   constructor(private readonly db:Database, private readonly issuer:string, private readonly subject:string) {
