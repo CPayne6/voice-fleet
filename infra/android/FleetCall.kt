@@ -470,6 +470,7 @@ class FleetCall : Service() {
                 http.readTimeout = 20000
                 http.requestMethod = "POST"
                 http.setRequestProperty("Cookie", cookie)
+                http.setRequestProperty("Origin", origin)
                 http.setRequestProperty("Content-Type", "application/json")
                 http.doOutput = true
                 val options = JSONObject().put("tapOnly", true)

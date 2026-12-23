@@ -13,3 +13,23 @@ For voice, configure the existing `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `LIVE
 Optionally set both `FLEET_CONNECT_ARCHIVE_URL` and `FLEET_CONNECT_ARCHIVE_SHA256` after publishing a verified local-connect archive. The URL must be on the exact device origin without a query or fragment, and the digest must be 64 lowercase hexadecimal characters. Serve the pinned archive directly without redirects. The capability is omitted when not configured; do not put credentials in the archive or URL.
 
 These settings describe a deployment; they do not provision Cloudflare, a database, LiveKit, speech recognition, or provider credentials. Test the ingress and recovery procedures in an isolated environment before admitting owners.
+
+## Linux package and service
+
+Build the Linux archive using `bash infra/host/package.sh` on Linux x86-64, or obtain the matching CI archive and checksum. Verify the checksum before extraction. Install Node 22 at `/usr/bin/node`, provision a dedicated database and application role, and create the unprivileged system user and group `fleet-hosted`. Place each verified, extracted release in its own root-owned directory under `/opt/voice-fleet/releases/`; inspect its `REVISION` and make `/opt/voice-fleet/current` point to that release. Do not point it at an unverified or writable-by-service directory.
+
+Copy `infra/host/hosted.env.example` to `/etc/voice-fleet/hosted.env`, set its values for the dedicated database, Access application and separate origins, and make the file root-owned with mode 0600. Set the optional voice values only after provisioning those services. Copy `infra/host/voice-fleet-hosted.service` to `/etc/systemd/system/`, run `systemctl daemon-reload`, then start and enable `voice-fleet-hosted.service`. The service reads credentials through its environment file and cannot write the release tree. Review the unit and paths before enabling it; do not run the existing Compose installer or host worker for hosted mode.
+
+From the extracted release, check both loopback listeners with:
+
+```sh
+node infra/host/hosted-ready.cjs
+```
+
+The checker defaults to ports 3210 and 3212; export `FLEET_HOSTED_OWNER_PORT` and `FLEET_HOSTED_DEVICE_PORT` if the service uses different values. Each `/health` response checks a database query; the checker also verifies that anonymous owner access is rejected and the device listener does not expose the owner account route. These checks do not validate Cloudflare, voice, provider access, or external TLS. Verify the reverse proxy and an authenticated browser separately.
+
+## Upgrade and restore
+
+Before an upgrade, stop new submissions and the hosted service, take a protected PostgreSQL custom-format backup of the dedicated database with compatible `pg_dump`, and save the root-owned environment file and proxy configuration separately. Use a new backup path and verify the dump with `pg_restore --list`; test restoration into a separate empty database as described in [RECOVERY.md](RECOVERY.md). The Compose-specific backup helper in that guide is for the self-host stack, not this hosted service.
+
+Extract and verify the new release into a new root-owned directory, preserve the previous release and database backup, update the `current` symlink, and start the service. Startup runs forward migrations before opening either listener. Check the service logs and run `node infra/host/hosted-ready.cjs` from the new release. Switching the symlink back does not reverse database migrations; only restore a database after explicitly verifying the target and compatibility. Never restore over a live database without stopping traffic and preserving the existing data. Device grants and event state live in PostgreSQL; the database backup and protected service configuration must both be available for recovery.
