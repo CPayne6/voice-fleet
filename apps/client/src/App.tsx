@@ -5,6 +5,7 @@ import { RoomCall } from './RoomCall'
 import { ApprovalPanel } from './ApprovalPanel'
 import { ConnectedApps } from './ConnectedApps'
 import { useAccount } from './account'
+import { FleetHeader } from './FleetHeader'
 
 type Provider = 'fixture' | 'claude' | 'codex'
 type Job = {
@@ -170,14 +171,11 @@ export default function App() {
   }
 
   return <div className="shell">
-    <header className="topbar">
-      <div className="header-inner">
-        <a className="brand" href="/"><span className="brand-mark" aria-hidden="true"><i/><i/><i/></span>Voice Fleet</a>
-        <span className={`connection ${connection}`} role="status"><i />{connection === 'online' ? 'Live' : connection === 'offline' ? 'Reconnecting' : 'Connecting'}</span>
-        {account.state === 'authenticated' && <a className="account-nav" href="/login.html">Account</a>}
-        <RoomCall />
-      </div>
-    </header>
+    <FleetHeader brandLink>
+      <span className={`connection ${connection}`} role="status"><i />{connection === 'online' ? 'Live' : connection === 'offline' ? 'Reconnecting' : 'Connecting'}</span>
+      {account.state === 'authenticated' && <a className="account-nav" href="/login.html">Account</a>}
+      <RoomCall />
+    </FleetHeader>
     <main>
       <div className="page-heading">
         <div><h1>Agents</h1><p className="runner-status">{runnerStatus}</p></div>

@@ -1,15 +1,13 @@
 import { createRoot } from 'react-dom/client'
 import { useAccount } from './account'
-import './index.css'
+import { FleetHeader } from './FleetHeader'
+import '@fleet/theme/theme.css'
+import './account.css'
 
 function LoginPortal() {
   const account = useAccount()
   return <>
-    <header className="topbar">
-      <div className="header-inner">
-        <span className="brand"><span className="brand-mark" aria-hidden="true"><i/><i/><i/></span>Voice Fleet</span>
-      </div>
-    </header>
+    <FleetHeader />
     <main className="account-page">
       <section className="account-panel" aria-labelledby="account-heading">
         <h1 id="account-heading">Fleet account</h1>
