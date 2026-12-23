@@ -104,6 +104,15 @@ export class HostedDevices {
     const {rows}=await this.db.query('SELECT device_id FROM identity.hosted_bindings WHERE id=$1',[bindingId]);
     return rows.length ? this.authorize(rows[0].device_id,bindingId,proof,sessionId,generation) : null;
   }
+  async reserveInstruction(owner:HostedOwner,deviceId:string,bindingId:string,sessionId:string,generation:string,requestId:string):Promise<boolean> {
+    ownerOk(owner);
+    if(!uuid(deviceId)||!uuid(bindingId)||!field(sessionId)||!field(generation)||typeof requestId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(requestId)) return false;
+    const {rows}=await this.db.query(`INSERT INTO identity.hosted_instruction_requests(binding_id,request_id)
+      SELECT b.id,$7 FROM identity.hosted_bindings b JOIN identity.hosted_devices d ON d.id=b.device_id
+      WHERE d.issuer=$1 AND d.subject=$2 AND d.id=$3 AND b.id=$4 AND b.session_id=$5 AND b.generation=$6 AND d.status='claimed' AND d.grant_kind='followup' AND b.revoked_at IS NULL
+      ON CONFLICT(binding_id,request_id) DO NOTHING RETURNING binding_id`,[owner.issuer,owner.subject,deviceId,bindingId,sessionId,generation,requestId]);
+    return rows.length===1;
+  }
   async authorize(deviceId:string,bindingId:string,proof:string,sessionId:string,generation:string) {
     if(!uuid(deviceId)||!uuid(bindingId)||!proofOk(proof)||!field(sessionId)||!field(generation)) return null;
     const {rows}=await this.db.query(`SELECT d.issuer,d.subject,d.grant_kind,b.id,b.provider,b.display_name,b.session_id,b.generation FROM identity.hosted_devices d JOIN identity.hosted_bindings b ON b.device_id=d.id

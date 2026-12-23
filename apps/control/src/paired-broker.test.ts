@@ -28,11 +28,14 @@ test('paired broker binds identity and generation and rejects revoked results', 
   await assert.rejects(pending);
 });
 
-test('duplicate aliases are not discoverable and read grants cannot write', async () => {
+test('duplicate aliases are visible for clarification but cannot be targeted, and read grants cannot write', async () => {
   const row = {...binding,grant:'read' as const,status:'claimed',displayName:'atlas',expiresAt:'2099-01-01T00:00:00.000Z'};
   const store = { async list() { return [row,{...row,id:'b'}]; }, async authorize() { return row; } };
   const broker = new PairedBroker(store);
-  assert.deepEqual(await pairedNamespace(store,broker).listSessions(), []);
+  const namespace=pairedNamespace(store,broker);
+  assert.deepEqual((await namespace.listSessions()).map(item=>item.name), ['atlas','atlas']);
+  await assert.rejects(namespace.inspectProgress('a'));
+  await assert.rejects(namespace.sendFollowUp('b',{message:'hello',idempotencyKey:'two'}));
   await assert.rejects(broker.connector(row,'atlas').sendFollowUp(row.sessionId,{message:'hello',idempotencyKey:'one'}));
 });
 

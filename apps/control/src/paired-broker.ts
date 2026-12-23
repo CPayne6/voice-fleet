@@ -71,10 +71,13 @@ export class PairedBroker {
 
 /** A reserved connector namespace whose IDs are pairing IDs, never provider IDs. */
 export function pairedNamespace(store:Pick<PairingStore,'list'>, broker:PairedBroker): SessionConnector {
-  const bindings = async () => {
+  const registered = async () => {
     const all = await store.list();
     if (all.length > 1000) throw new SessionConnectorError('unavailable');
-    const rows = all.filter(row => row.status === 'claimed' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(row.displayName) && row.displayName.length <= 32);
+    return all.filter(row => row.status === 'claimed' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(row.displayName) && row.displayName.length <= 32);
+  };
+  const bindings = async () => {
+    const rows = await registered();
     const counts = new Map<string,number>();
     for (const row of rows) counts.set(row.displayName,(counts.get(row.displayName) ?? 0)+1);
     return rows.filter(row => counts.get(row.displayName) === 1);
@@ -87,7 +90,7 @@ export function pairedNamespace(store:Pick<PairingStore,'list'>, broker:PairedBr
   return {
     async listSessions() {
       // Discovery is registration only. Live state is fetched only for the selected binding.
-      return (await bindings()).map(row => ({id:row.id,name:row.displayName,generation:row.generation,
+      return (await registered()).map(row => ({id:row.id,name:row.displayName,generation:row.generation,
         state:'idle' as const,canFollowUp:row.grant === 'followup'}));
     },
     async inspectProgress(id,options) { const {row,connector} = await get(id); const result = await connector.inspectProgress(row.sessionId,options); const current = await get(id); if (current.row.sessionId !== row.sessionId || current.row.generation !== row.generation || current.row.grant !== row.grant) throw new SessionConnectorError('denied'); return {...result,sessionId:id}; },
