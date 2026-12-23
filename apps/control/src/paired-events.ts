@@ -27,7 +27,7 @@ export class PairedEvents {
       SELECT id,$5,$6,$7::timestamptz FROM authorized WHERE (SELECT attempts FROM rate) <= 60 AND $7::timestamptz >= now()-interval '5 minutes' AND $7::timestamptz <= now()+interval '30 seconds'
       ON CONFLICT (pairing_id,event_id) DO NOTHING RETURNING sequence
     ) SELECT (SELECT count(*) FROM authorized) AS authorized,(SELECT count(*) FROM inserted) AS inserted,
-      ($7::timestamptz >= now()-interval '5 minutes' AND $7::timestamptz <= now()+interval '30 seconds') AS timely`,
+      ($7::timestamptz >= now()-interval '5 minutes' AND $7::timestamptz <= now()+interval '30 seconds') AS timely, (SELECT attempts FROM rate) AS attempts`,
       [pairingId,hash(proof),input.sessionId,input.generation,input.id,input.kind,input.occurredAt,this.issuer,this.subject]);
     if (!Number(rows[0].authorized) || !rows[0].timely || Number(rows[0].attempts)>60) throw new ConflictException('Event unavailable');
     return Number(rows[0].inserted)>0;
