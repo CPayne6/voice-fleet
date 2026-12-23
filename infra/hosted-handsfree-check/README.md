@@ -8,7 +8,7 @@ pnpm build
 node infra/hosted-handsfree-check/run.cjs
 ```
 
-The opt-in fixture packs the real connector, creates two disposable Git repositories, starts the hosted HTTP routes on loopback with temporary TLS and PGlite, and uses scripted Claude and Codex stand-ins. It submits simulated transcripts through the real wake-phrase gate, command handler and hosted broker. It checks exact session targeting and status, a stop-speaking callback, proactive completion packets, duplicate suppression, snooze and digest headset data controls, owner isolation, local corrections, ambiguity, read-only denial and revocation. It cleans up its temporary state; it is not a CI gate.
+The opt-in fixture packs the real connector, creates two disposable Git repositories, starts the hosted HTTP routes on loopback with temporary TLS and PGlite, and uses scripted Claude and Codex stand-ins. It submits simulated transcripts through the real wake-phrase gate, command handler and hosted broker. It checks exact session targeting and status, a stop-speaking callback, fixed per-session proactive completion and failure messages, duplicate suppression, snooze and digest headset data controls, owner isolation, local corrections, ambiguity, read-only denial and revocation. It cleans up its temporary state; it is not a CI gate.
 
 This is **transcript and control simulation**. A fake room captures addressed data packets; no audio is generated or played, and no LiveKit server, microphone, headset or phone is used. The Linux test environment did not have a local speech generator or Whisper server available, so the fixture does not claim media or transcription coverage. It makes no live provider calls and does not validate a deployed database, real access service or mobile transport.
 
