@@ -6,11 +6,11 @@ An agent starts a temporary pairing request. The signed-in Fleet owner enters it
 
 ## Acceptance checklist
 
-- [ ] Agent can start a short-lived, single-use request over protected ingress without exposing its proof to the owner.
-- [ ] Owner authentication is required for preview, approval, listing and revocation; expired or invalid codes fail safely.
+- [x] Synthetic tests cover agent-started short-lived, single-use requests and owner responses without the agent proof (5ecdb41, 04ca863).
+- [x] Synthetic tests cover separate owner and service guards, expiry and invalid codes (12ef499, 5ecdb41, 04ca863).
 - [x] Phone and desktop account UI shows untrusted identity before an explicit grant; read-only is the default and follow-up is separately chosen. Mock browser check and build passed (5fad4fc).
-- [ ] Revocation prevents subsequent access, and errors, retries and unavailable sessions are clear.
-- [ ] Automated tests cover authorization, expiry, code reuse, scope, revocation and UI behavior with synthetic data.
+- [x] Fixture tests cover revocation and unavailable sessions; the owner UI reports errors and allows retry (04ca863, 5fad4fc). Production revocation races remain unverified.
+- [x] Automated synthetic tests cover authorization, expiry, code reuse, scope, revocation and UI behavior; Linux loopback tests exercise the reference CLI (5ecdb41, 04ca863, c11f7a8).
 - [ ] Document deployment and verify an end-to-end pairing on an actual phone and agent before calling it operational.
 
 The store/controller fixture tests cover lifecycle, expiry and rate limits, separate guards, and active-list visibility (5ecdb41). Local Nest integration with synthetic agent transports covers two distinct paired sessions and voice routing (04ca863). This is offline fixture evidence; production ingress and real-device verification remain pending. No real credentials, provider calls, or hardware validation are implied by local tests.
@@ -61,4 +61,4 @@ Keep the displayed code, config, binding proof and notes private. A successful l
 
 Linux loopback tests exercise `enroll`, `claim` and `run` with synthetic service credentials and a mock server, and test session checks, private file mode and durable idempotency. They do not prove Cloudflare ingress, production revocation or a real phone. Run them with `node --test examples/paired-agent/reference.test.cjs examples/paired-agent/reference-cli.test.cjs`.
 
-After the agent is claimed and running, say “Fleet, list sessions on paired,” “Fleet, check session notes on paired,” or “Fleet, tell session notes on paired remember the login form.” Replace `notes` with the approved lowercase alias. The reference provider answers with its local note count or confirms a saved note. To revoke, open **Account → Paired agents** and select **Revoke** for that agent; an already running reference process should also be stopped. Do not treat a spoken response alone as proof of remote revocation.
+After the agent is claimed and running, say “Fleet, list sessions on paired,” “Fleet, check session notes on paired,” or “Fleet, tell session notes on paired to remember the login form.” Replace `notes` with the approved lowercase alias. The reference provider answers with its local note count or confirms a saved note. To revoke, open **Account → Paired agents** and select **Revoke** for that agent; an already running reference process should also be stopped. Do not treat a spoken response alone as proof of remote revocation.
