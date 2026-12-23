@@ -23,6 +23,12 @@
 !apps/control/*.json
 !apps/control/src/
 !apps/control/src/**
+!examples/
+!examples/paired-agent/
+!examples/paired-agent/agent.cjs
+!examples/paired-agent/reference.mjs
+!examples/paired-agent/reference.test.cjs
+!examples/paired-agent/reference-cli.test.cjs
 !packages/
 !packages/fleet/
 !packages/fleet/*.json
