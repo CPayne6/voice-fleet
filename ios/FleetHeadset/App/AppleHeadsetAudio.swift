@@ -44,8 +44,10 @@ final class AppleHeadsetAudio: HeadsetOutput, HeadsetMicrophone {
     }
     private func observe(_ valid: @escaping () -> Bool) {
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] _ in
-            guard let self, self.active, !valid() else { return }; self.finish("Bluetooth route changed; check stopped.")
+        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] notification in
+            let removed = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+            guard let self, self.active, removed || !valid() else { return }
+            self.finish("Bluetooth route changed; check stopped.")
         })
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] _ in
             guard let self, self.active else { return }; self.finish("Audio interrupted; check stopped.")
@@ -74,7 +76,7 @@ final class AppleHeadsetAudio: HeadsetOutput, HeadsetMicrophone {
             guard isBluetoothOutput(expected) else { finish("Bluetooth output changed; check stopped."); return }
             player.scheduleBuffer(buffer) { [weak self] in DispatchQueue.main.async {
                 guard let self, self.active, self.generation == ticket else { return }
-                self.finish("Bluetooth cue played. Did you hear it?")
+                self.finish(self.isBluetoothOutput(expected) ? "Bluetooth cue played. Did you hear it?" : "Bluetooth output changed; check stopped.")
             } }
             player.play()
         } catch { finish("Bluetooth output unavailable.") }
