@@ -1,6 +1,8 @@
 import { fork } from 'node:child_process';
 import { join } from 'node:path';
 export { parseResult, pinnedImage } from './worker';
+export { projectProviderEvents } from '@fleet/agent-sdk';
+export type { ProviderTurnEvent } from '@fleet/agent-sdk';
 export type { Provider } from './worker';
 import type { Provider } from './worker';
 

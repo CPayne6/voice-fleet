@@ -207,6 +207,19 @@ export class JobStore {
       ORDER BY (payload->>'instructionSequence')::bigint`, [id, after]);
     return result.rows.map(row => ({ sequence: row.sequence, message: row.message }));
   }
+  async recordTurnEvents(id:string, leaseId:string, labels:ReadonlyArray<string>): Promise<number> {
+    if (!Array.isArray(labels) || labels.length > 20 || labels.some(label => !['started','progress','completed','failed','blocked'].includes(label))) throw new Error('Invalid worker event labels');
+    if (!labels.length) return 0;
+    const {rows}=await this.db.query(`WITH active AS (
+      SELECT id FROM operations.jobs WHERE id=$1 AND lease_id=$2 AND status='running' AND lease_expires_at > now() FOR UPDATE
+    ), inserted AS (
+      INSERT INTO operations.events(job_id,kind,payload)
+      SELECT active.id,'worker_progress',jsonb_build_object('stage', item.value)
+      FROM active CROSS JOIN jsonb_array_elements_text($3::jsonb) WITH ORDINALITY AS item(value,ord) ORDER BY item.ord
+      RETURNING sequence
+    ) SELECT count(*)::integer AS count FROM inserted`,[id,leaseId,JSON.stringify(labels)]);
+    return Number(rows[0].count);
+  }
   async finish(id: string, leaseId: string, status: 'completed' | 'failed', detail: string, evidence?: WorkerEvidence, through?: string): Promise<boolean> {
     if (status !== 'completed' && status !== 'failed') throw new RangeError('Invalid completion status');
     const result = await this.db.query(`
@@ -249,4 +262,3 @@ export class JobStore {
     });
   }
 }
-

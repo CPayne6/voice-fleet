@@ -13,6 +13,7 @@ import { createServiceVerifier, isAgentRoute } from './service-access';
 import { PairingStore } from './pairing';
 import { createPairingControllers } from './pairing-controller';
 import { PairedBroker, pairedNamespace } from './paired-broker';
+import { PairedEvents } from './paired-events';
 import { JobStore } from './jobs';
 import { ApprovalStore } from './approvals';
 import { loadConnectors } from './connectors';
@@ -106,6 +107,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   if (verifyAgent && (!verify || !pluginDb || !team || !owner)) throw Error('Paired agents require authenticated owner and database');
   const pairing = verifyAgent && pluginDb && team && owner ? new PairingStore(pluginDb, 'https://'+team+'.cloudflareaccess.com', owner) : undefined;
   const broker = pairing ? new PairedBroker(pairing) : undefined;
+  const pairedEvents = pairing && pluginDb ? new PairedEvents(pluginDb, 'https://'+team+'.cloudflareaccess.com', owner!) : undefined;
   if (catalog.names().length) {
     if (!verify || !team || !owner?.trim() || !store || !pluginDb) {
       throw Error('Voice plugins require an authenticated owner and database');
@@ -242,6 +244,12 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   @Controller('api/paired')
   class PairedTransportController {
     private proof(req:Request) { const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.get('Authorization') ?? ''); if (!match) throw new UnauthorizedException(); return match[1]; }
+    @Post(':id/events')
+    async events(@Req() req:Request,@Param('id',ParseUUIDPipe) id:string,@Body() body:{sessionId:string;generation:string;id:string;kind:import('./paired-events').PairedKind;occurredAt:string}) {
+      await guardAgent(req);
+      if (!pairedEvents || !body || Object.keys(body).sort().join(',') !== 'generation,id,kind,occurredAt,sessionId') throw new BadRequestException();
+      try { return {accepted:await pairedEvents.record(id,this.proof(req),body)}; } catch { throw new UnauthorizedException(); }
+    }
     @Post(':id/poll')
     async poll(@Req() req:Request,@Param('id',ParseUUIDPipe) id:string,@Body() body:{sessionId:string;generation:string}) {
       await guardAgent(req); if (!broker || !body || Object.keys(body).sort().join(',') !== 'generation,sessionId') throw new BadRequestException();
@@ -260,7 +268,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   const io = attachLive(app.getHttpServer(), verifyOwner);
   if (store) {
     const notify = () => io.emit('jobs:changed');
-    voice = new VoiceRoom(store, notify, mode !== 'disabled', approvals, connectors, plugins, pairing && broker ? async name => name === 'paired' ? pairedNamespace(pairing, broker) : undefined : undefined);
+    voice = new VoiceRoom(store, notify, mode !== 'disabled', approvals, connectors, plugins, pairing && broker ? async name => name === 'paired' ? pairedNamespace(pairing, broker) : undefined : undefined, pairedEvents);
     const quit = supervise(store, mode, notify);
     let pendingExpiry: Promise<void> | undefined;
     const expireApprovals = () => {

@@ -16,7 +16,7 @@ export interface ControlTransport {
   queryPlugin?(plugin: string, action: string, target: string): Promise<string>;
   queue(requestId: string, goal: string, project?: string): Promise<void | string | null>;
   steer?(requestId: string, message: string, task?: number, project?: string): Promise<boolean | string>;
-  updates?(mode: 'digest'|'live'|'batch'|'snooze'): string;
+  updates?(mode: 'digest'|'live'|'batch'|'snooze'): string | Promise<string>;
 }
 
 const connectorUnavailable = 'Connector sessions are unavailable here.';
@@ -78,7 +78,7 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
       if (!result) return 'Check the active task number.';
       return command.task === undefined ? 'Instruction sent.' : 'Instruction sent to task '+command.task+'.';
     }
-    if (control.updates && (command.kind === 'digest' || command.kind === 'live' || command.kind === 'batch' || command.kind === 'snooze')) return control.updates(command.kind);
+    if (control.updates && (command.kind === 'digest' || command.kind === 'live' || command.kind === 'batch' || command.kind === 'snooze')) return await control.updates(command.kind);
     return 'That command is not supported here.';
   } catch { return 'The control service is unavailable.'; }
 }

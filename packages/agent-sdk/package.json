@@ -1,0 +1,12 @@
+﻿{
+  "name": "@fleet/agent-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Outbound paired Fleet agent SDK",
+  "type": "commonjs",
+  "main": "index.cjs",
+  "types": "index.d.ts",
+  "bin": { "fleet-agent": "bin.cjs" },
+  "exports": { ".": { "types": "./index.d.ts", "require": "./index.cjs", "default": "./index.cjs" } },
+  "files": ["index.cjs", "index.d.ts", "bin.cjs", "README.md"]
+}

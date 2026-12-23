@@ -119,7 +119,11 @@ importers:
         specifier: ^4.8.4
         version: 4.8.4
 
-  apps/runner: {}
+  apps/runner:
+    dependencies:
+      '@fleet/agent-sdk':
+        specifier: workspace:*
+        version: link:../../packages/agent-sdk
 
   apps/voice:
     dependencies:
@@ -129,6 +133,8 @@ importers:
       '@livekit/rtc-node':
         specifier: ^0.13.15
         version: 0.13.35
+
+  packages/agent-sdk: {}
 
   packages/fleet: {}
 

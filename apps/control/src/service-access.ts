@@ -17,5 +17,5 @@ export function createServiceVerifier(config: { issuer: string; audience: string
 export function isAgentRoute(method: string, path: string): boolean {
   return method === 'POST' && (path === '/api/pairing/start' ||
     /^\/api\/pairing\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/claim$/i.test(path) ||
-    /^\/api\/paired\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:poll|result)$/i.test(path));
+    /^\/api\/paired\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:poll|result|events)$/i.test(path));
 }

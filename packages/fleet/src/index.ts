@@ -2,6 +2,7 @@ const phrases = {
   started: 'has started.',
   running: 'has started.',
   queued: '',
+  progress: 'has an update.',
   verified: 'passed its browser checks.',
   completed: 'is finished.',
   cancelled: 'was cancelled.',
@@ -13,6 +14,7 @@ const phrases = {
 export interface FleetEvent {
   id: string;
   task: string | number;
+  subject?: string;
   kind: keyof typeof phrases;
   result?: { saved: boolean; checkPassed: boolean; checkFailed?: boolean; fixture: boolean };
 }
@@ -37,15 +39,16 @@ export class Announcements {
     this.seen.add(event.id);
     if (this.seen.size > 1000) this.seen.delete(this.seen.values().next().value!);
     if (event.kind === 'queued') return null;
-    let speech = `Task ${event.task} ${phrases[event.kind]}`;
+    const subject = event.subject ?? `Task ${event.task}`;
+    let speech = `${subject} ${phrases[event.kind]}`;
     if (event.kind==='completed' && event.result && !event.result.fixture) {
       const change = event.result.saved ? 'Changes saved.' : 'No changes saved.';
       const check = event.result.checkPassed ? 'The repository check passed.' : 'No passing check was recorded.';
-      speech = `Task ${event.task} finished. ${change} ${check}`;
+      speech = `${subject} finished. ${change} ${check}`;
     }
     if (event.kind==='failed' && event.result && !event.result.fixture) {
       const reason = event.result.checkFailed ? 'failed its repository check' : 'failed';
-      speech = `Task ${event.task} ${reason}. ${event.result.saved ? 'Changes saved.' : 'No changes saved.'}`;
+      speech = `${subject} ${reason}. ${event.result.saved ? 'Changes saved.' : 'No changes saved.'}`;
     }
     this.pending.delete(event.task);
     if (event.kind === 'approval' || event.kind === 'blocked') return speech;
