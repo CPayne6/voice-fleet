@@ -31,6 +31,19 @@ jobs:
       - run: pnpm test:browser
       - run: pnpm test:voice
       - run: node --test examples/http-adapter/adapter.test.cjs examples/voice-plugin/server.test.cjs tools/demo-sessions.test.cjs tools/demo-usb.test.cjs
+      - name: Build local-connect archive
+        if: github.event_name == 'push'
+        run: |
+          mkdir -p "$RUNNER_TEMP/fleet-connect"
+          (cd packages/fleet-connect && npm pack --pack-destination "$RUNNER_TEMP/fleet-connect")
+          cd "$RUNNER_TEMP/fleet-connect"
+          sha256sum ./*.tgz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: fleet-connect-prototype
+          path: ${{ runner.temp }}/fleet-connect/*
+          if-no-files-found: error
       - name: Run offline provider fixtures in disposable containers
         run: |
           docker build -t fleet-check:ci infra/check-worker
