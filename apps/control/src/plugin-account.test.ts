@@ -10,6 +10,7 @@ import { test, type TestContext } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { handleTranscript, type ControlTransport } from '@fleet/voice/dist/commands';
 import { createAccessVerifier } from './access';
+import { ownerMarker } from './owner-marker';
 import { migrate } from './database';
 import { JobStore } from './jobs';
 import { createApp } from './main';
@@ -121,7 +122,7 @@ test('signed owner links scope existing voice rooms and revocation takes effect 
     const accountResponse = await request(account, owner);
     assert.equal(accountResponse.status, 200);
     assert.match(accountResponse.headers.get('cache-control') ?? '', /\bno-store\b/);
-    assert.deepEqual(await accountResponse.json(), { authenticated: true, email: access.owner });
+    assert.deepEqual(await accountResponse.json(), { authenticated: true, email: access.owner, ownerMarker: ownerMarker(access.issuer,ownerId) });
     assert.equal((await request(plugins)).status, 401);
     assert.equal((await request(voice, undefined, {})).status, 401);
     assert.equal((await request(plugins, other)).status, 403);
