@@ -22,9 +22,13 @@ test('hosted typed instructions target only the selected claimed owner binding a
   const apps=createHostedHttp(store,async token=>{if(token==='alice')return alice;if(token==='bob')return bob;throw Error('denied');},'https://owner.example.invalid',brokers);
   ownerServer=apps.owner.listen(0,'127.0.0.1');deviceServer=apps.device.listen(0,'127.0.0.1');await Promise.all([ownerServer,deviceServer].map(s=>new Promise<void>(r=>s!.once('listening',r))));
   const base=`http://127.0.0.1:${(ownerServer.address() as {port:number}).port}`;
+  const deviceBase=`http://127.0.0.1:${(deviceServer.address() as {port:number}).port}`;
   const url=(entry:typeof alpha,operation:string)=>`/api/devices/${entry.item.id}/bindings/${entry.binding.id}/${operation}`;
   const send=(entry:typeof alpha,body:object,identity='alice')=>fetch(base+url(entry,'instructions'),{method:'POST',headers:{'content-type':'application/json',origin:'https://owner.example.invalid','cf-access-jwt-assertion':identity},body:JSON.stringify(body)});
   const input=(entry:typeof alpha,requestId:string)=>({sessionId:entry.binding.sessionId,generation:entry.binding.generation,instruction:'Check the login form',requestId});
+  const authorize=(entry:typeof alpha,proof=entry.proof)=>fetch(deviceBase+`/api/devices/${entry.item.id}/bindings/${entry.binding.id}/authorize`,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${proof}`},body:JSON.stringify({sessionId:entry.binding.sessionId,generation:entry.binding.generation})});
+  assert.equal((await authorize(alpha,beta.proof)).status,401);
+  assert.deepEqual(await (await authorize(alpha)).json(),{sessionId:alpha.binding.sessionId,generation:alpha.binding.generation,grant:'followup'});
   assert.equal((await send(alpha,input(alpha,'foreign'),'bob')).status,409);
   assert.equal((await send(read,input(read,'readonly'))).status,409);
   assert.equal((await send(alpha,{...input(alpha,'stale'),generation:'wrong'})).status,409);
@@ -45,6 +49,7 @@ test('hosted typed instructions target only the selected claimed owner binding a
   await brokers.result(beta.item.id,beta.binding.id,beta.proof,beta.binding.sessionId,beta.binding.generation,betaOperation.id,{sessionId:beta.binding.sessionId,generation:beta.binding.generation,idempotencyKey:'correction',requestId:'receipt'});assert.equal((await correction).status,200);
   const late=send(beta,input(beta,'late'));let delayed=await brokers.poll(beta.item.id,beta.binding.id,beta.proof,beta.binding.sessionId,beta.binding.generation);for(let n=0;!delayed&&n<50;n++){await new Promise(r=>setTimeout(r,10));delayed=await brokers.poll(beta.item.id,beta.binding.id,beta.proof,beta.binding.sessionId,beta.binding.generation);}assert.ok(delayed);await store.revoke(alice,beta.item.id,beta.binding.id);await assert.rejects(brokers.result(beta.item.id,beta.binding.id,beta.proof,beta.binding.sessionId,beta.binding.generation,delayed.id,{sessionId:beta.binding.sessionId,generation:beta.binding.generation,idempotencyKey:'late',requestId:'receipt'}));assert.notEqual((await late).status,200);
   assert.equal((await send(beta,input(beta,'after-revoke'))).status,409);
+  assert.equal((await authorize(beta)).status,401);
  } finally {for(const server of [ownerServer,deviceServer])if(server)await new Promise<void>(r=>server.close(()=>r()));await db.close();}
 });
 
