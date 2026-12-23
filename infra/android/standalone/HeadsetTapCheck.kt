@@ -18,5 +18,25 @@ fun main() {
     check(taps.press(3000 + HeadsetTapRule.DOUBLE_TAP_MS + 1, false) == Action.SEND_AFTER_WINDOW)
     taps.reset()
     check(taps.press(10, false) == Action.SEND_AFTER_WINDOW)
-    println("Headset tap timing checks passed")
+    var active = true
+    var owner = true
+    var route = true
+    var agent = true
+    val gate = HeadsetCommandGate({ active }, { owner }, { route }, { agent })
+    val sent = mutableListOf<String>()
+    fun dispatch(command: String, beforeDelivery: () -> Unit = {}) {
+        if (!gate.allows()) return
+        beforeDelivery()
+        if (gate.allows()) sent.add(command)
+    }
+    dispatch("snooze")
+    dispatch("digest")
+    check(sent == listOf("snooze", "digest"))
+    dispatch("digest") { active = false }
+    check(sent.size == 2)
+    active = true; owner = false; dispatch("snooze")
+    owner = true; route = false; dispatch("snooze")
+    route = true; agent = false; dispatch("digest")
+    check(sent.size == 2)
+    println("Headset tap timing and command gating checks passed")
 }

@@ -237,6 +237,16 @@ class HeadsetTapRule {
     }
 }
 
+// Recheck queued headset actions against the current call before dispatch.
+class HeadsetCommandGate(
+    private val active: () -> Boolean,
+    private val ownerValid: () -> Boolean,
+    private val routeValid: () -> Boolean,
+    private val agentPresent: () -> Boolean
+) {
+    fun allows(): Boolean = active() && ownerValid() && routeValid() && agentPresent()
+}
+
 class FleetCall : Service() {
     private var pinnedOwner: OwnerGuard.Snapshot? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -325,7 +335,23 @@ class FleetCall : Service() {
         if (command == lastTrackCommand && now - lastTrackAt < 300L) return
         lastTrackCommand = command
         lastTrackAt = now
-        scope.launch { runCatching { room?.localParticipant?.publishData(command.toByteArray()) } }
+        val session = room ?: return
+        val owner = pinnedOwner ?: return
+        val gate = HeadsetCommandGate(
+            active = { room === session && listening },
+            ownerValid = { OwnerSession.cookieMatches(owner.origin) && OwnerSession.guard.valid(owner) },
+            routeValid = { !bluetoothOnly || hasBluetoothRoute() },
+            agentPresent = { session.remoteParticipants.values.any { it.identity?.value == "voice-agent" } }
+        )
+        if (!gate.allows()) return
+        scope.launch {
+            if (!gate.allows()) return@launch
+            try {
+                session.localParticipant.publishData(command.toByteArray(),
+                    identities = listOf(Participant.Identity("voice-agent")))
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { /* Headset commands are never retried automatically. */ }
+        }
     }
 
     private fun activateHeadset() {
