@@ -48,6 +48,11 @@ async function main() {
         return {background:body.backgroundColor,color:body.color,font:body.fontFamily,brandColor:brand.color,brandFont:brand.fontFamily,brandSize:brand.fontSize,mark:getComputedStyle(document.querySelector('.brand-mark')).backgroundColor};
       });
       await page.keyboard.press('Tab');
+      const loginButton = await page.getByRole('link',{name:'Continue to Fleet'}).evaluate(element => {
+        const style=getComputedStyle(element), rect=element.getBoundingClientRect();
+        return {radius:style.borderRadius, height:rect.height, background:style.backgroundColor, color:style.color};
+      });
+      assert.ok(parseFloat(loginButton.radius) > 0 && loginButton.height >= 38,'Login action must retain a rounded, usable button shape');
       const loginFocus=await page.evaluate(() => { const style=getComputedStyle(document.activeElement); return {width:parseFloat(style.outlineWidth),style:style.outlineStyle,color:style.outlineColor}; });
       assert.ok(loginFocus.width >= 2 && loginFocus.style !== 'none','Login keyboard focus must be visible');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true,'Login must not overflow');
@@ -70,6 +75,15 @@ async function main() {
       assert.ok(dashboardFocus.width >= 2 && dashboardFocus.style !== 'none','Dashboard keyboard focus must be visible');
       assert.equal(dashboardFocus.color,loginFocus.color,'Focus color should be shared');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true,'Dashboard must not overflow');
+      await page.getByRole('button',{name:'New task'}).click();
+      const dashboardButton=await page.getByRole('button',{name:'Queue job'}).evaluate(element => {
+        const style=getComputedStyle(element), rect=element.getBoundingClientRect();
+        return {radius:style.borderRadius,height:rect.height,background:style.backgroundColor,color:style.color};
+      });
+      assert.equal(dashboardButton.radius,loginButton.radius,'Primary link and button radius should match');
+      assert.ok(dashboardButton.height >= 38,'Dashboard primary button must retain usable height');
+      assert.equal(dashboardButton.background,loginButton.background,'Primary link and button background should match');
+      assert.equal(dashboardButton.color,loginButton.color,'Primary link and button text color should match');
       await page.screenshot({path:join(shots,`dashboard-${label}.png`),fullPage:true});
       await context.close();
     }
