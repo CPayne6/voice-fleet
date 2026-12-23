@@ -12,7 +12,7 @@
     "build": "tsc -b && pnpm --filter @fleet/client build",
     "test": "pnpm build && node --test --test-concurrency=2 \"packages/fleet/dist/*.test.js\" \"apps/control/dist/*.test.js\" \"apps/voice/dist/*.test.js\"",
     "dev": "pnpm build && node apps/control/dist/main.js",
-    "test:browser": "pnpm build && node apps/control/dist/browser-check.js && node infra/theme-check/browser.cjs"
+    "test:browser": "pnpm build && node apps/control/dist/browser-check.js && node infra/theme-check/browser.cjs && node infra/pairing-check/browser.cjs"
   },
   "devDependencies": {
     "@types/node": "^22",

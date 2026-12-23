@@ -1,0 +1,11 @@
+﻿.pairing { margin-top: 18px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel) }
+.pairing-kicker { font: var(--mono); color: var(--accent); letter-spacing: .08em; margin-bottom: 4px }
+.pairing-copy { color: var(--soft); font-size: 13px; margin-top: 8px; line-height: 1.55 }
+.pairing-form { margin-top: 18px }.pairing-form label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 7px }
+.pairing-input-row { display: flex; gap: 8px }.pairing-input-row input { min-width: 0; flex: 1; background: var(--background); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px }
+.pairing-review { margin-top: 18px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--background) }
+.pairing-review dl { margin: 14px 0; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px 12px; font-size: 13px }.pairing-review dt { color: var(--soft) }.pairing-review dd { margin: 0; overflow-wrap: anywhere }
+.pairing-review fieldset { border: 0; padding: 0; margin: 14px 0 0 }.pairing-review legend { font-weight: 600; font-size: 13px; margin-bottom: 7px }.pairing-review label { display: flex; gap: 8px; align-items: flex-start; margin: 7px 0; font-size: 13px }.pairing-review input { accent-color: var(--accent) }
+.pairing-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px }.pairing-list-title { margin-top: 20px }.pairing-list { list-style:none; padding:0; margin:8px 0 0 }.pairing-list li { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px solid var(--line) }.pairing-list li div { min-width:0; display:grid; gap:3px; overflow-wrap:anywhere }.pairing-list li span { color:var(--soft); font-size:12px }
+.pairing-error,.pairing-notice { margin-top:12px; padding:9px 10px; border-radius:8px; font-size:13px }.pairing-error { background:#392a35; color:#ffd0d3 }.pairing-error button { color:inherit; text-decoration:underline }.pairing-notice { background:var(--raised); color:var(--text) }
+@media(max-width:600px){.pairing{padding:16px}.pairing-input-row input{font-size:16px}.pairing-list li{align-items:flex-start}}
