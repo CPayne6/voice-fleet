@@ -4,6 +4,7 @@
   "packageManager": "pnpm@10.26.2",
   "scripts": {
     "demo:sessions": "tsc -b apps/control && node tools/demo-sessions.cjs",
+    "demo:usb": "pnpm build && node tools/demo-usb.cjs",
     "test:rtc": "pnpm build && node infra/voice-check/run.cjs",
     "native": "pnpm --filter @fleet/client exec tauri",
     "test:voice": "pnpm build && node apps/control/dist/voice-check.js",
