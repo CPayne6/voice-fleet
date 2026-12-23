@@ -89,13 +89,14 @@ run('javac',['--release','11','-d','rclasses',...sources]);
 run('jar',['cf','resources.jar','-C','rclasses','.']);
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',[platform,...jars].join(delimiter),'-jvm-target','17','-d','phone.jar',
-  join(src,'MainActivity.kt'),join(src,'OwnerGuard.kt'),join(src,'HeadsetRouting.kt'),join(src,'AndroidHeadsetRouting.kt'),join(src,'HeadsetCheck.kt'),join(src,'../FleetCall.kt')]);
+  join(src,'MainActivity.kt'),join(src,'OwnerGuard.kt'),join(src,'HeadsetRouting.kt'),join(src,'AndroidHeadsetRouting.kt'),join(src,'HeadsetCheck.kt'),join(src,'MicCheck.kt'),join(src,'AndroidMicInput.kt'),join(src,'../FleetCall.kt')]);
 const testClasspath=[join(work,'phone.jar'),...jars.filter(file=>file.includes('kotlin-stdlib'))];
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',testClasspath.join(delimiter),'-jvm-target','17','-d','headset-test.jar',
-  join(src,'HeadsetTapCheck.kt'),join(src,'HeadsetRoutingCheck.kt'),join(src,'OwnerGuardCheck.kt')]);
+  join(src,'HeadsetTapCheck.kt'),join(src,'HeadsetRoutingCheck.kt'),join(src,'MicCheckTest.kt'),join(src,'OwnerGuardCheck.kt')]);
 run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.HeadsetTapCheckKt']);
 run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.HeadsetRoutingCheckKt']);
+run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.MicCheckTestKt']);
 run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.OwnerGuardCheckKt']);
 run('java',['-Xmx2g','-cp',tool('r8-'),'com.android.tools.r8.D8','--release','--min-api','28',
   '--lib',platform,'--output','dex.zip','resources.jar','phone.jar',...jars]);

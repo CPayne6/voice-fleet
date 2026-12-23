@@ -25,9 +25,12 @@ class MainActivity : Activity() {
     private lateinit var browser: WebView
     private lateinit var address: TextView
     private lateinit var headsetCheck: HeadsetCheck
+    private lateinit var micCheck: MicCheck
+    private lateinit var micStatus: TextView
     private val preferences by lazy { getSharedPreferences("fleet", MODE_PRIVATE) }
     private var pendingLink: String? = null
     private var waitingForGithub = false
+    private var foreground = false
     private fun hostedOrigin(): String? {
         val id = resources.getIdentifier("fleet_hosted_origin", "string", packageName)
         return if (id == 0) null else origin(getString(id))
@@ -40,6 +43,7 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        foreground = true
         if (waitingForGithub && ::browser.isInitialized) {
             waitingForGithub = false
             preferences.getString("origin", null)?.let(::origin)?.let { browser.loadUrl("$it/login.html") }
@@ -89,6 +93,12 @@ class MainActivity : Activity() {
         checkRow.addView(Button(this).apply { text = "Check headset"; setOnClickListener { requestHeadsetCheck() } })
         checkRow.addView(checkStatus, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(checkRow)
+        val micRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 0, 12, 4) }
+        micStatus = TextView(this).apply { setTextColor(Color.LTGRAY); textSize = 13f; text = "Offline Bluetooth microphone check"; setPadding(8, 12, 4, 4) }
+        micCheck = MicCheck(AndroidMicInput(this)) { text -> runOnUiThread { if (foreground && !isFinishing && !isDestroyed) micStatus.text = text } }
+        micRow.addView(Button(this).apply { text = "Check microphone"; setOnClickListener { requestMicCheck() } })
+        micRow.addView(micStatus, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(micRow)
         browser = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -177,14 +187,26 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT), 27)
         else headsetCheck.start()
     }
+    private fun requestMicCheck() {
+        val needed = mutableListOf<String>()
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) needed.add(android.Manifest.permission.RECORD_AUDIO)
+        if (android.os.Build.VERSION.SDK_INT >= 31 && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) needed.add(android.Manifest.permission.BLUETOOTH_CONNECT)
+        if (needed.isEmpty()) micCheck.start() else requestPermissions(needed.toTypedArray(), 28)
+    }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         if (requestCode == 27) {
             if (results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) headsetCheck.start()
             else android.widget.Toast.makeText(this, "Nearby device access is needed to check Bluetooth audio.", android.widget.Toast.LENGTH_LONG).show()
         }
+        if (requestCode == 28) {
+            if (results.isNotEmpty() && results.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED } && foreground) micCheck.start()
+            else if (results.isNotEmpty() && results.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) android.widget.Toast.makeText(this, "Tap Check microphone to start.", android.widget.Toast.LENGTH_LONG).show()
+            else android.widget.Toast.makeText(this, "Microphone and nearby device access are needed for this check.", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
+    override fun onPause() { foreground = false; if (::micCheck.isInitialized) { micCheck.cancel(); micStatus.text = "Microphone check stopped. Tap to retry." }; super.onPause() }
     @Suppress("DEPRECATION")
     override fun onBackPressed() { if (browser.canGoBack()) browser.goBack() else super.onBackPressed() }
-    override fun onDestroy() { headsetCheck.close(); browser.destroy(); super.onDestroy() }
+    override fun onDestroy() { micCheck.cancel(); headsetCheck.close(); browser.destroy(); super.onDestroy() }
 }
