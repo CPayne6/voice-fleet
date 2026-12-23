@@ -16,6 +16,7 @@ import { createCopilotController } from './copilot-controller';
 import { createServiceVerifier, isAgentRoute } from './service-access';
 import { PairingStore } from './pairing';
 import { createPairingControllers } from './pairing-controller';
+import { createPairingInstructionController } from './pairing-instructions';
 import { PairedBroker, pairedNamespace } from './paired-broker';
 import { PairedEvents } from './paired-events';
 import { JobStore } from './jobs';
@@ -263,6 +264,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   const guardOwner = async (req:Request) => { const token = req.get('Cf-Access-Jwt-Assertion'); if (!token || !verifyOwner) throw new UnauthorizedException(); try { await verifyOwner(token); } catch { throw new UnauthorizedException(); } };
   const guardAgent = async (req:Request) => { const token = req.get('Cf-Access-Jwt-Assertion'); if (!token || !verifyAgent) throw new UnauthorizedException(); try { await verifyAgent(token); } catch { throw new UnauthorizedException(); } };
   const pairingControllers = pairing ? Object.values(createPairingControllers(pairing,guardOwner,guardAgent)) : [];
+  const PairingInstructionController = pairing && broker ? createPairingInstructionController(pairing,broker,guardOwner) : undefined;
   @Controller('api/paired')
   class PairedTransportController {
     private proof(req:Request) { const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.get('Authorization') ?? ''); if (!match) throw new UnauthorizedException(); return match[1]; }
@@ -283,7 +285,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
       try { await broker.result(id,this.proof(req),body.sessionId,body.generation,body.requestId,body.result); return {ok:true}; } catch { throw new UnauthorizedException(); }
     }
   }
-  @Module({ controllers: [DemoController, AccountController, JobsController, WorkerController, ApprovalsController, PluginController, VoiceController, ...pairingControllers, ...(broker ? [PairedTransportController] : []), ...(CopilotController ? [CopilotController] : [])] })
+  @Module({ controllers: [DemoController, AccountController, JobsController, WorkerController, ApprovalsController, PluginController, VoiceController, ...pairingControllers, ...(PairingInstructionController ? [PairingInstructionController] : []), ...(broker ? [PairedTransportController] : []), ...(CopilotController ? [CopilotController] : [])] })
   class FleetModule {}
   const app = await NestFactory.create<NestExpressApplication>(FleetModule);
   app.use(securityHeaders());

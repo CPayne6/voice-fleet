@@ -52,6 +52,14 @@ export class PairingStore {
     if (!rows.length) return null;
     return {id:rows[0].id,sessionId:rows[0].session_id,generation:rows[0].generation,grant:rows[0].grant_kind as PairingGrant};
   }
+  /** Reserve before dispatch so a timeout or restart cannot replay an accepted write. */
+  async reserveInstruction(id:string,sessionId:string,generation:string,requestId:string):Promise<boolean> {
+    if(!validId(id)||!safeField(sessionId,200)||!safeField(generation,200)||typeof requestId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(requestId)) return false;
+    const {rows}=await this.db.query(`INSERT INTO identity.paired_instruction_requests(pairing_id,request_id)
+      SELECT id,$6 FROM identity.pairings WHERE issuer=$1 AND subject=$2 AND id=$3 AND session_id=$4 AND generation=$5 AND status='claimed' AND grant_kind='followup'
+      ON CONFLICT(pairing_id,request_id) DO NOTHING RETURNING pairing_id`,[this.issuer,this.subject,id,sessionId,generation,requestId]);
+    return rows.length===1;
+  }
   async list() { const {rows}=await this.db.query(`SELECT * FROM identity.pairings WHERE issuer=$1 AND subject=$2 AND status IN ('approved','claimed') ORDER BY created_at DESC`,[this.issuer,this.subject]); return rows.map(view); }
   async revoke(id:string) {
     if (!validId(id)) throw new NotFoundException('Pairing not found');
