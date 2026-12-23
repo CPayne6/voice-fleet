@@ -28,11 +28,14 @@ async function enroll({base,ownerOrigin,agents,request=client(base),show=console
   if(!/^[a-f0-9-]{36}$/i.test(response.id) || !/^[A-Za-z0-9-]{4,128}$/.test(response.code)) throw Error('Invalid enrollment response');
   const verification=new URL(response.verificationUri), root=origin(base), owner=origin(ownerOrigin);
   if(verification.origin!==owner.origin || verification.pathname!=='/device' || verification.searchParams.getAll('code').length!==1 || verification.searchParams.get('code')!==response.code || [...verification.searchParams.keys()].some(x=>x!=='code') || verification.hash || verification.username || verification.password) throw Error('Invalid verification URL');
-  const expiry=Date.parse(response.expiresAt); if(!Number.isFinite(expiry) || expiry<=Date.now() || expiry>Date.now()+30*60*1000) throw Error('Invalid expiration');
+  const expiry=Date.parse(response.expiresAt); if(!Number.isFinite(expiry) || (!pending && expiry<=Date.now()) || expiry>Date.now()+30*60*1000) throw Error('Invalid expiration');
+  // A previously claimed device remains valid after its enrollment code expires.
+  // Permit one proof-bound recovery poll; the server rejects expired unclaimed requests.
+  const deadline=pending && expiry<=Date.now()?Date.now()+60000:expiry;
   onPending({proof,descriptors,response});
   let interval=Math.min(60,Math.max(1,Number(response.intervalSeconds)||5));
   qr(verification.toString()); show('Open '+verification.toString()); show('Code: '+response.code);
-  while(Date.now()<expiry) {
+  while(Date.now()<deadline) {
     await wait(interval*1000);
     let status; try { status=await request('/api/devices/'+response.id+'/poll',{},proof); } catch(error) { if(error.retryAfter){interval=error.retryAfter;continue;} throw error; }
     if(status.status==='approved'||status.status==='claimed') {
@@ -42,7 +45,7 @@ async function enroll({base,ownerOrigin,agents,request=client(base),show=console
       for(const descriptor of descriptors){const matches=binding.bindings.filter(x=>x.sessionId===descriptor.sessionId);if(matches.length!==1)throw Error('Invalid device binding');const member=matches[0];if(!/^[a-f0-9-]{36}$/i.test(member.id)||ids.has(member.id)||member.provider!==descriptor.provider||member.displayName!==descriptor.displayName||member.generation!==descriptor.generation||!['read','followup'].includes(member.grant))throw Error('Invalid device binding');ids.add(member.id);}
       return {...binding,proof,origin:root.origin,ownerOrigin:owner.origin};
     }
-    if(status.status==='revoked'||status.status==='expired') throw Error('Device request expired or revoked');
+    if(status.status==='revoked'||status.status==='expired'||(status.status==='pending' && expiry<=Date.now())) throw Error('Device request expired or revoked');
     if(status.status!=='pending') throw Error('Invalid device status');
     interval=Math.min(60,Math.max(interval,Number(status.intervalSeconds)||interval));
   }
