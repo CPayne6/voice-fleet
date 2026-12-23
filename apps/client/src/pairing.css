@@ -9,3 +9,6 @@
 .pairing-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px }.pairing-list-title { margin-top: 20px }.pairing-list { list-style:none; padding:0; margin:8px 0 0 }.pairing-list li { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px solid var(--line) }.pairing-list li div { min-width:0; display:grid; gap:3px; overflow-wrap:anywhere }.pairing-list li span { color:var(--soft); font-size:12px }
 .pairing-error,.pairing-notice { margin-top:12px; padding:9px 10px; border-radius:8px; font-size:13px }.pairing-error { background:#392a35; color:#ffd0d3 }.pairing-error button { color:inherit; text-decoration:underline }.pairing-notice { background:var(--raised); color:var(--text) }
 @media(max-width:600px){.pairing{padding:16px}.pairing-input-row input{font-size:16px}.pairing-list li{align-items:flex-start}}
+
+.connect-command { display:block; width:100%; margin-top:8px; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--background); color:var(--text); font:var(--mono); resize:vertical; overflow-wrap:anywhere }
+.pairing-form select,.pairing-form > input { display:block; width:100%; margin-bottom:12px; padding:9px; background:var(--background); border:1px solid var(--line); border-radius:8px; color:var(--text) }

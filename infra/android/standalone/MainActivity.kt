@@ -30,6 +30,12 @@ class MainActivity : Activity() {
         val id = resources.getIdentifier("fleet_hosted_origin", "string", packageName)
         return if (id == 0) null else origin(getString(id))
     }
+    private fun externalAuthorization(uri: android.net.Uri): Boolean {
+        if (uri.scheme != "https" || uri.host != "github.com" || uri.port != -1 || uri.userInfo != null || uri.path != "/login/oauth/authorize") return false
+        try { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
+        catch (_: Exception) { android.widget.Toast.makeText(this, "Open GitHub in your browser to continue.", android.widget.Toast.LENGTH_LONG).show() }
+        return true
+    }
     private fun deviceLink(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_VIEW) return null
         val uri = intent.data ?: return null
@@ -87,9 +93,9 @@ class MainActivity : Activity() {
                         OwnerSession.invalidate(this@MainActivity)
                     address.text = if (uri.scheme == "https") uri.authority else ""
                 }
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = !request.url.scheme.equals("https", true)
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = externalAuthorization(request.url) || !request.url.scheme.equals("https", true)
                 @Suppress("DEPRECATION")
-                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = !android.net.Uri.parse(url).scheme.equals("https", true)
+                override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = externalAuthorization(android.net.Uri.parse(url)) || !android.net.Uri.parse(url).scheme.equals("https", true)
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val scheme = request.url.scheme
                     return if (scheme.equals("http", true) || scheme.equals("file", true) || scheme.equals("content", true)) WebResourceResponse("text/plain", "UTF-8", null) else null

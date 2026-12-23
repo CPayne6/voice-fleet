@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { io } from 'socket.io-client'
 
 type Binding = { provider: string; displayName: string; sessionId: string; generation: string }
 type Preview = { id: string; bindings: Binding[]; expiresAt: string }
@@ -32,6 +33,15 @@ export function DeviceSetup() {
     const list = await request<{bindings: Device[]}>('/api/devices')
     if (alive) { setDevices(list.bindings); setEnabled(true) }
   }).catch(() => { /* Older and unconfigured servers do not expose hosted setup. */ }); return () => { alive = false } }, [])
+  useEffect(() => {
+    if (!enabled) return
+    const socket = io({withCredentials:true})
+    let active = true
+    let revision = 0
+    const reload = () => { const ticket = ++revision; void request<{bindings: Device[]}>('/api/devices').then(data => { if (active && ticket === revision) setDevices(data.bindings) }).catch(() => { if (active && ticket === revision) setError('Could not refresh connected sessions.') }) }
+    socket.on('connect', reload); socket.on('changed', reload)
+    return () => { active = false; socket.disconnect() }
+  }, [enabled])
   async function inspect(event: React.FormEvent) {
     event.preventDefault(); if (!code.trim() || busy) return
     setBusy(true); setError(''); setNotice(''); setPreview(null)
