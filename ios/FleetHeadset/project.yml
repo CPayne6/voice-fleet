@@ -1,0 +1,27 @@
+name: FleetHeadset
+options:
+  bundleIdPrefix: com.voicefleet
+packages:
+  FleetHeadsetCore:
+    path: .
+targets:
+  FleetHeadset:
+    type: application
+    platform: iOS
+    deploymentTarget: '15.0'
+    sources:
+      - path: App
+        excludes: [Info.plist]
+    dependencies:
+      - package: FleetHeadsetCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.voicefleet.headsettest.ios
+        SWIFT_VERSION: '5.0'
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+schemes:
+  FleetHeadset:
+    build:
+      targets:
+        FleetHeadset: all
