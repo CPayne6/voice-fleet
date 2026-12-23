@@ -39,8 +39,9 @@ async function runOnce(file,memberId,send=post,executeFn=execute){
  if(!item)return;
  if(typeof item.id!=='string'||item.id.length>64||item.sessionId!==active.sessionId||item.generation!==active.generation)throw Error('Stale binding');
  if(active.interrupted&&item.op!=='progress')return;
- const persist=updated=>mutate(file,latest=>{if(latest.revoked)throw Error('Locally revoked');const i=latest.bindings.findIndex(x=>x.id===active.id);if(i<0)throw Error('Binding removed');latest.bindings[i]={...latest.bindings[i],requests:updated.requests,providerId:updated.providerId,outbox:updated.outbox,lastAnswer:updated.lastAnswer};});
- const guard=()=>{const latest=load(file);if(latest.revoked||!latest.bindings.some(x=>x.id===active.id))throw Error('Locally revoked');};
+ const check=latest=>{if(latest.revoked||latest.id!==current.id||latest.origin!==current.origin||latest.proof!==current.proof)throw Error('Stale binding');const binding=latest.bindings.find(x=>x.id===active.id);if(!binding||['sessionId','generation','provider','workspace','grant','shareAnswers'].some(key=>binding[key]!==active[key]))throw Error('Stale binding');return binding;};
+ const persist=updated=>mutate(file,latest=>{const binding=check(latest);const i=latest.bindings.indexOf(binding);latest.bindings[i]={...binding,requests:updated.requests,providerId:updated.providerId,outbox:updated.outbox,lastAnswer:updated.lastAnswer};});
+ const guard=()=>{check(load(file));};
  const result=active.interrupted?{sessionId:active.sessionId,generation:active.generation,state:'waiting',canFollowUp:false,summary:'Local session outcome is unknown. Revoke and reconnect before sending another task.'}:await executeFn(active,item,persist,undefined,guard);
  guard();try{await send(current.origin,base+'/result',{sessionId:active.sessionId,generation:active.generation,requestId:item.id,result},current.proof);}catch(error){if([400,401,403,404,409,410,422].includes(error.status))return;throw error;}
 }
