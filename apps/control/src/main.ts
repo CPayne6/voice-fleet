@@ -9,6 +9,7 @@ import { WorkerListener } from './listener';
 import { Announcements } from '@fleet/core';
 import { migrate } from './database';
 import { createAccessVerifier } from './access';
+import { ownerMarker } from './owner-marker';
 import { createServiceVerifier, isAgentRoute } from './service-access';
 import { PairingStore } from './pairing';
 import { createPairingControllers } from './pairing-controller';
@@ -103,6 +104,8 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   const owner = process.env.FLEET_PLUGIN_OWNER_SUB;
   const accountEmail = process.env.CF_ACCESS_OWNER;
   const team = process.env.CF_ACCESS_TEAM;
+  const issuer = team && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(team) ? 'https://'+team+'.cloudflareaccess.com' : undefined;
+  const verifiedOwners = new WeakMap<Request,string>();
   let plugins: LinkedPlugins | undefined;
   if (verifyAgent && (!verify || !pluginDb || !team || !owner)) throw Error('Paired agents require authenticated owner and database');
   const pairing = verifyAgent && pluginDb && team && owner ? new PairingStore(pluginDb, 'https://'+team+'.cloudflareaccess.com', owner) : undefined;
@@ -139,8 +142,9 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   @Controller('api/account')
   class AccountController {
     @Get()
-    account() {
-      return verify && accountEmail ? { authenticated: true, email: accountEmail } : { authenticated: false };
+    account(@Req() req:Request) {
+      const subject=verifiedOwners.get(req);
+      return verify && accountEmail && issuer && subject ? { authenticated: true, email: accountEmail, ownerMarker:ownerMarker(issuer,subject) } : { authenticated: false };
     }
   }
 
@@ -223,7 +227,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   @Controller('api/voice')
   class VoiceController {
     @Post('token')
-    issue(@Req() req: Request) {
+    async issue(@Req() req: Request) {
       if (!voice) throw new ServiceUnavailableException('Voice is unavailable');
       let expiresAt: number | undefined;
       if (verify) {
@@ -234,7 +238,9 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
           expiresAt = claims.exp*1000;
         } catch { throw new UnauthorizedException(); }
       }
-      return voice.issue(expiresAt);
+      const result=await voice.issue(expiresAt);
+      const subject=verifiedOwners.get(req);
+      return verify && issuer && subject ? {...result,ownerMarker:ownerMarker(issuer,subject)} : result;
     }
     async onModuleDestroy() { await voice?.close(); }
   }
@@ -295,7 +301,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
       if (req.method === 'GET' && req.path === '/health') return next();
       const token = req.get('Cf-Access-Jwt-Assertion');
       if (!token) return res.status(401).send('Unauthorized');
-      try { if (isAgentRoute(req.method, req.path)) { if (!verifyAgent) return res.status(401).send('Unauthorized'); await verifyAgent(token); } else await verifyOwner(token); }
+      try { if (isAgentRoute(req.method, req.path)) { if (!verifyAgent) return res.status(401).send('Unauthorized'); await verifyAgent(token); } else verifiedOwners.set(req,await verifyOwner(token)); }
       catch (error) {
         if (error instanceof ForbiddenException) return res.status(403).send('Forbidden');
         return res.status(401).send('Unauthorized');
