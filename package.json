@@ -10,7 +10,7 @@
     "test:voice": "pnpm build && node apps/control/dist/voice-check.js",
     "preview": "pnpm build && node apps/control/dist/preview.js",
     "build": "tsc -b && pnpm --filter @fleet/client build",
-    "test": "pnpm build && node --test --test-concurrency=2 \"packages/fleet/dist/*.test.js\" \"apps/control/dist/*.test.js\" \"apps/voice/dist/*.test.js\" \"examples/paired-agent/reference.test.cjs\" \"examples/paired-agent/reference-cli.test.cjs\"",
+    "test": "pnpm build && node --test --test-concurrency=2 \"packages/fleet/dist/*.test.js\" \"apps/control/dist/*.test.js\" \"apps/voice/dist/*.test.js\" \"examples/paired-agent/reference.test.cjs\" \"examples/paired-agent/reference-cli.test.cjs\" \"packages/fleet-connect/*.test.cjs\"",
     "dev": "pnpm build && node apps/control/dist/main.js",
     "test:browser": "pnpm build && node apps/control/dist/browser-check.js && node infra/theme-check/browser.cjs && node infra/pairing-check/browser.cjs"
   },
