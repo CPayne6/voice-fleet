@@ -51,7 +51,7 @@ function Invoke-UsbNative([string] $File, [string[]] $Arguments) {
         }
         "dump badging $apk" { $output = $script:badging }
         "-t 7 install -r $apk" { $output = $script:install; if ($script:lostMapping) { $script:mapping = '' } }
-        '-t 7 shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.voicefleet.app.usb' {
+        '-t 7 shell am start -W -n com.voicefleet.app.usb/.UsbActivity' {
             $output = $script:launch
         }
         default { throw "Unexpected command $line" }
@@ -72,7 +72,7 @@ function Reset-UsbFixture {
     $script:race = $false
     $script:lostMapping = $false
     $script:install = 'Success'
-    $script:launch = 'Status: ok'
+    $script:launch = 'Status: ok' + [Environment]::NewLine + 'Activity: com.voicefleet.app.usb/.UsbActivity'
     $script:qemu = ''
     $script:mapping = 'UsbFfs tcp:4000 tcp:4000'
     $script:badging = @("package: name='com.voicefleet.app.usb' versionCode='1'", 'application-debuggable',
@@ -100,6 +100,7 @@ try {
 
     Reset-UsbFixture
     $script:mapping = 'UsbFfs tcp:3215 tcp:3215'
+    $script:launch = $script:launch.Replace('/.UsbActivity', '/com.voicefleet.app.usb.UsbActivity')
     Invoke-FleetUsb $apk
     if ($script:starts -or $script:calls -match 'reverse --no-rebind|assembleDebug' -or
         $script:calls[-1] -notmatch 'am start') { throw 'Existing simulation and APK reuse failed' }
@@ -157,6 +158,11 @@ try {
     Reset-UsbFixture
     $script:launch = 'Error: activity not started'
     Assert-UsbRefusal 'did not confirm' 'uninstall|clear'
+    foreach ($activity in @('', 'com.voicefleet.app/.UsbActivity', 'com.voicefleet.app.usb/.OtherActivity')) {
+        Reset-UsbFixture
+        $script:launch = 'Status: ok' + [Environment]::NewLine + 'Activity: ' + $activity
+        Assert-UsbRefusal 'did not confirm' 'uninstall|clear'
+    }
     Write-Host "$script:checks offline USB launcher checks passed."
 } finally {
     Remove-Item -LiteralPath $apk, $wrapper

@@ -180,9 +180,12 @@ function Invoke-FleetUsb([string] $Path) {
     Confirm-UsbTransport $adb $transport
     $current = Invoke-UsbTool $adb ($selected + @('reverse', '--list')) 'Cannot verify the phone mapping.'
     if ($current -cnotmatch '(?m)^\S+\s+tcp:3215\s+tcp:3215\s*$') { throw 'USB reverse mapping changed before launch.' }
-    $intent = $selected + @('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', $script:UsbPackage)
+    $intent = $selected + @('shell', 'am', 'start', '-W', '-n', "$script:UsbPackage/.UsbActivity")
     $result = Invoke-UsbTool $adb $intent 'USB app launch failed.'
-    if ($result -notmatch '(?m)^Status:\s+ok\s*$') { throw 'Android did not confirm the USB app launch.' }
+    if ($result -cnotmatch '(?m)^Status:\s+ok\s*$' -or
+        $result -cnotmatch '(?m)^Activity:\s+com\.voicefleet\.app\.usb/(?:com\.voicefleet\.app\.usb)?\.UsbActivity\s*$') {
+        throw 'Android did not confirm the USB app launch.'
+    }
     Write-Host 'Fleet USB simulation opened. Keep the cable connected. No microphone access is needed.'
 }
 
