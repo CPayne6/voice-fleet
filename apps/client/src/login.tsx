@@ -3,6 +3,7 @@ import { useAccount } from './account'
 import { FleetHeader } from './FleetHeader'
 import { Pairing } from './Pairing'
 import { DeviceSetup } from './DeviceSetup'
+import { LocalConnect } from './LocalConnect'
 import '@fleet/theme/theme.css'
 import './pairing.css'
 import './account.css'
@@ -24,7 +25,7 @@ function LoginPortal() {
           {account.state === 'loading' ? 'Checking your session…' : 'No verified owner session is available.'}
         </p>}
       </section>
-      {account.state === 'authenticated' && <><DeviceSetup /><Pairing /></>}
+      {account.state === 'authenticated' && <><DeviceSetup /><LocalConnect /><Pairing /></>}
     </main>
   </>
 }
