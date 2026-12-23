@@ -13,7 +13,8 @@ import './account.css'
 function LoginPortal() {
   const account = useAccount()
   const [hosted, setHosted] = useState<boolean | null>(null)
-  useEffect(() => { const controller = new AbortController(); fetch('/api/capabilities', {credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal}).then(r=>r.ok?r.json():null).then(data=>setHosted(data?.hosted?.enabled===true)).catch(()=>{if(!controller.signal.aborted)setHosted(false)}); return ()=>controller.abort() },[])
+  const [copilot, setCopilot] = useState(false)
+  useEffect(() => { const controller = new AbortController(); fetch('/api/capabilities', {credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal}).then(r=>r.ok?r.json():null).then(data=>{setHosted(data?.hosted?.enabled===true);setCopilot(data?.hosted?.enabled===true && data?.hosted?.copilot===true)}).catch(()=>{if(!controller.signal.aborted)setHosted(false)}); return ()=>controller.abort() },[])
   return <>
     <FleetHeader />
     <main className="account-page">
@@ -29,7 +30,7 @@ function LoginPortal() {
           {account.state === 'loading' ? 'Checking your session…' : 'No verified owner session is available.'}
         </p>}
       </section>
-      {account.state === 'authenticated' && <><DeviceSetup /><LocalConnect />{account.copilot && <CopilotSetup />}{hosted === false && <Pairing />}</>}
+      {account.state === 'authenticated' && <><DeviceSetup /><LocalConnect />{copilot && <CopilotSetup />}{hosted === false && <Pairing />}</>}
     </main>
   </>
 }

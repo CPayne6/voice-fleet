@@ -6,6 +6,8 @@ command=base64.b64decode(sys.argv[1]).decode()
 payload=b'fleet harmless archive fixture'
 class Handler(http.server.BaseHTTPRequestHandler):
  def do_GET(self):
+  if self.path=='/redirect':
+   self.send_response(302);self.send_header('Location','/fixture.tgz');self.end_headers();return
   self.send_response(200);self.end_headers();self.wfile.write(payload)
  def log_message(self,*args):pass
 server=http.server.HTTPServer(('127.0.0.1',0),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -17,6 +19,10 @@ with tempfile.TemporaryDirectory() as tmp:
  if result.returncode:raise SystemExit('generated command failed: '+result.stderr)
  args=pathlib.Path(env['FLEET_ARGS']).read_text()
  if 'fleet-connect\nconnect\n' not in args or 'agent\n' not in args:raise SystemExit('unexpected npx arguments')
+ pathlib.Path(env['FLEET_ARGS']).unlink()
+ for bad in [command.replace('/fixture.tgz','/redirect'),command.replace(hashlib.sha256(payload).hexdigest(),'c'*64)]:
+  rejected=subprocess.run(['bash','-c',bad],env=env,capture_output=True,text=True)
+  if rejected.returncode==0 or pathlib.Path(env['FLEET_ARGS']).exists():raise SystemExit('redirect or wrong checksum was not rejected')
  print('PASS: generated shell downloaded loopback bytes, checked checksum, and invoked stub')
 server.shutdown()`
  const args=['-c',python,Buffer.from(command).toString('base64')]
