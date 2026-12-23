@@ -4,7 +4,7 @@ on:
     paths:
       - 'infra/android/usb/**'
       - 'infra/android/FleetCall.kt'
-      - 'infra/android/standalone/MainActivity.kt'
+      - 'infra/android/standalone/*.kt'
       - '.github/workflows/phone-usb.yml'
   workflow_dispatch:
 
