@@ -76,6 +76,11 @@ export class HostedDevices {
     const result=await this.db.query(`SELECT id,provider,display_name,session_id,generation FROM identity.hosted_bindings WHERE device_id=$1 AND revoked_at IS NULL ORDER BY id`,[id]);
     return {id,bindings:result.rows.map(row=>({id:row.id,provider:row.provider,displayName:row.display_name,sessionId:row.session_id,generation:row.generation,grant:rows[0].grant_kind as HostedGrant}))};
   }
+  async claimedOwner(id:string,proof:string):Promise<HostedOwner|null> {
+    if(!uuid(id)||!proofOk(proof)) return null;
+    const {rows}=await this.db.query("SELECT issuer,subject FROM identity.hosted_devices WHERE id=$1 AND proof_hash=$2 AND status='claimed'",[id,digest('proof',proof)]);
+    return rows.length?{issuer:rows[0].issuer,subject:rows[0].subject}:null;
+  }
   async list(owner:HostedOwner) {
     ownerOk(owner);
     const {rows}=await this.db.query(`SELECT d.id AS device_id,b.id,b.provider,b.display_name,b.session_id,b.generation,d.grant_kind,d.status

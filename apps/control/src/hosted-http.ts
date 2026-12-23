@@ -13,10 +13,11 @@ function exact(body:unknown,keys:string[]):body is Record<string,any> {
   return !!body && typeof body==='object' && !Array.isArray(body) && Object.keys(body).sort().join(',')===keys.sort().join(',');
 }
 /** Separate ingress applications: only owner routes accept browser assertions. */
-export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:string,brokers?:HostedBrokers,events?:HostedEvents,notify?:(owner:HostedOwner)=>void,voices?:HostedVoices,capability?:{deviceOrigin:string;connectArchive?:{url:string;sha256:string}}):{owner:Application;device:Application} {
+export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:string,brokers?:HostedBrokers,events?:HostedEvents,notify?:(owner:HostedOwner)=>void,voices?:HostedVoices,capability?:{deviceOrigin:string;connectArchive?:{url:string;sha256:string}},ready?:()=>Promise<void>):{owner:Application;device:Application} {
   const url=new URL(ownerOrigin); if(url.protocol!=='https:' || url.origin!==ownerOrigin || url.username || url.password) throw Error('Invalid owner origin');
   const owner=express(), device=express();
   for (const app of [owner,device]) { app.disable('x-powered-by'); app.use(express.json({limit:'16kb',strict:true})); app.use((_req,res,next)=>{res.setHeader('Cache-Control','private, no-store');next();}); }
+  if(ready) for(const app of [owner,device]) app.get('/health',route(async(_req,res)=>{try{await ready();res.json({ready:true});}catch{res.status(503).json({ready:false});}}));
   owner.use((req,res,next)=>{ const token=req.get('Cf-Access-Jwt-Assertion'); if (!token) {res.sendStatus(401);return;} void verify(token).then(value=>{res.locals.owner=value;next();},()=>res.sendStatus(401)); });
   owner.use((req,res,next)=>{if (!['GET','HEAD'].includes(req.method) && (req.get('Origin')!==ownerOrigin || !req.is('application/json'))) {res.sendStatus(403);return;}next();});
   owner.get('/api/account',route(async(_req,res)=>{ const value=res.locals.owner as HostedOwner;res.json({authenticated:true,ownerMarker:ownerMarker(value.issuer,value.subject)}); }));
@@ -27,12 +28,12 @@ export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:s
     try {res.json({...await voices.room(owner).issue(exp),ownerMarker:ownerMarker(owner.issuer,owner.subject)});} catch {res.sendStatus(503);}
   }));
   owner.post('/api/devices/preview',route(async(req,res)=>{if(!exact(req.body,['code'])) {res.sendStatus(400);return;}res.json(await store.preview(res.locals.owner,req.body.code));}));
-  owner.post('/api/devices/:id/approve',route(async(req,res)=>{if(!exact(req.body,['grant'])) {res.sendStatus(400);return;}await store.approve(res.locals.owner,String(req.params.id),req.body.grant as HostedGrant);res.sendStatus(204);}));
+  owner.post('/api/devices/:id/approve',route(async(req,res)=>{if(!exact(req.body,['grant'])) {res.sendStatus(400);return;}await store.approve(res.locals.owner,String(req.params.id),req.body.grant as HostedGrant);notify?.(res.locals.owner);res.sendStatus(204);}));
   owner.get('/api/devices',route(async(_req,res)=>{res.json({bindings:await store.list(res.locals.owner)});}));
-  owner.post('/api/devices/:id/revoke',route(async(req,res)=>{await store.revokeDevice(res.locals.owner,String(req.params.id));res.sendStatus(204);}));
-  owner.post('/api/devices/:id/bindings/:binding/revoke',route(async(req,res)=>{await store.revoke(res.locals.owner,String(req.params.id),String(req.params.binding));res.sendStatus(204);}));
+  owner.post('/api/devices/:id/revoke',route(async(req,res)=>{await store.revokeDevice(res.locals.owner,String(req.params.id));notify?.(res.locals.owner);res.sendStatus(204);}));
+  owner.post('/api/devices/:id/bindings/:binding/revoke',route(async(req,res)=>{await store.revoke(res.locals.owner,String(req.params.id),String(req.params.binding));notify?.(res.locals.owner);res.sendStatus(204);}));
   device.post('/api/devices/start',route(async(req,res)=>{if(!exact(req.body,['proof','bindings'])) {res.sendStatus(400);return;}res.status(201).json(await store.start(req.body as {proof:string;bindings:HostedDescriptor[]}));}));
-  for (const operation of ['poll','claim'] as const) device.post('/api/devices/:id/'+operation,route(async(req,res)=>{const match=/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization')??'');if(!match) {res.sendStatus(401);return;}res.json(await store[operation](String(req.params.id),match[1]));}));
+  for (const operation of ['poll','claim'] as const) device.post('/api/devices/:id/'+operation,route(async(req,res)=>{const match=/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization')??'');if(!match) {res.sendStatus(401);return;}const id=String(req.params.id);const result=await store[operation](id,match[1]);if(operation==='claim'){const owner=await store.claimedOwner(id,match[1]);if(owner)notify?.(owner);}res.json(result);}));
   if (brokers) for (const operation of ['poll-operations','result'] as const) device.post('/api/devices/:id/bindings/:binding/'+operation,route(async(req,res)=>{
     const match=/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization')??'');
     if(!match) {res.sendStatus(401);return;}
