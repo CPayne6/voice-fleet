@@ -29,7 +29,7 @@ function slug(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 32 && value.trim() === value && SLUG.test(value);
 }
 
-function readPrivateConfig(file: string): unknown {
+export function readPrivateConfig(file: string): unknown {
   if (!isAbsolute(file)) invalidConfig();
   const before = lstatSync(file);
   if (!before.isFile() || (before.mode & 0o077) !== 0) invalidConfig();

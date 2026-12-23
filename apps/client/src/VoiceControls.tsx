@@ -96,6 +96,11 @@ export function VoiceControls({ jobs, ready, queue, steer }: { jobs: Job[]; read
         response = action.kind === 'live' ? 'Live updates selected.' : 'Digest mode selected.'
         break
       case 'ambiguous-project': response = 'Choose a task number or use the native headset call for named projects.'; break
+      case 'plugin-list':
+      case 'plugin-describe':
+      case 'plugin-query':
+        response = 'Use Join voice or the native headset call for voice plugins.'
+        break
       case 'connector-session-list':
       case 'connector-session-status':
       case 'connector-session-steer':

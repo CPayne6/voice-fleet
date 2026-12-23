@@ -11,12 +11,16 @@ export interface ControlTransport {
   listConnectorSessions?(connector: string): Promise<string>;
   connectorSessionStatus?(connector: string, name: string): Promise<string>;
   steerConnectorSession?(requestId: string, connector: string, name: string, message: string): Promise<string>;
+  listPlugins?(): Promise<string>;
+  describePlugin?(plugin: string): Promise<string>;
+  queryPlugin?(plugin: string, action: string, target: string): Promise<string>;
   queue(requestId: string, goal: string, project?: string): Promise<void | string | null>;
   steer?(requestId: string, message: string, task?: number, project?: string): Promise<boolean | string>;
   updates?(mode: 'digest'|'live'|'batch'|'snooze'): string;
 }
 
 const connectorUnavailable = 'Connector sessions are unavailable here.';
+const pluginsUnavailable = 'Plugins are unavailable here.';
 
 export async function handleTranscript(payload: Uint8Array, control: ControlTransport, interrupt?: () => Promise<void>): Promise<string | null> {
   if (payload.length > 8192) return null;
@@ -33,6 +37,13 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
     }
     if (command.kind === 'ambiguous-project') return 'Choose a task number or say tell project and its name.';
     if (command.kind === 'projects') return control.projects ? await control.projects() : 'Project list unavailable.';
+    if (command.kind === 'plugin-list') return control.listPlugins ? await control.listPlugins() : pluginsUnavailable;
+    if (command.kind === 'plugin-describe') {
+      return control.describePlugin ? await control.describePlugin(command.plugin) : pluginsUnavailable;
+    }
+    if (command.kind === 'plugin-query') {
+      return control.queryPlugin ? await control.queryPlugin(command.plugin, command.action, command.target) : pluginsUnavailable;
+    }
     if (command.kind === 'connector-session-list') {
       return control.listConnectorSessions ? await control.listConnectorSessions(command.connector) : connectorUnavailable;
     }
