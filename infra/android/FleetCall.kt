@@ -255,14 +255,10 @@ class FleetCall : Service() {
     private class AgentUnavailable : Exception()
     private class MediaUnavailable : Exception()
     private class HeadsetLost : SecurityException()
-    private val audio by lazy { requireNotNull(getSystemService(AudioManager::class.java)) }
-    @Suppress("DEPRECATION")
-    private fun hasBluetoothRoute(): Boolean = if (Build.VERSION.SDK_INT >= 31) {
-        when (audio.communicationDevice?.type) {
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET -> true
-            else -> false
-        }
-    } else audio.isBluetoothScoOn
+    private val defaultHeadsetRouting: HeadsetRouting<AudioDeviceInfo> by lazy { AndroidHeadsetRouting(this) }
+    internal var headsetRoutingOverride: HeadsetRouting<AudioDeviceInfo>? = null
+    private val callRoute = HeadsetCallRoute { headsetRoutingOverride ?: defaultHeadsetRouting }
+    private fun hasBluetoothRoute(): Boolean = callRoute.connected()
     private val headsetTaps = HeadsetTapRule()
     private var pendingHeadsetSend: Job? = null
     private var sendSequence = 0L
