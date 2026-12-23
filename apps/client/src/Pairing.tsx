@@ -8,11 +8,15 @@ const eligible = (pair: Pair) => pair.status === 'claimed' && pair.grant === 'fo
 const same = (a: Pair, b: Pair) => a.id === b.id && a.sessionId === b.sessionId && a.generation === b.generation
 
 async function api<T>(path: string, body?: object): Promise<T> {
-  const response = await fetch(path, { credentials:'same-origin', cache:'no-store', redirect:'error', ...(body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {}) })
-  if (response.status === 503 || response.status === 404 && !body) throw new Error('Pairing is unavailable or not configured on this server.')
-  if (!response.ok) throw new Error('Request failed or expired. Check the code and your session, then try again.')
-  if (response.status === 204) return undefined as T
-  return response.json() as Promise<T>
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), body ? 15000 : 8000)
+  try {
+    const response = await fetch(path, { credentials:'same-origin', cache:'no-store', redirect:'error', signal:controller.signal, ...(body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {}) })
+    if (response.status === 503 || response.status === 404 && !body) throw new Error('Pairing is unavailable or not configured on this server.')
+    if (!response.ok) throw new Error('Request failed or expired. Check the code and your session, then try again.')
+    if (response.status === 204) return undefined as T
+    return await response.json() as T
+  } finally { window.clearTimeout(timer) }
 }
 export function Pairing() {
   const [code,setCode]=useState('')
@@ -30,7 +34,7 @@ export function Pairing() {
   const [reply,setReply]=useState<string | null>(null)
   const [sendError,setSendError]=useState('')
   const [sending,setSending]=useState(false)
-  const mounted=useRef(false), revision=useRef(0), selection=useRef<Pair | null>(null), selectionRevision=useRef(0), pairSnapshot=useRef<Pair[]>([]), inFlight=useRef(false)
+  const mounted=useRef(false), revision=useRef(0), selection=useRef<Pair | null>(null), selectionRevision=useRef(0), pairSnapshot=useRef<Pair[]>([]), inFlight=useRef(false), polling=useRef(false)
   function select(pair: Pair | null) {
     selection.current=pair; selectionRevision.current++; setSelected(pair);setInstruction('');setReply(null);setSendError('')
   }
@@ -44,13 +48,15 @@ export function Pairing() {
       if(active && !rows.some(pair=>eligible(pair)&&same(pair,active))) { select(null);setNotice('The selected session is no longer available for instructions.') }
       return rows
     } catch(e) {
-      if(mounted.current && ticket===revision.current) {setFresh(false);setReply(null);setPollError((e as Error).message)}
+      if(mounted.current && ticket===revision.current) {setFresh(false);setReply(null);setPollError((e as Error).name==='AbortError'?'Unable to refresh paired agents. Check your connection.':(e as Error).message)}
       return null
     }
   }
   useEffect(()=>{
-    mounted.current=true;void refresh()
-    const timer=window.setInterval(()=>{if(!inFlight.current)void refresh()},3000)
+    mounted.current=true
+    const poll=()=>{if(inFlight.current||polling.current)return;polling.current=true;void refresh().finally(()=>{polling.current=false})}
+    poll()
+    const timer=window.setInterval(poll,3000)
     return ()=>{mounted.current=false;revision.current++;selectionRevision.current++;window.clearInterval(timer)}
   },[])
   async function inspect(e: React.FormEvent) {
