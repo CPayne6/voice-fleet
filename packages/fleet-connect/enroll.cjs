@@ -35,7 +35,7 @@ async function enroll({base,ownerOrigin,agents,request=client(base),show=console
   while(Date.now()<expiry) {
     await wait(interval*1000);
     let status; try { status=await request('/api/devices/'+response.id+'/poll',{},proof); } catch(error) { if(error.retryAfter){interval=error.retryAfter;continue;} throw error; }
-    if(status.status==='approved') {
+    if(status.status==='approved'||status.status==='claimed') {
       const binding=await request('/api/devices/'+response.id+'/claim',{},proof);
       if(binding.id!==response.id || !Array.isArray(binding.bindings) || binding.bindings.length!==descriptors.length) throw Error('Invalid device binding');
       const ids=new Set();
