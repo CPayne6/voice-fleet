@@ -74,7 +74,7 @@ final class AppleHeadsetAudio: HeadsetOutput, HeadsetMicrophone {
             engine.connect(player, to: engine.mainMixerNode, format: format)
             try engine.start()
             guard isBluetoothOutput(expected) else { finish("Bluetooth output changed; check stopped."); return }
-            player.scheduleBuffer(buffer) { [weak self] in DispatchQueue.main.async {
+            player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in DispatchQueue.main.async {
                 guard let self, self.active, self.generation == ticket else { return }
                 self.finish(self.isBluetoothOutput(expected) ? "Bluetooth cue played. Did you hear it?" : "Bluetooth output changed; check stopped.")
             } }
