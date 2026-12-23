@@ -2,7 +2,7 @@
 
 Run independent coding tasks from a headset and hear only the updates that need attention. See the [scaffolding plan](docs/PLAN.md) for the proposed system and delivery order.
 
-Start with the [private-only Linux trial](docs/SETUP.md#private-only-cloudflare-trial). For phone testing, review [private Android access](docs/ANDROID-PRIVATE.md). The phone uses LiveKit audio and local transcription to control a PostgreSQL job queue. Execution is opt-in. The native Android call path still needs a device build and headset test.
+Start with the [hosted and self-hosted quickstart](docs/QUICKSTART.md). Operators can review [hosted deployment](docs/HOSTED.md) or the [private Linux trial](docs/SETUP.md#private-only-cloudflare-trial). Android builds exist; a real deployment, sign-in, headset and provider test are still needed. Execution is opt-in.
 
 The shared web and Tauri design system is documented in [Fleet theme](packages/theme/README.md).
 

@@ -26,15 +26,23 @@ class MainActivity : Activity() {
     private lateinit var address: TextView
     private val preferences by lazy { getSharedPreferences("fleet", MODE_PRIVATE) }
     private var pendingLink: String? = null
+    private var waitingForGithub = false
     private fun hostedOrigin(): String? {
         val id = resources.getIdentifier("fleet_hosted_origin", "string", packageName)
         return if (id == 0) null else origin(getString(id))
     }
     private fun externalAuthorization(uri: android.net.Uri): Boolean {
         if (uri.scheme != "https" || uri.host != "github.com" || uri.port != -1 || uri.userInfo != null || uri.path != "/login/oauth/authorize") return false
-        try { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
-        catch (_: Exception) { android.widget.Toast.makeText(this, "Open GitHub in your browser to continue.", android.widget.Toast.LENGTH_LONG).show() }
+        try { waitingForGithub = true; startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
+        catch (_: Exception) { waitingForGithub = false; android.widget.Toast.makeText(this, "Open GitHub in your browser to continue.", android.widget.Toast.LENGTH_LONG).show() }
         return true
+    }
+    override fun onResume() {
+        super.onResume()
+        if (waitingForGithub && ::browser.isInitialized) {
+            waitingForGithub = false
+            preferences.getString("origin", null)?.let(::origin)?.let { browser.loadUrl("$it/login.html") }
+        }
     }
     private fun deviceLink(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_VIEW) return null
