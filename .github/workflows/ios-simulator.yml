@@ -1,0 +1,22 @@
+name: iOS headset simulator check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test headset core
+        run: swift test --package-path ios/FleetHeadset
+      - name: Install project generator
+        run: brew install xcodegen
+      - name: Build unsigned simulator app
+        working-directory: ios/FleetHeadset
+        run: |
+          xcodegen generate
+          xcodebuild -project FleetHeadset.xcodeproj -scheme FleetHeadset -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
