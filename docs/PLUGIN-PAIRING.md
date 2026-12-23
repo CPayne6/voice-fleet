@@ -1,6 +1,6 @@
 ﻿# Plugin pairing
 
-This document tracks the planned pairing implementation. No end-to-end pairing behavior is verified yet. The store/controller lifecycle and mocked owner UI have local fixture coverage.
+Pairing has a local end-to-end browser fixture using the real control API, broker, and reference agent. See [Pairing browser acceptance](PAIRING-BROWSER.md) for the repeatable check and owner steps. Actual identity-provider ingress and physical-phone behavior remain unverified.
 
 An agent starts a temporary pairing request. The signed-in Fleet owner enters its code, reviews the agent's self-reported name and session, and explicitly grants read-only access or the elevated follow-up permission. The owner can revoke access. Agent-supplied identity is not independently verified.
 
