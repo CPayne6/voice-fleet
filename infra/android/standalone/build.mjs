@@ -3,8 +3,10 @@ import {existsSync, mkdirSync, readFileSync, readdirSync, mkdtempSync, chmodSync
 import {join, resolve, delimiter} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ownerTrust, ownerTrustXml} from './owner-trust.mjs';
+import {hostedOrigin, appLinkFilter} from './app-links.mjs';
 
 const trust=ownerTrust(process.argv.slice(2));
+const hosted=hostedOrigin(process.env.FLEET_HOSTED_ORIGIN);
 const src=fileURLToPath(new URL('.',import.meta.url));
 const base=resolve(src,'../../../artifacts/phone');
 const work=mkdtempSync(join(base,'build-'));
@@ -55,6 +57,18 @@ if (trust) {
   manifest=join(work,'AndroidManifest.xml');
   writeFileSync(manifest,stockManifest.replace('<application ',
     '<application android:networkSecurityConfig="@xml/fleet_owner_trust" '));
+}
+if (hosted) {
+  const hostedRes=join(work,'hosted-res','values');
+  mkdirSync(hostedRes,{recursive:true});
+  writeFileSync(join(hostedRes,'hosted.xml'),`<resources><string name="fleet_hosted_origin">${hosted}</string></resources>`);
+  run(aapt,['compile','--dir',join(work,'hosted-res'),'-o','hosted.zip']);
+  overlays.push('-R','hosted.zip');
+  const original=readFileSync(manifest,'utf8');
+  const anchor='<activity android:name=".MainActivity" android:exported="true">';
+  if (!original.includes(anchor)) throw Error('Main activity manifest anchor missing');
+  manifest=join(work,'hosted-manifest.xml');
+  writeFileSync(manifest,original.replace(anchor,anchor.replace('android:exported="true"','android:exported="true" android:launchMode="singleTop"') + appLinkFilter(hosted)));
 }
 run(aapt,['link','-I',platform,'--manifest',manifest,'--auto-add-overlay',
   '--java','generated','--extra-packages',packages.join(':'),'-o','resources.apk',...overlays]);
