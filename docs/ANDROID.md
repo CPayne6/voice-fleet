@@ -1,5 +1,11 @@
 # Android phone setup
 
+## Offline headset check
+
+Pair the Bluetooth headset in Android and enable its media audio. Open **Fleet Test** and tap **Check headset** in the first setup dialog or on the app screen. Allow nearby-device access if Android asks. The app checks the Bluetooth output route and plays a short local cue; it does not need a server, sign-in, microphone, recording or network for this check. Set the desired media volume yourself. The status reports whether the cue was sent to the selected Bluetooth route; confirm by listening. If the route changes, the check stops. This media-output test does not prove microphone access, call-audio routing, voice commands or a live Fleet connection.
+
+The side-by-side test build uses package `com.voicefleet.app.headsettest`, label **Fleet Test**, and no hosted App Links. To build it with the standalone tooling, set `FLEET_HEADSET_TEST=1` and leave `FLEET_HOSTED_ORIGIN` unset before running `node infra/android/standalone/build.mjs`. Its output is `artifacts/phone/fleet-headset-test-arm64.apk`. Verify the checksum and signing certificate before installation. It does not replace or remove the normal app.
+
 The standalone phone APK is a debug-signed ARM64 build for Android 9 or newer. Download the **Standalone Android phone** workflow artifact or use `artifacts/phone/voice-fleet-arm64.apk`. Verify its SHA-256 against the matching build output before installing. Builds signed by different keys cannot update each other; uninstalling removes app data. See [native build notes](NATIVE.md) for rebuilding and signing.
 
 1. Enter your deployed Fleet server's trusted HTTPS origin, such as `https://fleet.example.com`, with no path. Sign in through Cloudflare Access; check the domain shown during redirects before entering credentials. The server must already be deployed and reachable. **Server** changes the address, stops the call and clears the app's web session.
