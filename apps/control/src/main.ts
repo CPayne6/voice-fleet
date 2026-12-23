@@ -160,7 +160,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
     @Get()
     account(@Req() req:Request) {
       const subject=verifiedOwners.get(req);
-      return verify && accountEmail && issuer && subject ? { authenticated: true, email: accountEmail, ownerMarker:ownerMarker(issuer,subject), capabilities:{copilot:!!copilot} } : { authenticated: false };
+      return verify && accountEmail && issuer && subject ? { authenticated: true, email: accountEmail, ownerMarker:ownerMarker(issuer,subject), ...(copilot?{capabilities:{copilot:true}}:{}) } : { authenticated: false };
     }
   }
 
