@@ -13,7 +13,9 @@
     "enroll.cjs",
     "session.cjs",
     "state.cjs",
-    "vendor"
+    "vendor",
+    "workspace-edits.cjs",
+    "WORKSPACE-EDITS.md"
   ],
   "dependencies": {
     "qrcode-terminal": "0.12.0"
