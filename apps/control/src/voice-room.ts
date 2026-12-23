@@ -18,6 +18,7 @@ const externalStatus: Record<ExternalSessionState, string> = {
   idle: 'is idle', running: 'is running', waiting: 'is waiting', completed: 'finished',
   failed: 'failed', cancelled: 'was cancelled',
 };
+export const hostedSessionGuidance = 'Choose an exact session. Say tell session, its name, on paired, to, then your instruction.';
 export async function queueAcknowledgement(job: Job, embedded: boolean, runners: () => Promise<unknown[]>): Promise<string> {
   const online = embedded || (await runners().catch(() => [])).length > 0;
   return 'Task '+job.taskNumber+' queued'+(job.project ? ' for '+job.project : '')+'.'+(online ? '' : ' No runner is reporting in yet.');
@@ -188,6 +189,17 @@ export class VoiceRoom {
     };
   }
 
+  private sessionVoiceControls(): Pick<ControlTransport,'projects'|'ambiguousProject'|'listSessions'|'sessionStatus'|'steerSession'|'steer'> {
+    return {
+      projects: async () => this.hostedOnly ? this.listExternalSessions('paired') : projectSummary(),
+      ...(this.hostedOnly ? {ambiguousProject: () => hostedSessionGuidance} : {}),
+      listSessions: () => this.hostedOnly ? this.listExternalSessions('paired') : this.listNamedSessions(),
+      sessionStatus: selector => this.hostedOnly ? Promise.resolve('Choose an exact session. Say check session and its name on paired.') : this.checkNamedSession(selector),
+      steerSession: (id, selector, message) => this.hostedOnly ? Promise.resolve(hostedSessionGuidance) : this.steerNamedSession(id, selector, message),
+      steer: (id, message, task, project) => this.hostedOnly ? Promise.resolve(hostedSessionGuidance) : steerVoice(this.jobs, this.notify, id, message, task, project),
+    };
+  }
+
   private async externalConnector(key: string): Promise<SessionConnector | undefined> {
     if (normalizeSessionName(key) !== key) return undefined;
     const configured = this.connectors.get(key);
@@ -305,16 +317,14 @@ export class VoiceRoom {
           this.updates.mode = mode === 'batch' ? 'digest' : 'live';
           return this.updates.mode === 'digest' ? 'Digest mode.' : 'Live mode.';
         },
-        projects: async () => this.hostedOnly ? 'Projects are unavailable.' : projectSummary(),
+        ...this.sessionVoiceControls(),
         ...this.connectorVoiceControls(),
         prepareCopilotTask: (identity,repo,branch,goal) => this.authorized(identity)&&this.copilotControls ? this.copilotControls.prepare(identity,repo,branch,goal) : Promise.resolve('Copilot task preparation is unavailable.'),
         confirmCopilotTask: identity => this.authorized(identity)&&this.copilotControls ? this.copilotControls.confirm(identity,()=>this.authorized(identity)) : Promise.resolve('Copilot task confirmation is unavailable.'),
         ...this.pluginVoiceControls(),
         createSession: (id, name, goal, project) => this.startNamedSession(id, name, goal, project),
-        listSessions: () => this.listNamedSessions(),
-        sessionStatus: selector => this.checkNamedSession(selector),
-        steerSession: (id, selector, message) => this.steerNamedSession(id, selector, message),
         queue: async (id, goal, project) => {
+          if(this.hostedOnly) return hostedSessionGuidance;
           if (project !== undefined && !allowedProject(project)) return 'Unknown project. No task queued.';
           if (!goal.trim() || goal.length > 2000) throw Error('Invalid task');
           const job = await this.jobs.create(id, goal.trim(), project);
@@ -327,7 +337,6 @@ export class VoiceRoom {
           }
           return queueAcknowledgement(job, this.embedded, () => this.jobs.runners());
         },
-        steer: (id, message, task, project) => steerVoice(this.jobs, this.notify, id, message, task, project),
       }, identity=>this.authorized(identity));
       if (!this.initialized) {
         const initial = await this.jobs.list();

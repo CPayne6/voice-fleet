@@ -7,6 +7,7 @@ import { HostedEvents } from './hosted-events';
 import { HostedVoices } from './hosted-voice';
 import {CopilotService} from './copilot-service';
 import {createHostedCopilotRouter} from './copilot-router';
+import {HostedInstructions} from './hosted-instructions';
 type Verify=(token:string)=>Promise<HostedOwner>;
 function route(action:(req:Request,res:Response)=>Promise<void>) {
   return (req:Request,res:Response,next:NextFunction)=>{ void action(req,res).catch(next); };
@@ -35,8 +36,27 @@ export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:s
   owner.get('/api/devices',route(async(_req,res)=>{res.json({bindings:await store.list(res.locals.owner)});}));
   owner.post('/api/devices/:id/revoke',route(async(req,res)=>{await store.revokeDevice(res.locals.owner,String(req.params.id));notify?.(res.locals.owner);res.sendStatus(204);}));
   owner.post('/api/devices/:id/bindings/:binding/revoke',route(async(req,res)=>{await store.revoke(res.locals.owner,String(req.params.id),String(req.params.binding));notify?.(res.locals.owner);res.sendStatus(204);}));
+  if(brokers) {
+    const instructions=new HostedInstructions(store,brokers);
+    owner.get('/api/devices/:id/bindings/:binding/status',route(async(req,res)=>{
+      if(!exact(req.query,['sessionId','generation'])) {res.sendStatus(400);return;}
+      res.json(await instructions.status(res.locals.owner,String(req.params.id),String(req.params.binding),req.query as any));
+    }));
+    owner.post('/api/devices/:id/bindings/:binding/instructions',route(async(req,res)=>{
+      if(!exact(req.body,['sessionId','generation','instruction','requestId'])) {res.sendStatus(400);return;}
+      res.json(await instructions.send(res.locals.owner,String(req.params.id),String(req.params.binding),req.body as any));
+    }));
+  }
   device.post('/api/devices/start',route(async(req,res)=>{if(!exact(req.body,['proof','bindings'])) {res.sendStatus(400);return;}res.status(201).json(await store.start(req.body as {proof:string;bindings:HostedDescriptor[]}));}));
   for (const operation of ['poll','claim'] as const) device.post('/api/devices/:id/'+operation,route(async(req,res)=>{const match=/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization')??'');if(!match) {res.sendStatus(401);return;}const id=String(req.params.id);const result=await store[operation](id,match[1]);if(operation==='claim'){const owner=await store.claimedOwner(id,match[1]);if(owner)notify?.(owner);}res.json(result);}));
+  device.post('/api/devices/:id/bindings/:binding/authorize',route(async(req,res)=>{
+    const match=/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization')??'');
+    if(!match) {res.sendStatus(401);return;}
+    if(!exact(req.body,['sessionId','generation'])) {res.sendStatus(400);return;}
+    const current=await store.authorize(String(req.params.id),String(req.params.binding),match[1],req.body.sessionId,req.body.generation);
+    if(!current) {res.sendStatus(401);return;}
+    res.json({sessionId:current.sessionId,generation:current.generation,grant:current.grant});
+  }));
   if (brokers) for (const operation of ['poll-operations','result'] as const) device.post('/api/devices/:id/bindings/:binding/'+operation,route(async(req,res)=>{
     const match=/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization')??'');
     if(!match) {res.sendStatus(401);return;}
@@ -52,6 +72,6 @@ export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:s
     if(!exact(req.body,['sessionId','generation','id','kind','occurredAt'])){res.sendStatus(400);return;}
     try {const result=await events.record(String(req.params.id),String(req.params.binding),match[1],req.body as any);if(result.inserted)notify?.(result.owner);res.json({ok:true});}catch{res.sendStatus(401);}
   }));
-  for (const app of [owner,device]) app.use((error:unknown,_req:Request,res:Response,_next:NextFunction)=>{const code=error instanceof HttpException ? error.getStatus() : 400;if(code===429)res.setHeader('Retry-After','60');res.status(code>=400&&code<500?code:400).json({error:'Request unavailable'});});
+  for (const app of [owner,device]) app.use((error:unknown,_req:Request,res:Response,_next:NextFunction)=>{const code=error instanceof HttpException ? error.getStatus() : 400;if(code===429)res.setHeader('Retry-After','60');res.status(code>=400&&code<600?code:400).json({error:'Request unavailable'});});
   return {owner,device};
 }

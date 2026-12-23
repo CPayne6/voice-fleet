@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { parseCommand, taskStatus, type SessionSelector } from '@fleet/core';
 
 export interface ControlTransport {
+  ambiguousProject?(): string;
   prepareCopilotTask?(identity:string,repo:string,branch:string,goal:string):Promise<string>;
   confirmCopilotTask?(identity:string):Promise<string>;
   status(task?: number): Promise<string>;
@@ -39,7 +40,7 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
       await interrupt();
       return null;
     }
-    if (command.kind === 'ambiguous-project') return 'Choose a task number or say tell project and its name.';
+    if (command.kind === 'ambiguous-project') return control.ambiguousProject ? control.ambiguousProject() : 'Choose a task number or say tell project and its name.';
     if (command.kind === 'projects') return control.projects ? await control.projects() : 'Project list unavailable.';
     if (command.kind === 'plugin-list') return control.listPlugins ? await control.listPlugins() : pluginsUnavailable;
     if (command.kind === 'plugin-describe') {

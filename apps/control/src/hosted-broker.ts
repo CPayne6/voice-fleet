@@ -6,7 +6,7 @@ import { SessionConnectorError } from '@fleet/core/dist/session-connector';
 /** Each broker has exactly one verified issuer/subject, including its pending operations. */
 export class HostedBrokers {
   private readonly brokers=new Map<string,PairedBroker>();
-  constructor(private readonly devices:HostedDevices) {}
+  constructor(private readonly devices:HostedDevices,private readonly timeoutMs=10000) {}
   broker(owner:HostedOwner):PairedBroker {
     const key=JSON.stringify([owner.issuer,owner.subject]);
     const current=this.brokers.get(key); if(current) return current;
@@ -18,7 +18,7 @@ export class HostedBrokers {
         return binding && binding.owner.issuer===owner.issuer && binding.owner.subject===owner.subject ? binding : null;
       },
     } as unknown as Pick<PairingStore,'list'|'authorize'>;
-    const broker=new PairedBroker(store);this.brokers.set(key,broker);return broker;
+    const broker=new PairedBroker(store,this.timeoutMs);this.brokers.set(key,broker);return broker;
   }
   namespace(owner:HostedOwner) {
     const store={list:async()=>this.devices.list(owner)} as unknown as Pick<PairingStore,'list'>;
