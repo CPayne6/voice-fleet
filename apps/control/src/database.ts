@@ -137,6 +137,19 @@ const migrations = [`
     issuer text NOT NULL, subject text NOT NULL, window_start timestamptz NOT NULL, attempts integer NOT NULL,
     PRIMARY KEY (issuer,subject)
   );
+`, `
+  CREATE TABLE identity.paired_events (
+    sequence bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    pairing_id uuid NOT NULL REFERENCES identity.pairings(id), event_id text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('started','progress','completed','failed','blocked')),
+    occurred_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+    delivered_at timestamptz, UNIQUE(pairing_id,event_id)
+  );
+  CREATE INDEX paired_events_pending ON identity.paired_events(sequence) WHERE delivered_at IS NULL;
+  CREATE TABLE identity.paired_event_limits (
+    pairing_id uuid PRIMARY KEY REFERENCES identity.pairings(id),
+    window_start timestamptz NOT NULL, attempts integer NOT NULL
+  );
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */

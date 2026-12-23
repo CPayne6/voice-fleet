@@ -97,4 +97,16 @@ export const pairingAttempts = identity.table('pairing_attempts', {
   issuer: text('issuer').notNull(), subject: text('subject').notNull(),
   windowStart: timestamp('window_start',{withTimezone:true}).notNull(), attempts: integer('attempts').notNull(),
 }, table => [primaryKey({columns:[table.issuer,table.subject]})]);
-export const schema = { pairings, pairingAttempts, jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };
+export const pairedEvents = identity.table('paired_events', {
+  sequence: bigint('sequence',{mode:'bigint'}).generatedAlwaysAsIdentity().primaryKey(),
+  pairingId: uuid('pairing_id').notNull().references(()=>pairings.id),
+  eventId: text('event_id').notNull(), kind: text('kind').notNull(),
+  occurredAt: timestamp('occurred_at',{withTimezone:true}).notNull(),
+  createdAt: timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),
+  deliveredAt: timestamp('delivered_at',{withTimezone:true}),
+});
+export const pairedEventLimits = identity.table('paired_event_limits', {
+  pairingId: uuid('pairing_id').primaryKey().references(()=>pairings.id),
+  windowStart: timestamp('window_start',{withTimezone:true}).notNull(), attempts: integer('attempts').notNull(),
+});
+export const schema = { pairedEvents, pairedEventLimits, pairings, pairingAttempts, jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };

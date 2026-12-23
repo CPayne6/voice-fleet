@@ -40,14 +40,25 @@ export async function runNext(store: JobStore, provider: Provider, notify: () =>
     if (fixture && job.project != null) throw Error('Named projects require a coding worker');
     if (!fixture) repo = await workspace(job.id, job.leaseId, job.project);
     session = await open(provider,stop,repo?.bundle,repo?.settings);
-    let detail = await session.turn(job.goal);
+    const turn = async (prompt:string) => {
+      const result=await session!.turn(prompt);
+      if (!fixture) {
+        const parsed=JSON.parse(result) as {events?:unknown};
+        if (parsed.events !== undefined) {
+          if (!Array.isArray(parsed.events)) throw Error('Invalid worker events');
+          if (await store.recordTurnEvents(job.id,job.leaseId,parsed.events)) notify();
+        }
+      }
+      return result;
+    };
+    let detail = await turn(job.goal);
     let through = '0';
     if (fixture) await delay(2500, undefined, {signal:stop});
     while (!stop.aborted) {
       const instructions = await store.instructions(job.id,through);
       for (const instruction of instructions) {
         stop.throwIfAborted();
-        detail = await session.turn(instruction.message);
+        detail = await turn(instruction.message);
         through = instruction.sequence;
       }
       stop.throwIfAborted();

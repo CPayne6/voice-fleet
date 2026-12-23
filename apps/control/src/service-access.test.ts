@@ -22,7 +22,7 @@ test('service Access assertions require exact issuer, audience, identity, type a
 
 test('service identity is restricted to exact agent POST endpoints', () => {
   const id = '8e38b0ea-4311-4c5b-925b-21c5cd509134';
-  for (const path of ['/api/pairing/start', `/api/pairing/${id}/claim`, `/api/paired/${id}/poll`, `/api/paired/${id}/result`]) {
+  for (const path of ['/api/pairing/start', `/api/pairing/${id}/claim`, `/api/paired/${id}/poll`, `/api/paired/${id}/result`, `/api/paired/${id}/events`]) {
     assert.equal(isAgentRoute('POST', path), true);
     assert.equal(isAgentRoute('GET', path), false);
     assert.equal(isAgentRoute('POST', path + '/extra'), false);

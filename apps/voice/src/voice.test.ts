@@ -125,12 +125,12 @@ test('digest packet is authorized and returns the spoken digest to the sender', 
   const control = { async status() { return ''; }, async queue() {}, updates(mode: 'digest'|'live'|'batch'|'snooze') { return `spoken ${mode}`; } };
   const payload = new TextEncoder().encode('digest');
   const authorized = (id: string) => id === 'phone-owner';
-  const result = dataUpdate(payload, 'phone-owner', authorized, control);
+  const result = await dataUpdate(payload, 'phone-owner', authorized, control);
   const spoken = await handleTranscript(new TextEncoder().encode(JSON.stringify({type:'transcript',text:'what finished'})), control);
   assert.deepEqual(result, { identity: 'phone-owner', text: spoken });
-  assert.equal(dataUpdate(payload, 'phone-other', authorized, control), null);
-  assert.equal(dataUpdate(payload, 'agent', () => true, control), null);
-  assert.equal(dataUpdate(new TextEncoder().encode('digests'), 'phone-owner', authorized, control), null);
+  assert.equal(await dataUpdate(payload, 'phone-other', authorized, control), null);
+  assert.equal(await dataUpdate(payload, 'agent', () => true, control), null);
+  assert.equal(await dataUpdate(new TextEncoder().encode('digests'), 'phone-owner', authorized, control), null);
 });
 
 test('local readiness coalesces probes, permits fixture mode, and fails closed', async () => {

@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { invocation } from './provider';
+import { invocation, pairedInvocation, providerSessionId } from './provider';
+import { projectProviderEvents } from '@fleet/agent-sdk';
 
 export type Provider = 'claude' | 'codex' | 'fixture';
 const LIMIT = 1024 * 1024;
@@ -89,6 +90,7 @@ export async function openSession(provider: Provider, signal: AbortSignal): Prom
   let closed = false;
   let busy = false;
   let turns = 0;
+  let providerId: string | undefined;
   let dir: string | undefined;
   let name: string | undefined;
   let closing: Promise<void> | undefined;
@@ -141,9 +143,13 @@ export async function openSession(provider: Provider, signal: AbortSignal): Prom
           if (await readFile(path, 'utf8') !== 'fleet fixture\n' || closed || signal.aborted) throw new Error('Fixture failed');
           return turns++ === 0 ? 'Fixture passed' : 'Follow-up verified in same workspace';
         }
-        const {args,env:settings} = invocation(provider,turns>0);
+        const {args,env:settings} = providerId ? pairedInvocation(provider,providerId) : invocation(provider,false);
         const env = Object.entries(settings).flatMap(([key,value])=>['-e',key+'='+value]);
-        const result = parseResult(provider, await command(['exec', '-i', '-w', '/workspace/project', ...env, name!, ...args], prompt, signal, 120000));
+        const stream = await command(['exec', '-i', '-w', '/workspace/project', ...env, name!, ...args], prompt, signal, 120000);
+        const observedId = providerSessionId(provider,stream);
+        if (providerId && observedId !== providerId) throw Error('Provider session identity changed');
+        providerId = observedId;
+        const result = parseResult(provider,stream);
         const git = (args: string[]) => command(['exec','-w','/workspace/project',name!,'git',...args], '',signal,30000);
         let check: 'passed'|'failed'|'skipped' = 'skipped';
         if (process.env.FLEET_CHECK_JSON) {
@@ -157,7 +163,7 @@ export async function openSession(provider: Provider, signal: AbortSignal): Prom
         await git(['add','-A','--','.']);
         const patch = await git(['diff','--cached','--binary','--no-ext-diff','--no-renames','--no-textconv','refs/remotes/origin/HEAD','--']);
         turns++;
-        return JSON.stringify({ result, patch, check });
+        return JSON.stringify({ result, patch, check, events: projectProviderEvents(provider,stream) });
       } catch (error) { await close(); throw error; }
       finally { busy = false; }
     },

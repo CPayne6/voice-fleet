@@ -37,6 +37,11 @@
 !packages/theme/
 !packages/theme/package.json
 !packages/theme/theme.css
+!packages/agent-sdk/
+!packages/agent-sdk/package.json
+!packages/agent-sdk/index.cjs
+!packages/agent-sdk/index.d.ts
+!packages/agent-sdk/bin.cjs
 **/node_modules
 **/dist
 **/*.tsbuildinfo

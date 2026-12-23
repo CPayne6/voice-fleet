@@ -3,11 +3,11 @@ import { WakeGate } from '@fleet/core';
 import { ManualTurn, transcribe } from './audio';
 import { handleTranscript, localControl, type ControlTransport } from './commands';
 
-export function dataUpdate(payload: Uint8Array, identity: string | undefined, authorized: (identity: string) => boolean, control: ControlTransport): { identity: string; text: string } | null {
+export async function dataUpdate(payload: Uint8Array, identity: string | undefined, authorized: (identity: string) => boolean, control: ControlTransport): Promise<{ identity: string; text: string } | null> {
   if (!identity?.startsWith('phone-') || !authorized(identity) || payload.byteLength !== 6 || !control.updates) return null;
   const action = new TextDecoder().decode(payload);
   if (action !== 'snooze' && action !== 'digest') return null;
-  return { identity, text: control.updates(action) };
+  return { identity, text: await control.updates(action) };
 }
 // Share a short-lived synthetic probe across repeated ready packets. It never
 // contains microphone audio and uses the same loopback inference endpoint.
@@ -88,11 +88,13 @@ export async function joinVoice(url: string, token: string, control: ControlTran
       }
       return;
     }
-    const update = dataUpdate(payload, participant.identity, authorized, control);
-    if (update) {
-      void room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text:update.text})),
-        {reliable:true,destination_identities:[update.identity]}).catch(()=>{});
-    }
+    const identity = participant.identity;
+    void dataUpdate(payload, identity, authorized, control).then(async update => {
+      if (update) await replyIfCurrent(identity, () => room.remoteParticipants.get(identity) === participant, authorized, async () => {
+        await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text:update.text})),
+          {reliable:true,destination_identities:[identity]});
+      });
+    }).catch(()=>{});
   });
   if (process.env.FLEET_LOCAL_STT === '1') {
     room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
