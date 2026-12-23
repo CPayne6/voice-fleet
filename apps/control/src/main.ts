@@ -12,6 +12,9 @@ import { createAccessVerifier } from './access';
 import { JobStore } from './jobs';
 import { ApprovalStore } from './approvals';
 import { loadConnectors } from './connectors';
+import { LinkedPlugins, loadPlugins } from './plugins';
+import { PluginLinks } from './plugin-links';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { securityHeaders } from './security-headers';
 import { allowedProject } from './projects';
 import { VoiceRoom } from './voice-room';
@@ -84,9 +87,26 @@ async function listenForWorkerChanges(app: NestExpressApplication, io: ReturnTyp
   app.getHttpServer().once('close', () => { void listener.close(); });
 }
 export async function createApp(store?: JobStore, verify?: (token: string) => Promise<string>, mode: Mode = 'disabled',
-  approvals?: ApprovalStore, beforeStatic?: RequestHandler) {
+  approvals?: ApprovalStore, beforeStatic?: RequestHandler, pluginDb: ConstructorParameters<typeof PluginLinks>[0] | undefined = pool) {
   if (!store && mode !== 'disabled') throw Error('Workers require a database');
   const connectors = loadConnectors();
+  const catalog = loadPlugins();
+  const owner = process.env.FLEET_PLUGIN_OWNER_SUB;
+  const accountEmail = process.env.CF_ACCESS_OWNER;
+  const team = process.env.CF_ACCESS_TEAM;
+  let plugins: LinkedPlugins | undefined;
+  if (catalog.names().length) {
+    if (!verify || !team || !owner?.trim() || !store || !pluginDb) {
+      throw Error('Voice plugins require an authenticated owner and database');
+    }
+    plugins = new LinkedPlugins(catalog, new PluginLinks(pluginDb, 'https://'+team+'.cloudflareaccess.com', owner));
+  }
+  // Fleet has one room per installation. Only its pinned owner may enter when plugins are configured.
+  const verifyOwner = verify && (async (token: string) => {
+    const subject = await verify(token);
+    if (plugins && subject !== owner) throw new ForbiddenException();
+    return subject;
+  });
   let stop: (() => Promise<void>) | undefined;
   let voice: VoiceRoom | undefined;
   @Controller('api/worker')
@@ -101,6 +121,14 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   function jobs() {
     if (!store) throw new ServiceUnavailableException('Configure PostgreSQL to enable jobs');
     return store;
+  }
+
+  @Controller('api/account')
+  class AccountController {
+    @Get()
+    account() {
+      return verify && accountEmail ? { authenticated: true, email: accountEmail } : { authenticated: false };
+    }
   }
 
   @Controller('api/jobs')
@@ -163,6 +191,22 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
       return item;
     }
   }
+  @Controller('api/plugins')
+  class PluginController {
+    @Get()
+    async list() { return { plugins: plugins ? await plugins.catalog() : [] }; }
+
+    @Post(':name/:operation')
+    async change(@Param('name') name: string, @Param('operation') operation: string, @Body() body: unknown) {
+      if (!plugins || (operation !== 'link' && operation !== 'unlink')) throw new NotFoundException();
+      if (!body || typeof body !== 'object' || Object.keys(body).length !== 1 || !Object.hasOwn(body, 'binding')) {
+        throw new BadRequestException();
+      }
+      const linked = operation === 'link';
+      if (!await plugins.setLinked(name, (body as { binding: unknown }).binding, linked)) throw new ConflictException();
+      return { linked };
+    }
+  }
   @Controller('api/voice')
   class VoiceController {
     @Post('token')
@@ -181,14 +225,14 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
     }
     async onModuleDestroy() { await voice?.close(); }
   }
-  @Module({ controllers: [DemoController, JobsController, WorkerController, ApprovalsController, VoiceController] })
+  @Module({ controllers: [DemoController, AccountController, JobsController, WorkerController, ApprovalsController, PluginController, VoiceController] })
   class FleetModule {}
   const app = await NestFactory.create<NestExpressApplication>(FleetModule);
   app.use(securityHeaders());
-  const io = attachLive(app.getHttpServer(), verify);
+  const io = attachLive(app.getHttpServer(), verifyOwner);
   if (store) {
     const notify = () => io.emit('jobs:changed');
-    voice = new VoiceRoom(store, notify, mode !== 'disabled', approvals, connectors);
+    voice = new VoiceRoom(store, notify, mode !== 'disabled', approvals, connectors, plugins);
     const quit = supervise(store, mode, notify);
     let pendingExpiry: Promise<void> | undefined;
     const expireApprovals = () => {
@@ -210,13 +254,16 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
     }
     next();
   });
-  if (verify) {
+  if (verifyOwner) {
     app.use(async (req: Request, res: Response, next: NextFunction) => {
       if (req.method === 'GET' && req.path === '/health') return next();
       const token = req.get('Cf-Access-Jwt-Assertion');
       if (!token) return res.status(401).send('Unauthorized');
-      try { await verify(token); }
-      catch { return res.status(401).send('Unauthorized'); }
+      try { await verifyOwner(token); }
+      catch (error) {
+        if (error instanceof ForbiddenException) return res.status(403).send('Forbidden');
+        return res.status(401).send('Unauthorized');
+      }
       next();
     });
   }

@@ -10,6 +10,68 @@ import { ApprovalStore } from './approvals';
 const voiceSocket = 'wss://voice.example.invalid:8443';
 const voiceHttps = 'https://voice.example.invalid:8443';
 
+async function checkAccountPortal(browser: Browser, origin: string) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  page.setDefaultTimeout(8000);
+  let authenticated = true;
+  let linked = false;
+  const writes: string[] = [];
+  const binding = 'fixture-binding';
+  try {
+    await page.route(url => url.origin !== origin || url.pathname === '/cdn-cgi/access/logout', route => route.abort());
+    await page.route('**/api/account', route => route.fulfill({
+      json: authenticated ? { authenticated: true, email: 'owner@example.invalid' } : { authenticated: false },
+    }));
+    await page.route('**/api/plugins', route => route.fulfill({ json: { plugins: authenticated ? [{
+      name: 'work', actions: [{ name: 'status', targets: ['atlas'] }], binding, linked,
+    }] : [] } }));
+    await page.route('**/api/plugins/work/*', route => {
+      const request = route.request();
+      const operation = new URL(request.url()).pathname.split('/').at(-1);
+      if (!authenticated || request.method() !== 'POST' || request.postDataJSON()?.binding !== binding ||
+          (operation !== 'link' && operation !== 'unlink')) return route.abort();
+      linked = operation === 'link';
+      writes.push(operation);
+      return route.fulfill({ json: { linked } });
+    });
+    await page.goto(origin + '/login.html?return=https://unlisted.example.invalid/');
+    await page.getByText('owner@example.invalid', { exact: true }).waitFor();
+    const signOut = await page.getByRole('link', { name: 'Sign out', exact: true }).getAttribute('href');
+    if (signOut !== '/cdn-cgi/access/logout') throw Error('Unexpected logout target');
+    const continueLink = page.getByRole('link', { name: 'Continue to Fleet' });
+    if (await continueLink.getAttribute('href') !== '/') throw Error('Continue target must be the Fleet dashboard');
+    if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error('Account portal overflows on mobile');
+    await continueLink.click();
+    await page.waitForURL(origin + '/');
+    const account = page.getByRole('link', { name: 'Account', exact: true });
+    if (await account.getAttribute('href') !== '/login.html') throw Error('Missing dashboard account link');
+    await page.getByText('More tools', { exact: true }).click();
+    const apps = page.getByRole('region', { name: 'Connected apps' });
+    await apps.getByText('atlas', { exact: true }).waitFor();
+    if (writes.length || await apps.getByText(binding, { exact: true }).count()) throw Error('App links mutated or exposed the binding before activation');
+    await apps.getByRole('button', { name: 'Connect work' }).click();
+    await apps.getByText('Connected', { exact: true }).waitFor();
+    await apps.getByRole('button', { name: 'Disconnect work' }).click();
+    await apps.getByText('Disconnected', { exact: true }).waitFor();
+    if (writes.join(',') !== 'link,unlink') throw Error('Expected one link and one unlink');
+    if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error('Connected apps overflows on mobile');
+
+    authenticated = false;
+    await page.goto(origin + '/login.html');
+    await page.getByText('No verified owner session is available.').waitFor();
+    if (await page.getByRole('link').count()) throw Error('Signed-out portal rendered an account action');
+    await Promise.all([
+      page.waitForResponse(origin + '/api/account'),
+      page.waitForResponse(origin + '/api/plugins'),
+      page.goto(origin),
+    ]);
+    await page.getByRole('heading', { name: 'Agents' }).waitFor();
+    await page.getByText('More tools', { exact: true }).click();
+    if (await account.count() || await apps.count()) throw Error('Signed-out dashboard rendered account controls');
+    console.log('PASS: Mobile account portal and explicit app linking through mocked owner routes');
+  } finally { await page.close(); }
+}
+
 async function checkVoicePolicy(browser: Browser, origin: string) {
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
@@ -83,6 +145,7 @@ async function check() {
     const browser = await chromium.launch({channel:'chrome', headless:true});
     try {
       const url = await app.getUrl();
+      await checkAccountPortal(browser, url);
       await checkVoicePolicy(browser, url);
       const first = await browser.newPage({viewport:{width:1280,height:900}});
       const second = await browser.newPage({viewport:{width:390,height:844}});

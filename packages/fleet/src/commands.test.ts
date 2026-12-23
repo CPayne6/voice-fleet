@@ -2,6 +2,62 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCommand, WakeGate } from './commands';
 
+test('recognizes explicit plugin phrases and normalizes each spoken slug', () => {
+  assert.deepEqual(parseCommand(' List Plugins! '), { kind: 'plugin-list' });
+  assert.deepEqual(parseCommand('List plug-ins.'), { kind: 'plugin-list' });
+  assert.deepEqual(parseCommand('Describe plug-in work'), { kind: 'plugin-describe', plugin: 'work' });
+  assert.deepEqual(parseCommand('Describe Plugin WORK-Bench.'), { kind: 'plugin-describe', plugin: 'work-bench' });
+  assert.deepEqual(parseCommand('Ask WORK for STATUS of ATLAS-2?'), {
+    kind: 'plugin-query', plugin: 'work', action: 'status', target: 'atlas-2',
+  });
+  const max = 'a'.repeat(32);
+  assert.deepEqual(parseCommand(`ask ${max} for ${max} of ${max}`), {
+    kind: 'plugin-query', plugin: max, action: max, target: max,
+  });
+  assert.deepEqual(parseCommand('queue job update the plugin list'), { kind: 'queue', goal: 'update the plugin list' });
+});
+
+test('connected app discovery requires a complete list or single-name description', () => {
+  assert.deepEqual(parseCommand('List connected apps'), { kind: 'plugin-list' });
+  assert.deepEqual(parseCommand('Describe app work.'), { kind: 'plugin-describe', plugin: 'work' });
+  assert.deepEqual(parseCommand('Describe app HOME-2'), { kind: 'plugin-describe', plugin: 'home-2' });
+  for (const input of ['list apps', 'list connected apps and check status', 'describe app',
+    'describe app work and queue job fix it', 'describe app work lab', 'describe app work-']) {
+    assert.deepEqual(parseCommand(input), { kind: 'unknown' }, input);
+  }
+});
+
+test('rejects malformed or qualified plugin commands as a whole', () => {
+  const oversized = 'a'.repeat(33);
+  for (const input of [
+    'list plugins and check status',
+    'list plug-ins and check status',
+    'list pluggins',
+    'describe plug-in work and queue job fix it',
+    'describe plug in work',
+    'describe plug--in work',
+    'describe pludgeon work',
+    'describe plugin work-bench and queue job fix it',
+    'describe plugin work lab',
+    `describe plugin ${oversized}`,
+    'ask work for status',
+    'ask work lab for status of atlas',
+    'ask work for read status of atlas',
+    'ask work for status of atlas on cloud',
+    'ask work for status of atlas; queue job fix it',
+    'ask work for status of atlas and lab',
+    'ask work for status of atlas-',
+    'ask -work for status of atlas',
+    'ask work for 1status of atlas',
+    'ask work for status of atlas_2',
+    `ask ${oversized} for status of atlas`,
+    `ask work for ${oversized} of atlas`,
+    `ask work for status of ${oversized}`,
+  ]) {
+    assert.deepEqual(parseCommand(input), { kind: 'unknown' }, input);
+  }
+});
+
 test('spoken task numbers stay explicit and ambiguous targets are rejected',()=>{
   assert.deepEqual(parseCommand('Tell task two, check login.'),{kind:'steer',task:2,message:'check login.'});
   assert.equal(parseCommand('tell task 0 change it').kind,'unknown');

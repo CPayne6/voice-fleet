@@ -30,7 +30,7 @@ jobs:
       - run: node --test infra/host/install.test.cjs infra/host/preflight.test.cjs infra/host/update.test.cjs
       - run: pnpm test:browser
       - run: pnpm test:voice
-      - run: node --test examples/http-adapter/adapter.test.cjs tools/demo-sessions.test.cjs tools/demo-usb.test.cjs
+      - run: node --test examples/http-adapter/adapter.test.cjs examples/voice-plugin/server.test.cjs tools/demo-sessions.test.cjs tools/demo-usb.test.cjs
       - name: Run offline provider fixtures in disposable containers
         run: |
           docker build -t fleet-check:ci infra/check-worker
@@ -69,7 +69,7 @@ jobs:
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:3210/api/voice/token)
           case "$status" in 401|403) ;; *) echo "Unexpected voice endpoint response ($status)"; exit 1 ;; esac
           curl --fail --silent --show-error http://127.0.0.1:3210/health > /dev/null
-          for path in / /demo /api/jobs /api/approvals; do
+          for path in / /login.html /demo /api/account /api/plugins /api/jobs /api/approvals; do
             status=$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:3210$path")
             if [ "$status" != 401 ] && [ "$status" != 403 ]; then
               echo "Expected 401 or 403 for $path, got $status"

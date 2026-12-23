@@ -115,6 +115,14 @@ const migrations = [`
   $account$;
   CREATE TRIGGER sessions_account_saved AFTER INSERT OR DELETE ON operations.sessions
     FOR EACH ROW EXECUTE FUNCTION operations.account_saved_session();
+`, `
+  CREATE TABLE identity.plugin_links (
+    issuer text COLLATE "C" NOT NULL CHECK (btrim(issuer) <> ''),
+    subject text COLLATE "C" NOT NULL CHECK (btrim(subject) <> ''),
+    name varchar(32) COLLATE "C" NOT NULL CHECK (name ~ '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'),
+    binding text COLLATE "C" NOT NULL CHECK (binding ~ '^[0-9a-f]{64}$'),
+    PRIMARY KEY (issuer, subject, name)
+  );
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */

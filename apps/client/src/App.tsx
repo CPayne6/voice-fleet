@@ -3,6 +3,8 @@ import { io } from 'socket.io-client'
 import { VoiceControls } from './VoiceControls'
 import { RoomCall } from './RoomCall'
 import { ApprovalPanel } from './ApprovalPanel'
+import { ConnectedApps } from './ConnectedApps'
+import { useAccount } from './account'
 
 type Provider = 'fixture' | 'claude' | 'codex'
 type Job = {
@@ -25,6 +27,7 @@ const finalStatuses = new Set(['completed', 'failed', 'cancelled', 'blocked'])
 const activePriority: Record<string, number> = { waiting: 0, running: 1, verifying: 1, publishing: 1, queued: 2 }
 
 export default function App() {
+  const account = useAccount()
   const [jobs, setJobs] = useState<Job[]>([])
   const [approvals, setApprovals] = useState<Approval[]>([])
   const [selected, setSelected] = useState<string | null>(null)
@@ -171,6 +174,7 @@ export default function App() {
       <div className="header-inner">
         <a className="brand" href="/"><span className="brand-mark" aria-hidden="true"><i/><i/><i/></span>Voice Fleet</a>
         <span className={`connection ${connection}`} role="status"><i />{connection === 'online' ? 'Live' : connection === 'offline' ? 'Reconnecting' : 'Connecting'}</span>
+        {account.state === 'authenticated' && <a className="account-nav" href="/login.html">Account</a>}
         <RoomCall />
       </div>
     </header>
@@ -222,6 +226,7 @@ export default function App() {
             }}>Test approval</button>}
           </div>
           {workerError && <p className="alert" role="alert">Worker status unavailable: {workerError} <button className="text-button" onClick={refreshWorker}>Retry</button></p>}
+          <ConnectedApps />
           <VoiceControls jobs={jobs} ready={!loading} steer={async (id, message) => {
             await request(`/api/jobs/${encodeURIComponent(id)}/instructions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId: crypto.randomUUID(), message }) })
           }} queue={async text => {

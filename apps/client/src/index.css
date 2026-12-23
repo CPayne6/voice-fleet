@@ -98,6 +98,27 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 76px }
 .tools-content { margin-top: 6px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; color: var(--text) }
 .tools-row { padding: 11px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
 .tools-row input { flex: 1; min-width: 135px }
+.connected-apps { border-top: 1px solid var(--line); padding: 12px }
+.connected-apps > h2 { margin-bottom: 6px }
+.connected-app { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 9px 0 }
+.connected-app + .connected-app { border-top: 1px solid var(--line) }
+.connected-app > div { min-width: 0 }
+.connected-app-name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere }
+.connected-app-actions { list-style: none; margin: 5px 0 0; padding: 0; color: var(--soft); font-size: 12px; overflow-wrap: anywhere }
+.connected-app-actions strong { margin-right: 4px }
+.connected-app-feedback { margin: 5px 0; color: var(--soft); font-size: 13px }
+.account-nav { color: var(--soft); font-size: 13px; text-decoration: none; border-radius: 6px; padding: 6px 8px }
+.account-nav:hover { color: var(--text); background: var(--raised) }
+.account-page { width: min(440px, calc(100% - 32px)); padding-top: clamp(32px, 10vw, 92px) }
+.account-panel { padding: clamp(18px, 5vw, 28px); background: var(--panel); border: 1px solid var(--line); border-radius: 14px }
+.account-panel h1 { font-size: clamp(28px, 7vw, 36px) }
+.account-summary { color: var(--soft); margin-top: 10px }
+.account-summary strong { color: var(--text) }
+.account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 22px }
+.account-actions a { display: inline-flex; align-items: center; border-radius: 8px; text-decoration: none }
+.account-continue { background: var(--accent); color: #20163d; border-color: transparent }
+.account-continue:hover { background: #d4caff }
+.account-link:hover { background: var(--raised) }
 .alert, .notice { border-radius: 8px; padding: 9px 12px; margin-bottom: 14px; background: #282738; color: #e3daf8 }
 .alert { background: #392a35; color: #ffd0d3 }
 

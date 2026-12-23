@@ -7,6 +7,7 @@ import { allowedProject, projectSummary } from './projects';
 import { Announcements, normalizeSessionName, taskStatus, type SessionSelector } from '@fleet/core';
 import { SessionConnectorError, type ExternalSession, type ExternalSessionState, type SessionConnector } from '@fleet/core/dist/session-connector';
 import type { ControlTransport } from '@fleet/voice/dist/commands';
+import type { LinkedPlugins } from './plugins';
 
 type Room = Awaited<ReturnType<typeof import('@fleet/voice').joinVoice>>;
 type ConnectorVoiceControls = Pick<ControlTransport, 'listConnectorSessions' | 'connectorSessionStatus' | 'steerConnectorSession'>;
@@ -82,7 +83,8 @@ export class VoiceRoom {
 
   constructor(private readonly jobs: JobStore, private readonly notify: () => void, private readonly embedded = false,
     private readonly approvals?: Pick<ApprovalStore,'pending'>,
-    private readonly connectors: ReadonlyMap<string, SessionConnector> = new Map()) {}
+    private readonly connectors: ReadonlyMap<string, SessionConnector> = new Map(),
+    private readonly plugins?: LinkedPlugins) {}
 
   private async approvalPrompt(job: Job, pending?: ReturnType<ApprovalStore['pending']>) {
     const approval = (await (pending ?? this.approvals?.pending()))?.find(item => item.jobId === job.id);
@@ -156,6 +158,24 @@ export class VoiceRoom {
     }
     this.notify();
     return label+' Instruction queued for task '+session.taskNumber+'.';
+  }
+
+  private pluginVoiceControls(): Pick<ControlTransport, 'listPlugins' | 'describePlugin' | 'queryPlugin'> {
+    return {
+      listPlugins: async () => {
+        const names = await this.plugins?.names() ?? [];
+        if (!names.length) return 'No plugins connected.';
+        return 'Plugins: '+names.slice(0, 5).join(', ')+'.'+(names.length > 5 ? ' More plugins are available.' : '');
+      },
+      describePlugin: async name => {
+        try { return await this.plugins?.describe(name) ?? 'Unknown plugin.'; }
+        catch { return 'Unknown plugin.'; }
+      },
+      queryPlugin: async (name, action, target) => {
+        try { return await this.plugins?.query(name, action, target) ?? 'That plugin request is unavailable.'; }
+        catch { return 'That plugin request is unavailable.'; }
+      },
+    };
   }
 
   private connectorVoiceControls(): ConnectorVoiceControls {
@@ -280,6 +300,7 @@ export class VoiceRoom {
         },
         projects: async () => projectSummary(),
         ...this.connectorVoiceControls(),
+        ...this.pluginVoiceControls(),
         createSession: (id, name, goal, project) => this.startNamedSession(id, name, goal, project),
         listSessions: () => this.listNamedSessions(),
         sessionStatus: selector => this.checkNamedSession(selector),

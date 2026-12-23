@@ -11,6 +11,9 @@ export type Command =
   | { kind: 'connector-session-list'; connector: string }
   | { kind: 'connector-session-status'; connector: string; name: string }
   | { kind: 'connector-session-steer'; connector: string; name: string; message: string }
+  | { kind: 'plugin-list' }
+  | { kind: 'plugin-describe'; plugin: string }
+  | { kind: 'plugin-query'; plugin: string; action: string; target: string }
   | { kind: 'digest' | 'snooze' | 'stop' | 'live' | 'batch' | 'projects' | 'ambiguous-project' | 'unknown' };
 
 function spokenNumber(value: string) {
@@ -38,6 +41,24 @@ function sessionSelector(value: string): SessionSelector | null {
   }
   const name = normalizeSessionName(input);
   return name ? { name } : null;
+}
+
+function pluginCommand(input: string): Command | null {
+  if (/^list (?:plug-?ins|connected apps)[.!?]*$/i.test(input)) return { kind: 'plugin-list' };
+  const describe = /^describe (?:plug-?in|app) ([a-z0-9-]+)[.!?]*$/i.exec(input);
+  if (describe) {
+    const plugin = normalizeSessionName(describe[1]);
+    return plugin ? { kind: 'plugin-describe', plugin } : { kind: 'unknown' };
+  }
+  const query = /^ask ([a-z0-9-]+) for ([a-z0-9-]+) of ([a-z0-9-]+)[.!?]*$/i.exec(input);
+  if (query) {
+    const plugin = normalizeSessionName(query[1]);
+    const action = normalizeSessionName(query[2]);
+    const target = normalizeSessionName(query[3]);
+    return plugin && action && target ? { kind: 'plugin-query', plugin, action, target } : { kind: 'unknown' };
+  }
+  if (/^(?:list (?:plug-?ins|connected apps)|describe (?:plug-?in|app)|ask)\b/i.test(input)) return { kind: 'unknown' };
+  return null;
 }
 
 function connectorSessionCommand(input: string): Command | null {
@@ -106,8 +127,8 @@ export function taskStatus(task: number, jobs: ReadonlyArray<{taskNumber:number;
 
 export function parseCommand(text: string): Command {
   const input = text.trim();
-  const session = connectorSessionCommand(input) ?? sessionCommand(input);
-  if (session) return session;
+  const scoped = pluginCommand(input) ?? connectorSessionCommand(input) ?? sessionCommand(input);
+  if (scoped) return scoped;
   const status = /^(?:check (?:the )?(?:status (?:of |on )?)?|status (?:of |on )?|how(?:'s| is) )task (?:number )?([a-z0-9 -]+?)(?: doing)?[.?!]*$/i.exec(input);
   if (status) {
     const task = spokenNumber(status[1].toLowerCase().trim());

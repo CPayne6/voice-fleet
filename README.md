@@ -4,6 +4,10 @@ Run independent coding tasks from a headset and hear only the updates that need 
 
 Start with the [private-only Linux trial](docs/SETUP.md#private-only-cloudflare-trial). For phone testing, review [private Android access](docs/ANDROID-PRIVATE.md). The phone uses LiveKit audio and local transcription to control a PostgreSQL job queue. Execution is opt-in. The native Android call path still needs a device build and headset test.
 
+## Connect other platforms
+
+Open the private account portal at `/login.html`. Under **More tools → Connected apps**, connect the [voice plugins](docs/PLUGINS.md) you want to use. Try “list connected apps”, “describe app work”, then “ask work for status of atlas”. For session lists and permission-controlled follow-ups, see [session connectors](docs/CONNECTORS.md).
+
 ## Try typed session commands
 
 For the [local USB and browser fixture](docs/USB-DEMO.md), run `pnpm demo:usb`.
