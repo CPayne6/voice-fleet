@@ -86,7 +86,7 @@ export class VoiceRoom {
     private readonly approvals?: Pick<ApprovalStore,'pending'>,
     private readonly connectors: ReadonlyMap<string, SessionConnector> = new Map(),
     private readonly plugins?: LinkedPlugins,
-    private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>, private readonly pairedEvents?: PairedEvents) {}
+    private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>, private readonly pairedEvents?: Pick<PairedEvents,'pending'|'markDelivered'|'release'>, private readonly hostedOnly = false) {}
 
   private async approvalPrompt(job: Job, pending?: ReturnType<ApprovalStore['pending']>) {
     const approval = (await (pending ?? this.approvals?.pending()))?.find(item => item.jobId === job.id);
@@ -305,7 +305,7 @@ export class VoiceRoom {
           this.updates.mode = mode === 'batch' ? 'digest' : 'live';
           return this.updates.mode === 'digest' ? 'Digest mode.' : 'Live mode.';
         },
-        projects: async () => projectSummary(),
+        projects: async () => this.hostedOnly ? 'Projects are unavailable.' : projectSummary(),
         ...this.connectorVoiceControls(),
         ...this.pluginVoiceControls(),
         createSession: (id, name, goal, project) => this.startNamedSession(id, name, goal, project),

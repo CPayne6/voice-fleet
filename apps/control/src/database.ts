@@ -172,6 +172,14 @@ const migrations = [`
   CREATE TABLE identity.hosted_throttle (
     bucket text PRIMARY KEY, window_start timestamptz NOT NULL, attempts integer NOT NULL
   );
+`, `
+  CREATE TABLE identity.hosted_events (
+    sequence bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, binding_id uuid NOT NULL REFERENCES identity.hosted_bindings(id),
+    event_id text NOT NULL, kind text NOT NULL CHECK (kind IN ('started','progress','completed','failed','blocked')),
+    occurred_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), delivered_at timestamptz, UNIQUE(binding_id,event_id)
+  );
+  CREATE INDEX hosted_events_pending ON identity.hosted_events(sequence) WHERE delivered_at IS NULL;
+  CREATE TABLE identity.hosted_event_limits (binding_id uuid PRIMARY KEY REFERENCES identity.hosted_bindings(id), window_start timestamptz NOT NULL, attempts integer NOT NULL);
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */

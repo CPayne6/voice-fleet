@@ -42,3 +42,18 @@ test('separate owner and device routes enforce authentication and isolate owners
     assert.equal((await call(b,`/api/devices/${pending.id}/claim`,{},headers)).status,409);
   } finally {await Promise.all([a,b].filter(Boolean).map(server=>new Promise<void>(resolve=>server!.close(()=>resolve()))));await db.close();}
 });
+
+test('fleet-connect enrolls through hosted HTTP with a verified owner',async()=>{
+ const {client,enroll}=require('../../../packages/fleet-connect/enroll.cjs');
+ const db=new PGlite();let server:Server|undefined;
+ try{
+  await migrate(sql=>db.exec(sql));const store=new HostedDevices(db,'https://owner.example.invalid');
+  const apps=createHostedHttp(store,async()=>({issuer:'issuer',subject:'owner'}),'https://owner.example.invalid');
+  server=apps.device.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server!.once('listening',resolve));
+  const local=`http://127.0.0.1:${(server.address() as {port:number}).port}`;
+  const request=client('https://device.example.invalid',(url:URL,options:RequestInit)=>fetch(local+url.pathname,options));
+  let approval:Promise<void>;
+  const result=await enroll({base:'https://device.example.invalid',ownerOrigin:'https://owner.example.invalid',agents:[{provider:'claude',displayName:'atlas'}],request,show:()=>{},qr:()=>{},wait:async()=>approval,onPending:({response}:{response:{id:string;code:string}})=>{approval=(async()=>{const owner={issuer:'issuer',subject:'owner'};await store.preview(owner,response.code);await store.approve(owner,response.id,'read');})();}});
+  assert.equal(result.bindings.length,1);assert.equal(result.bindings[0].displayName,'atlas');assert.equal(result.bindings[0].grant,'read');
+ }finally{if(server)await new Promise<void>(resolve=>server!.close(()=>resolve()));await db.close();}
+});

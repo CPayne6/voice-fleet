@@ -1,0 +1,15 @@
+# Hosted owner and device ingress
+
+The hosted control entrypoint is `node apps/control/dist/hosted-main.js`. It requires a PostgreSQL database (`PGHOST` and standard `PG*` settings), `CF_ACCESS_TEAM`, `CF_ACCESS_AUD`, `FLEET_HOSTED_OWNER_ORIGIN`, and `FLEET_HOSTED_DEVICE_ORIGIN`. The origins must be distinct HTTPS origins without paths. The process listens only on loopback: owner port 3210 and device port 3212 by default, configurable with `FLEET_HOSTED_OWNER_PORT` and `FLEET_HOSTED_DEVICE_PORT`.
+
+Set `FLEET_UI` to the absolute path of the built client directory when running a packaged installation; it must contain `index.html` and `login.html`.
+
+Configure the HTTPS reverse proxy so the owner origin reaches only the owner port and is protected by an interactive Cloudflare Access application whose audience is `CF_ACCESS_AUD`. Allow the intended owners in that Access application; each verified issuer and subject has its own devices, voice room, notifications and socket room. The application verifies the signed Access assertion on every owner request. Forward the assertion and preserve the browser's Origin header. Owner writes require the exact configured owner origin and JSON. Point the device origin only at the device port; it exposes limited enrollment and proof-bound device operations and must not route to the owner port. Configure ingress rate limits and prevent direct access to the loopback ports by untrusted local processes.
+
+The user opens the device-provided owner link, signs in and reviews the finite list of self-reported bindings and requested permission before granting access. Read is the default; follow-up is a separate explicit grant. Device proofs are held by the agent and are never included in the owner link. Revocation is immediate for new requests and checked again before results or notifications are delivered; it cannot recall work already accepted by an external provider.
+
+For voice, configure the existing `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `LIVEKIT_URL`, `LIVEKIT_INTERNAL_URL` and `FLEET_LOCAL_STT=1` settings and the local speech service described in [VOICE-SERVICE.md](VOICE-SERVICE.md). Hosted voice rooms only access that owner's paired sessions; global jobs, projects and plugins are unavailable. Production reverse proxies must support WebSockets on the owner origin. No provider is configured automatically.
+
+Optionally set both `FLEET_CONNECT_ARCHIVE_URL` and `FLEET_CONNECT_ARCHIVE_SHA256` after publishing a verified local-connect archive. The URL must be on the exact device origin without a query or fragment, and the digest must be 64 lowercase hexadecimal characters. Serve the pinned archive directly without redirects. The capability is omitted when not configured; do not put credentials in the archive or URL.
+
+These settings describe a deployment; they do not provision Cloudflare, a database, LiveKit, speech recognition, or provider credentials. Test the ingress and recovery procedures in an isolated environment before admitting owners.

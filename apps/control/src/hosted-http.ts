@@ -3,6 +3,8 @@ import { HttpException } from '@nestjs/common';
 import { HostedDevices, type HostedOwner, type HostedGrant, type HostedDescriptor } from './hosted-devices';
 import { ownerMarker } from './owner-marker';
 import { HostedBrokers } from './hosted-broker';
+import { HostedEvents } from './hosted-events';
+import { HostedVoices } from './hosted-voice';
 type Verify=(token:string)=>Promise<HostedOwner>;
 function route(action:(req:Request,res:Response)=>Promise<void>) {
   return (req:Request,res:Response,next:NextFunction)=>{ void action(req,res).catch(next); };
@@ -11,13 +13,19 @@ function exact(body:unknown,keys:string[]):body is Record<string,any> {
   return !!body && typeof body==='object' && !Array.isArray(body) && Object.keys(body).sort().join(',')===keys.sort().join(',');
 }
 /** Separate ingress applications: only owner routes accept browser assertions. */
-export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:string,brokers?:HostedBrokers):{owner:Application;device:Application} {
+export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:string,brokers?:HostedBrokers,events?:HostedEvents,notify?:(owner:HostedOwner)=>void,voices?:HostedVoices,capability?:{deviceOrigin:string;connectArchive?:{url:string;sha256:string}}):{owner:Application;device:Application} {
   const url=new URL(ownerOrigin); if(url.protocol!=='https:' || url.origin!==ownerOrigin || url.username || url.password) throw Error('Invalid owner origin');
   const owner=express(), device=express();
   for (const app of [owner,device]) { app.disable('x-powered-by'); app.use(express.json({limit:'16kb',strict:true})); app.use((_req,res,next)=>{res.setHeader('Cache-Control','private, no-store');next();}); }
   owner.use((req,res,next)=>{ const token=req.get('Cf-Access-Jwt-Assertion'); if (!token) {res.sendStatus(401);return;} void verify(token).then(value=>{res.locals.owner=value;next();},()=>res.sendStatus(401)); });
   owner.use((req,res,next)=>{if (!['GET','HEAD'].includes(req.method) && (req.get('Origin')!==ownerOrigin || !req.is('application/json'))) {res.sendStatus(403);return;}next();});
   owner.get('/api/account',route(async(_req,res)=>{ const value=res.locals.owner as HostedOwner;res.json({authenticated:true,ownerMarker:ownerMarker(value.issuer,value.subject)}); }));
+  if(capability) owner.get('/api/capabilities',route(async(_req,res)=>{res.json({hosted:{enabled:true,...capability}});}));
+  if(voices) owner.post('/api/voice/token',route(async(req,res)=>{
+    const owner=res.locals.owner as HostedOwner;const token=req.get('Cf-Access-Jwt-Assertion')!;
+    let exp:number;try {const payload=JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString('utf8'));exp=payload.exp*1000;if(!Number.isSafeInteger(exp)||exp<=Date.now())throw Error('expired');}catch {res.sendStatus(401);return;}
+    try {res.json({...await voices.room(owner).issue(exp),ownerMarker:ownerMarker(owner.issuer,owner.subject)});} catch {res.sendStatus(503);}
+  }));
   owner.post('/api/devices/preview',route(async(req,res)=>{if(!exact(req.body,['code'])) {res.sendStatus(400);return;}res.json(await store.preview(res.locals.owner,req.body.code));}));
   owner.post('/api/devices/:id/approve',route(async(req,res)=>{if(!exact(req.body,['grant'])) {res.sendStatus(400);return;}await store.approve(res.locals.owner,String(req.params.id),req.body.grant as HostedGrant);res.sendStatus(204);}));
   owner.get('/api/devices',route(async(_req,res)=>{res.json({bindings:await store.list(res.locals.owner)});}));
@@ -34,6 +42,11 @@ export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:s
       if(operation==='poll-operations') res.json({request:await brokers.poll(String(req.params.id),String(req.params.binding),match[1],req.body.sessionId,req.body.generation)});
       else {await brokers.result(String(req.params.id),String(req.params.binding),match[1],req.body.sessionId,req.body.generation,req.body.requestId,req.body.result);res.json({ok:true});}
     } catch {res.sendStatus(401);}
+  }));
+  if(events) device.post('/api/devices/:id/bindings/:binding/events',route(async(req,res)=>{
+    const match=/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization')??'');if(!match){res.sendStatus(401);return;}
+    if(!exact(req.body,['sessionId','generation','id','kind','occurredAt'])){res.sendStatus(400);return;}
+    try {const result=await events.record(String(req.params.id),String(req.params.binding),match[1],req.body as any);if(result.inserted)notify?.(result.owner);res.json({ok:true});}catch{res.sendStatus(401);}
   }));
   for (const app of [owner,device]) app.use((error:unknown,_req:Request,res:Response,_next:NextFunction)=>{const code=error instanceof HttpException ? error.getStatus() : 400;if(code===429)res.setHeader('Retry-After','60');res.status(code>=400&&code<500?code:400).json({error:'Request unavailable'});});
   return {owner,device};
