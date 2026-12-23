@@ -10,6 +10,9 @@ import { Announcements } from '@fleet/core';
 import { migrate } from './database';
 import { createAccessVerifier } from './access';
 import { ownerMarker } from './owner-marker';
+import { CopilotStore, migrateCopilot } from './copilot-store';
+import { CopilotService } from './copilot-service';
+import { createCopilotController } from './copilot-controller';
 import { createServiceVerifier, isAgentRoute } from './service-access';
 import { PairingStore } from './pairing';
 import { createPairingControllers } from './pairing-controller';
@@ -125,6 +128,17 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
     if ((plugins || pairing) && subject !== owner) throw new ForbiddenException();
     return subject;
   });
+  const copilotValues=[process.env.FLEET_COPILOT_ORIGIN,process.env.FLEET_COPILOT_CLIENT_ID,process.env.FLEET_COPILOT_CLIENT_SECRET,process.env.FLEET_COPILOT_KEY];
+  let copilot:CopilotService|undefined;
+  if(copilotValues.some(Boolean)){
+    const [publicOrigin,clientId,clientSecret,keyText]=copilotValues;
+    if(!publicOrigin||!clientId||!clientSecret||!keyText||!verifyOwner||!issuer||!pluginDb)throw Error('Incomplete hosted Copilot configuration');
+    const parsed=new URL(publicOrigin);if(parsed.protocol!=='https:'||parsed.origin!==publicOrigin||parsed.username||parsed.password)throw Error('Invalid hosted Copilot origin');
+    const key=Buffer.from(keyText,'base64');if(key.length!==32||key.toString('base64')!==keyText)throw Error('Invalid hosted Copilot key');
+    await migrateCopilot(sql=>pluginDb.query(sql));
+    copilot=new CopilotService(new CopilotStore(pluginDb),{clientId,clientSecret,callback:publicOrigin+'/api/copilot/callback'},key);
+  }
+  const CopilotController=copilot&&issuer?createCopilotController(copilot,req=>{const subject=verifiedOwners.get(req);return subject?{issuer,subject}:undefined;}):undefined;
   let stop: (() => Promise<void>) | undefined;
   let voice: VoiceRoom | undefined;
   @Controller('api/worker')
@@ -146,7 +160,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
     @Get()
     account(@Req() req:Request) {
       const subject=verifiedOwners.get(req);
-      return verify && accountEmail && issuer && subject ? { authenticated: true, email: accountEmail, ownerMarker:ownerMarker(issuer,subject) } : { authenticated: false };
+      return verify && accountEmail && issuer && subject ? { authenticated: true, email: accountEmail, ownerMarker:ownerMarker(issuer,subject), ...(copilot?{capabilities:{copilot:true}}:{}) } : { authenticated: false };
     }
   }
 
@@ -269,7 +283,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
       try { await broker.result(id,this.proof(req),body.sessionId,body.generation,body.requestId,body.result); return {ok:true}; } catch { throw new UnauthorizedException(); }
     }
   }
-  @Module({ controllers: [DemoController, AccountController, JobsController, WorkerController, ApprovalsController, PluginController, VoiceController, ...pairingControllers, ...(broker ? [PairedTransportController] : [])] })
+  @Module({ controllers: [DemoController, AccountController, JobsController, WorkerController, ApprovalsController, PluginController, VoiceController, ...pairingControllers, ...(broker ? [PairedTransportController] : []), ...(CopilotController ? [CopilotController] : [])] })
   class FleetModule {}
   const app = await NestFactory.create<NestExpressApplication>(FleetModule);
   app.use(securityHeaders());

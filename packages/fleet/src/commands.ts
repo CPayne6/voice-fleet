@@ -8,6 +8,8 @@ export type Command =
   | { kind: 'session-list' }
   | { kind: 'session-status'; session: SessionSelector }
   | { kind: 'session-steer'; session: SessionSelector; message: string }
+  | { kind: 'copilot-prepare'; repo:string; branch:string; goal:string }
+  | { kind: 'copilot-confirm' }
   | { kind: 'connector-session-list'; connector: string }
   | { kind: 'connector-session-status'; connector: string; name: string }
   | { kind: 'connector-session-steer'; connector: string; name: string; message: string }
@@ -127,6 +129,10 @@ export function taskStatus(task: number, jobs: ReadonlyArray<{taskNumber:number;
 
 export function parseCommand(text: string): Command {
   const input = text.trim();
+  const prepare=/^prepare copilot task on ([a-z][a-z0-9-]{0,31}) branch ([a-z0-9._/-]{1,100}) to\s+([\s\S]+)$/i.exec(input);
+  if(prepare){const repo=normalizeSessionName(prepare[1]),branch=prepare[2],goal=prepare[3].trim();return repo&&goal.length>0&&goal.length<=2000&&!branch.includes('..')&&!branch.endsWith('/')?{kind:'copilot-prepare',repo,branch,goal}:{kind:'unknown'};}
+  if(/^confirm copilot task[.!?]*$/i.test(input))return {kind:'copilot-confirm'};
+  if(/^(?:prepare|confirm) copilot task\b/i.test(input))return {kind:'unknown'};
   const scoped = pluginCommand(input) ?? connectorSessionCommand(input) ?? sessionCommand(input);
   if (scoped) return scoped;
   const status = /^(?:check (?:the )?(?:status (?:of |on )?)?|status (?:of |on )?|how(?:'s| is) )task (?:number )?([a-z0-9 -]+?)(?: doing)?[.?!]*$/i.exec(input);

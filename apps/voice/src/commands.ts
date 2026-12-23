@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { parseCommand, taskStatus, type SessionSelector } from '@fleet/core';
 
 export interface ControlTransport {
+  prepareCopilotTask?(identity:string,repo:string,branch:string,goal:string):Promise<string>;
+  confirmCopilotTask?(identity:string):Promise<string>;
   status(task?: number): Promise<string>;
   projects?(): Promise<string>;
   createSession?(requestId: string, name: string, goal: string, project?: string): Promise<string>;
@@ -22,7 +24,7 @@ export interface ControlTransport {
 const connectorUnavailable = 'Connector sessions are unavailable here.';
 const pluginsUnavailable = 'Plugins are unavailable here.';
 
-export async function handleTranscript(payload: Uint8Array, control: ControlTransport, interrupt?: () => Promise<void>): Promise<string | null> {
+export async function handleTranscript(payload: Uint8Array, control: ControlTransport, interrupt?: () => Promise<void>, identity?:string): Promise<string | null> {
   if (payload.length > 8192) return null;
   let input: unknown;
   try { input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload)); } catch { return null; }
@@ -31,6 +33,8 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
   if (data.type !== 'transcript' || typeof data.text !== 'string' || data.text.length > 2200) return null;
   const command = parseCommand(data.text);
   try {
+    if(command.kind==='copilot-prepare')return identity&&control.prepareCopilotTask?await control.prepareCopilotTask(identity,command.repo,command.branch,command.goal):'Copilot task preparation is unavailable.';
+    if(command.kind==='copilot-confirm')return identity&&control.confirmCopilotTask?await control.confirmCopilotTask(identity):'Copilot task confirmation is unavailable.';
     if (command.kind === 'stop' && interrupt) {
       await interrupt();
       return null;
