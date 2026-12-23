@@ -95,3 +95,18 @@ test('worker turn progress requires a current lease and does not complete the jo
     await assert.rejects(jobs.recordTurnEvents(job.id,lease.leaseId,['raw stdout']));
   } finally {await db.close();}
 });
+
+test('agent event ingestion is rate bounded', async () => {
+  const db=new PGlite();
+  try {
+    await migrate(sql=>db.exec(sql));
+    const store=new PairingStore(db,'issuer','owner'), events=new PairedEvents(db,'issuer','owner');
+    const proof=randomBytes(32).toString('base64url');
+    const pair=await store.start({displayName:'atlas',sessionId:'session',generation:'g',proof});
+    await store.approve(pair.id,'read'); await store.claim(pair.id,proof);
+    const event={sessionId:'session',generation:'g',kind:'progress' as const,occurredAt:new Date().toISOString()};
+    for (let n=0;n<60;n++) assert.equal(await events.record(pair.id,proof,{...event,id:'e'+n}),true);
+    await assert.rejects(events.record(pair.id,proof,{...event,id:'overflow'}));
+    assert.equal((await events.pending()).length,60);
+  } finally {await db.close();}
+});
