@@ -52,3 +52,16 @@ export async function startCopilotTask(accessToken:string,owner:string,repo:stri
  let row:any;try{row=await json(`${api}/agents/repos/${owner}/${repo}/tasks`,{method:'POST',headers:{accept:'application/vnd.github+json','x-github-api-version':'2022-11-28','content-type':'application/json',authorization:'Bearer '+accessToken},body:JSON.stringify({prompt,base_ref:baseRef,create_pull_request:false})},fetcher);}catch{throw new CopilotTaskOutcomeUnknown();}
  if(typeof row.id!=='string'||! /^[a-f0-9-]{36}$/i.test(row.id)||!['queued','in_progress','completed','failed','idle','waiting_for_user','timed_out','cancelled'].includes(row.state))throw new CopilotTaskOutcomeUnknown();return {id:row.id,state:row.state};
 }
+export type GitHubRepository = {installationId:number;repositoryId:number;owner:string;repo:string};
+export async function listGithubRepositories(accessToken:string,fetcher:typeof fetch=fetch):Promise<GitHubRepository[]> {
+ const result:GitHubRepository[]=[];
+ const installations=await get('/user/installations?per_page=100',accessToken,fetcher);
+ if(!Array.isArray(installations.installations)||installations.installations.length>100||Number(installations.total_count)>100)throw Error('Too many installations');
+ for(const item of installations.installations){
+  if(!Number.isSafeInteger(item.id)||item.id<1)throw Error('Invalid installation');
+  const rows=await get(`/user/installations/${item.id}/repositories?per_page=100`,accessToken,fetcher);
+  if(!Array.isArray(rows.repositories)||rows.repositories.length>100||Number(rows.total_count)>100)throw Error('Too many repositories');
+  for(const row of rows.repositories){const owner=row.owner?.login,repo=row.name;if(!Number.isSafeInteger(row.id)||row.id<1||typeof owner!=='string'||typeof repo!=='string'||!repoPattern.test(owner)||!repoPattern.test(repo)||[owner,repo].some(x=>x==='.'||x==='..'))throw Error('Invalid repository');result.push({installationId:item.id,repositoryId:row.id,owner,repo});}
+ }
+ return result;
+}
