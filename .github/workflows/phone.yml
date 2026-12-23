@@ -1,6 +1,11 @@
 name: Standalone Android phone
 on:
   workflow_dispatch:
+    inputs:
+      hosted_origin:
+        description: 'Optional canonical HTTPS hosted Fleet origin'
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -18,12 +23,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test infra/android/history.test.cjs infra/android/standalone/local-sign.test.cjs infra/android/standalone/owner-trust.test.mjs
+      - run: node --test infra/android/history.test.cjs infra/android/standalone/local-sign.test.cjs infra/android/standalone/owner-trust.test.mjs infra/android/standalone/app-links.test.mjs
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
       - run: gradle --no-daemon -p infra/android/standalone resolvePhone
       - run: node infra/android/standalone/build.mjs
+        env:
+          FLEET_HOSTED_ORIGIN: ${{ inputs.hosted_origin }}
       - name: Verify Android trust in compiled stock and owner APKs
         shell: bash
         run: |

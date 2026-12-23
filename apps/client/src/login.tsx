@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { useAccount } from './account'
 import { FleetHeader } from './FleetHeader'
 import { Pairing } from './Pairing'
+import { DeviceSetup } from './DeviceSetup'
 import '@fleet/theme/theme.css'
 import './pairing.css'
 import './account.css'
@@ -14,7 +15,7 @@ function LoginPortal() {
       <section className="account-panel" aria-labelledby="account-heading">
         <h1 id="account-heading">Fleet account</h1>
         {account.state === 'authenticated' ? <>
-          <p className="account-summary">Signed in as <strong>{account.email}</strong></p>
+          <p className="account-summary">{account.email ? <>Signed in as <strong>{account.email}</strong></> : 'Signed in'}</p>
           <div className="account-actions">
             <a className="button account-continue" href="/">Continue to Fleet</a>
             <a className="secondary-button account-link" href="/cdn-cgi/access/logout">Sign out</a>
@@ -23,7 +24,7 @@ function LoginPortal() {
           {account.state === 'loading' ? 'Checking your session…' : 'No verified owner session is available.'}
         </p>}
       </section>
-      {account.state === 'authenticated' && <Pairing />}
+      {account.state === 'authenticated' && <><DeviceSetup /><Pairing /></>}
     </main>
   </>
 }

@@ -20,6 +20,7 @@ if anchor not in text:
 assert text.count(anchor) == 1
 activity.write_text(text.replace(anchor, anchor + "\n        installCallButton(this)"))
 activity.with_name("FleetCall.kt").write_text((src / "FleetCall.kt").read_text().replace("FLEET_ORIGIN", origin))
+activity.with_name("OwnerGuard.kt").write_text((src / "standalone/OwnerGuard.kt").read_text())
 manifest = main / "AndroidManifest.xml"
 tree = ET.parse(manifest)
 root = tree.getroot()
