@@ -15,3 +15,9 @@ Fleet Connect can enable this capability for an individual selected workspace. A
 Claude Code currently has its tools disabled and cannot inspect your workspace. Supply the relative path and exact existing text and replacement in the instruction. Codex uses its read-only sandbox; neither provider receives repository files automatically from Fleet. An edit proposal must have the exact `fleet.workspace-edits.v1` envelope; Fleet applies bounded replacements in tracked files, checks the result locally, and reports fixed counts without the diff. Review the actual changes yourself before use. These checks do not run project tests.
 
 The grant is rechecked over HTTPS before and after the local changes. A remote revocation can race a local write between checks; it is not an atomic remote filesystem lock. If the process is interrupted, check the workspace before retrying.
+
+## Example instruction for Claude
+
+For a binding named `atlas` started with `--allow-edits atlas` and an approved follow-up grant, an instruction can say: `In app.js, replace the exact text "const answer = 1;" with "const answer = 2;".` The file must already be a tracked regular file in that workspace and the old text must match exactly once. Claude has no workspace-reading tools, so include the relative path and both exact text fragments; do not include secrets in the instruction. Fleet sends the instruction to the selected provider and does not automatically upload the repository.
+
+To change the opt-in for an existing connection, revoke its grant in Fleet, run `fleet-connect revoke`, and reconnect with the updated `--allow-edits ALIAS` flags and `--replace`. To reproduce the local scripted CLI checks from the repository root, run `node infra/check-connect-session/clients.cjs` and `node infra/check-connect-session/edits.cjs`. Both use disposable state and loopback responses; they require installed CLIs and do not verify paid provider calls or hosted deployment.

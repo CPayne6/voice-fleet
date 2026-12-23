@@ -1,17 +1,28 @@
-# Local Fleet Connect (prototype)
+﻿# Local Fleet Connect
 
-This client depends on a hosted device service that is not yet available. Do not use it for production until its authentication, consent, provider sandbox, recovery and revocation integration have been reviewed end to end.
+Fleet Connect pairs local Claude Code and Codex sessions with an operator-provided hosted Fleet service. The hosted device ingress, owner authentication and consent must be configured by the operator. The integration has local scripted and hosted acceptance coverage; it does not provision a hosted service or authenticate a provider for you.
 
-Build an installable archive from this checkout with `npm pack` in this directory. The main-branch **Test and publish** workflow also retains a `fleet-connect-prototype` artifact with the archive and SHA-256 checksum; it does not publish an npm package. The artifact is for operator testing and does not provision hosted services. After an operator distributes a verified archive, the intended command is:
+Build an installable archive with `npm pack` in this directory, or obtain the `fleet-connect-prototype` artifact and SHA-256 checksum from the main-branch Test and publish workflow. Verify the operator's trusted archive before use. It is not published as an npm package. With Node 22, Git and the chosen signed-in CLI installed, run:
 
+```sh
+npx --yes <trusted-archive-url> connect <device-https-origin> <owner-https-origin> codex <absolute-workspace> atlas
 ```
-npx --yes <trusted-archive-url> connect <device-https-origin> <owner-https-origin> codex <absolute-workspace> <spoken-alias>
+
+Additional `provider workspace alias` triples request a fixed group under one owner approval. Open the displayed verification link, inspect the requested bindings and explicitly grant read-only or follow-up access. The client opens the link on the same computer; `--no-browser` prints it for manual use. Device proofs remain local, protected with Windows CurrentUser DPAPI or private POSIX permissions. `fleet-connect revoke` revokes locally; revoke the server grant in Fleet too.
+
+Provider tool access is read-only by default. To allow structured edits in one selected workspace, add `--allow-edits atlas` to the connect command. Repeat the flag for each selected alias you explicitly authorize. The binding also needs the owner's follow-up grant and a hosted device service with the proof-bound authorization endpoint. The model returns exact structured replacements; the client verifies the active binding, applies eligible changes locally and reports fixed check counts without the diff. See [workspace edits](WORKSPACE-EDITS.md) for constraints and a Claude example. Review changes before using them; checks do not establish correctness or run project tests.
+
+Add `--share-answers` only if you consent to bounded provider prose being sent as progress summaries. Common sensitive markers are suppressed, but filtering cannot guarantee removal of every secret. Fixed edit check results are available without answer sharing. Claude has tools disabled and cannot inspect workspace files; Codex runs in a read-only sandbox. Fleet does not automatically send repository files to a provider. No live provider calls are needed for the scripted checks below.
+
+A repeated `connect` resumes only when both HTTPS origins, the complete provider/workspace/alias group, edit permissions and answer-sharing consent match the stored connection. To change any of these, revoke the old grant in Fleet, run `fleet-connect revoke`, then run the updated connect command with `--replace`. The previous protected state is retained privately. An expired pending request first attempts proof-bound recovery of an already claimed grant; if it was never claimed, use `--replace`.
+
+If the local process stops during a provider turn, the outcome is unknown. The client does not replay that turn or accept another follow-up on the interrupted binding. Check the workspace and task history, revoke the old grant, and reconnect. Authorization is checked before and after an edit, but remote revocation can race a local write between checks. Revocation is not an atomic filesystem lock.
+
+From the repository root, run the checks below with real installed Claude and Codex CLIs, Node 22 and Git. They create disposable homes and repositories and use loopback-only scripted provider responses, not user credentials or paid model calls:
+
+```sh
+node infra/check-connect-session/clients.cjs
+node infra/check-connect-session/edits.cjs
 ```
 
-Additional `provider workspace alias` triples request a fixed group under one owner approval. The client opens the owner verification link on this computer; use `--no-browser` to print it for manual use. Proofs remain local, protected by Windows CurrentUser DPAPI or private POSIX file permissions. `fleet-connect revoke` revokes locally; also revoke the grant in Fleet.
-
-Add `--share-answers` only if you consent to bounded provider responses being sent as progress summaries. Common sensitive markers are suppressed, but automatic filtering cannot guarantee removal of every secret. The prototype offers read-only provider tool permissions. Claude currently has tools disabled, so it cannot inspect the workspace. Claim recovery depends on the hosted service returning the same active binding on a repeated claim. Server-initiated cancellation is detected on the next poll, rather than instantly. This is not yet a working hosted integration.
-
-A repeat `connect` resumes only when both HTTPS origins, the complete provider/workspace/alias group, and answer-sharing consent match the stored connection. To change any of these, first revoke the old grant in Fleet and run `fleet-connect revoke`, then repeat `connect` with the new details and `--replace`. The prior protected state is retained privately as a retired file; remove it only when no longer needed. An expired pending request first attempts proof-bound recovery of an already claimed grant; if it was never claimed, use `--replace`.
-
-If a local process stops during a provider turn, the outcome is unknown. The client does not rerun that turn or accept another follow-up on that interrupted binding. Check the provider and Fleet task history, revoke the old grant, and reconnect. Expired progress events and late result receipts are discarded; an authorization denial on the next poll revokes only the affected binding.
+The first verifies exact session continuation across process restarts; the second verifies a checked edit and a correction after restart. They do not verify real provider accounts, hosted ingress or a phone. The separate [hosted acceptance fixture](../../infra/hosted-check/README.md) uses simulated providers and a disposable local hosted service.
