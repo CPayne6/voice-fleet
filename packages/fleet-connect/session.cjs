@@ -22,8 +22,10 @@ function resolveProvider(provider,platform=process.platform,searchPath=process.e
  if(!['claude','codex'].includes(provider))throw Error('Invalid provider');
  if(platform!=='win32')return {bin:provider,prefix:[]};
  const packageName=provider==='claude'?'@anthropic-ai/claude-code':'@openai/codex';
- for(const dir of searchPath.split(';').filter(Boolean)) {
-  const native=path.join(dir,provider+'.exe');try{if(statSync(native).isFile())return {bin:realpathSync(native),prefix:[]};}catch{}
+ const directories=searchPath.split(';').filter(Boolean);
+ // Prefer native binaries over stale npm packages anywhere on PATH.
+ for(const dir of directories){const native=path.join(dir,provider+'.exe');try{if(statSync(native).isFile())return {bin:realpathSync(native),prefix:[]};}catch{}}
+ for(const dir of directories) {
   for(const root of [path.join(dir,'node_modules'),...(path.basename(dir).toLowerCase()==='.bin'?[path.dirname(dir)]:[])]){
    try{
     const pkgDir=realpathSync(path.join(root,...packageName.split('/')));const manifest=JSON.parse(readFileSync(path.join(pkgDir,'package.json'),'utf8'));
@@ -37,7 +39,7 @@ function resolveProvider(provider,platform=process.platform,searchPath=process.e
  throw Error('Provider executable unavailable');
 }
 async function run(provider,id,workspace,prompt,launch=spawn,guard=()=>{},resolver=resolveProvider) {
- const dir=realpathSync(workspace);if(!statSync(dir).isDirectory())throw Error('Workspace unavailable');if(typeof prompt!=='string'||!prompt.trim()||Buffer.byteLength(prompt)>8192)throw Error('Invalid prompt');
+ guard();const dir=realpathSync(workspace);if(!statSync(dir).isDirectory())throw Error('Workspace unavailable');if(typeof prompt!=='string'||!prompt.trim()||Buffer.byteLength(prompt)>8192)throw Error('Invalid prompt');
  const [,args]=command(provider,id);const {bin,prefix}=resolver(provider);const env={};for(const k of ['PATH','HOME','USERPROFILE','SYSTEMROOT','TEMP','TMP','LOCALAPPDATA','APPDATA'])if(process.env[k])env[k]=process.env[k];
  return await new Promise((resolve,reject)=>{const child=launch(bin,[...prefix,...args],{cwd:dir,env,stdio:['pipe','pipe','pipe'],shell:false,windowsHide:true});let out='',done=false;const finish=(error,value)=>{if(done)return;done=true;clearTimeout(timer);clearInterval(watch);if(error)reject(error);else resolve(value)};const timer=setTimeout(()=>{child.kill();finish(Error('Provider timed out'))},120000);const watch=setInterval(()=>{try{guard()}catch{child.kill();finish(Error('Device revoked'))}},500);child.stdout.on('data',data=>{out+=data;if(Buffer.byteLength(out)>1048576){child.kill();finish(Error('Provider output exceeded limit'));}});child.stderr.resume();child.on('error',()=>finish(Error('Provider unavailable')));child.on('close',code=>{if(code!==0)return finish(Error('Provider failed'));try{finish(null,parse(provider,out,id))}catch{finish(Error('Provider result unavailable'))}});child.stdin.on('error',()=>{});child.stdin.end(prompt);});
 }
@@ -47,7 +49,7 @@ function providerFor(state,persist,launch,guard,resolver) {
  return {
   async snapshot(sessionId,generation) {if(state.revoked||sessionId!==state.sessionId||generation!==state.generation)throw Error('Stale binding');return {sessionId,generation,state:'running',canFollowUp:state.grant==='followup',...(state.shareAnswers&&state.lastAnswer?{summary:state.lastAnswer}:{})};},
   async acceptIfGeneration({sessionId,expectedGeneration,message,idempotencyKey}) {
-   if(state.revoked||state.grant!=='followup'||sessionId!==state.sessionId||expectedGeneration!==state.generation)throw Error('Stale binding');
+   if(guard)guard();if(state.revoked||state.grant!=='followup'||sessionId!==state.sessionId||expectedGeneration!==state.generation)throw Error('Stale binding');
    state.requests??={};const old=state.requests[idempotencyKey];
    if(old){if(old.message!==message)throw Error('Conflicting request');return {kind:'replayed',sessionId,generation:expectedGeneration,idempotencyKey,requestId:old.requestId};}
    if(Object.keys(state.requests).length>=1000||Object.values(state.requests).some(x=>x.status==='running'))throw Error('Session busy');
