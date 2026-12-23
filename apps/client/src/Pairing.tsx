@@ -1,8 +1,8 @@
 ﻿import { useEffect, useState } from 'react'
 
-type Pair = { id: string; displayName: string; sessionId: string; generation: number; grant: 'read' | 'followup'; status: string }
+type Pair = { id: string; displayName: string; sessionId: string; generation: string; grant: 'read' | 'followup'; status: string }
 type PairList = { pairs: Pair[] }
-type Preview = { id: string; displayName: string; sessionId: string; generation: number; expiresAt: string }
+type Preview = { id: string; displayName: string; sessionId: string; generation: string; expiresAt: string }
 
 async function api<T>(path: string, body?: object): Promise<T> {
   const response = await fetch(path, { credentials:'same-origin', cache:'no-store', redirect:'error', ...(body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {}) })

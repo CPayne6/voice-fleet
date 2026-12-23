@@ -25,6 +25,9 @@ services:
       CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:-}
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
       CF_ACCESS_OWNER: ${CF_ACCESS_OWNER:-}
+      FLEET_PLUGIN_OWNER_SUB: ${FLEET_PLUGIN_OWNER_SUB:-}
+      CF_ACCESS_AGENT_AUD: ${CF_ACCESS_AGENT_AUD:-}
+      CF_ACCESS_AGENT_CLIENT_ID: ${CF_ACCESS_AGENT_CLIENT_ID:-}
     depends_on:
       db:
         condition: service_healthy
