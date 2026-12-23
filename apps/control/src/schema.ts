@@ -1,8 +1,9 @@
 import type { Provider } from './runner';
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, index, integer, jsonb, pgSchema, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 export const operations = pgSchema('operations');
+export const identity = pgSchema('identity');
 export const sessions = operations.table('sessions', {
   id: uuid('id').primaryKey().defaultRandom(),
   sessionNumber: integer('session_number').generatedAlwaysAsIdentity().notNull().unique(),
@@ -84,4 +85,16 @@ export const sessionLimits = operations.table('session_limits', {
   check('session_limits_running_jobs_check', sql`${table.runningJobs} >= 0`),
   check('session_limits_saved_sessions_check', sql`${table.savedSessions} >= 0`),
 ]);
-export const schema = { jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };
+export const pairings = identity.table('pairings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  issuer: text('issuer').notNull(), subject: text('subject').notNull(),
+  displayName: text('display_name').notNull(), sessionId: text('session_id').notNull(), generation: text('generation').notNull(),
+  codeHash: text('code_hash').notNull().unique(), proofHash: text('proof_hash').notNull(),
+  status: text('status').notNull().default('pending'), grantKind: text('grant_kind'),
+  createdAt: timestamp('created_at',{withTimezone:true}).notNull().defaultNow(), expiresAt: timestamp('expires_at',{withTimezone:true}).notNull(),
+});
+export const pairingAttempts = identity.table('pairing_attempts', {
+  issuer: text('issuer').notNull(), subject: text('subject').notNull(),
+  windowStart: timestamp('window_start',{withTimezone:true}).notNull(), attempts: integer('attempts').notNull(),
+}, table => [primaryKey({columns:[table.issuer,table.subject]})]);
+export const schema = { pairings, pairingAttempts, jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };

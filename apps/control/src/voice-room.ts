@@ -84,7 +84,8 @@ export class VoiceRoom {
   constructor(private readonly jobs: JobStore, private readonly notify: () => void, private readonly embedded = false,
     private readonly approvals?: Pick<ApprovalStore,'pending'>,
     private readonly connectors: ReadonlyMap<string, SessionConnector> = new Map(),
-    private readonly plugins?: LinkedPlugins) {}
+    private readonly plugins?: LinkedPlugins,
+    private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>) {}
 
   private async approvalPrompt(job: Job, pending?: ReturnType<ApprovalStore['pending']>) {
     const approval = (await (pending ?? this.approvals?.pending()))?.find(item => item.jobId === job.id);
@@ -186,12 +187,15 @@ export class VoiceRoom {
     };
   }
 
-  private externalConnector(key: string): SessionConnector | undefined {
-    return normalizeSessionName(key) === key ? this.connectors.get(key) : undefined;
+  private async externalConnector(key: string): Promise<SessionConnector | undefined> {
+    if (normalizeSessionName(key) !== key) return undefined;
+    const configured = this.connectors.get(key);
+    const paired = await this.pairedConnector?.(key);
+    return configured && paired ? undefined : configured ?? paired;
   }
 
   private async listExternalSessions(key: string): Promise<string> {
-    const connector = this.externalConnector(key);
+    const connector = await this.externalConnector(key);
     if (!connector) return 'Unknown connector.';
     try {
       const counts = new Map<string, number>();
@@ -200,15 +204,15 @@ export class VoiceRoom {
       }
       const aliases = [...counts].filter(([, count]) => count === 1).map(([name]) => name).sort();
       if (!aliases.length) return 'No unambiguous session names on '+key+'.';
-      return 'Sessions on '+key+': '+aliases.slice(0,5).join(', ')+'.'
-        +(aliases.length > 5 ? ' More sessions are available.' : '');
+      return (key === 'paired' && await this.pairedConnector?.(key) ? 'Paired sessions: ' : 'Sessions on '+key+': ')+aliases.slice(0,5).join(', ')+'.'
+        +(aliases.length > 5 ? ' More sessions are available.' : '')+(key === 'paired' && await this.pairedConnector?.(key) ? ' Check a session for availability.' : '');
     } catch {
       return 'Could not list sessions on '+key+'.';
     }
   }
 
   private async resolveExternalSession(key: string, name: string): Promise<ResolvedConnectorSession> {
-    const connector = this.externalConnector(key);
+    const connector = await this.externalConnector(key);
     if (!connector) return { message: 'Unknown connector.' };
     if (normalizeSessionName(name) !== name) return { message: 'Use an exact session name.' };
     try {
@@ -230,7 +234,8 @@ export class VoiceRoom {
         return 'Could not check session '+name+' on '+key+'.';
       }
       const readOnly = !target.session.canFollowUp || !progress.canFollowUp;
-      return 'Session '+name+' on '+key+' '+externalStatus[progress.state]+'.'+(readOnly ? ' Follow-ups are disabled.' : '');
+      const summary = progress.summary && progress.summary.length <= 500 && await this.pairedConnector?.(key) ? ' Response: '+progress.summary : '';
+      return 'Session '+name+' on '+key+' '+externalStatus[progress.state]+'.'+(readOnly ? ' Follow-ups are disabled.' : '')+summary;
     } catch {
       return 'Could not check session '+name+' on '+key+'.';
     }
@@ -256,6 +261,7 @@ export class VoiceRoom {
     try {
       const receipt = await connector.sendFollowUp(session.id, { message: message.trim(), idempotencyKey: id });
       if (receipt.sessionId !== session.id || receipt.idempotencyKey !== id) return unconfirmed;
+      if ('response' in receipt && typeof receipt.response === 'string' && receipt.response.trim() && receipt.response.length <= 500) return 'Response from '+name+' on '+key+': '+receipt.response;
       return 'Instruction accepted for '+name+' on '+key+'.';
     } catch (error) {
       if (error instanceof SessionConnectorError && (error.code === 'denied' || error.code === 'not-found' || error.code === 'invalid-request')) {

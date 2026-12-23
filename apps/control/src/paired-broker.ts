@@ -1,0 +1,96 @@
+import { randomUUID } from 'node:crypto';
+import { SessionConnectorError, type SessionConnector } from '@fleet/core/dist/session-connector';
+import type { PairingStore } from './pairing';
+
+type Binding = { id:string; sessionId:string; generation:string; grant:'read'|'followup' };
+type Operation = { id:string; op:'progress'|'followup'; sessionId:string; generation:string; message?:string; idempotencyKey?:string };
+type Pending = { binding:Binding; request:Operation; delivered:boolean; resolve:(value:unknown)=>void; reject:(error:Error)=>void; timer:ReturnType<typeof setTimeout> };
+const validText = (v:unknown, max:number): v is string => typeof v === 'string' && !!v.trim() && v.length <= max && !/[\x00-\x1f\x7f\uD800-\uDFFF]/u.test(v);
+const states = new Set(['idle','running','waiting','completed','failed','cancelled']);
+
+/** One-process bounded rendezvous. Never retries a possibly accepted write. */
+export class PairedBroker {
+  private readonly pending = new Map<string,Pending>();
+  private readonly usedKeys = new Set<string>();
+  constructor(private readonly store:Pick<PairingStore,'authorize'|'list'>) {}
+  private async current(binding:Binding) {
+    return (await this.store.list()).some(row => row.id === binding.id && row.status === 'claimed' && row.sessionId === binding.sessionId && row.generation === binding.generation && row.grant === binding.grant);
+  }
+  async call(binding:Binding, request:Omit<Operation,'id'|'sessionId'|'generation'>): Promise<unknown> {
+    if (!await this.current(binding) || (request.op === 'followup' && binding.grant !== 'followup')) throw new SessionConnectorError('denied');
+    if (this.pending.size >= 100 || [...this.pending.values()].some(item => item.binding.id === binding.id)) throw new SessionConnectorError('unavailable');
+    if (request.op === 'followup') {
+      const key = binding.id + ':' + request.idempotencyKey;
+      if (this.usedKeys.has(key) || this.usedKeys.size >= 10000) throw new SessionConnectorError('denied');
+      this.usedKeys.add(key);
+    }
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new SessionConnectorError('timeout')); }, 10000);
+      this.pending.set(id,{binding,request:{...request,id,sessionId:binding.sessionId,generation:binding.generation},delivered:false,resolve,reject,timer});
+    });
+  }
+  async poll(id:string, proof:string, sessionId:string, generation:string): Promise<Operation | null> {
+    const grant = await this.store.authorize(id,proof,sessionId,generation);
+    if (!grant) throw new SessionConnectorError('denied');
+    const item = [...this.pending.values()].find(p => p.binding.id === id && !p.delivered);
+    if (!item || item.binding.sessionId !== sessionId || item.binding.generation !== generation || item.binding.grant !== grant.grant || (item.request.op === 'followup' && grant.grant !== 'followup')) return null;
+    item.delivered = true;
+    return item.request;
+  }
+  async result(id:string, proof:string, sessionId:string, generation:string, requestId:string, result:unknown): Promise<void> {
+    const grant = await this.store.authorize(id,proof,sessionId,generation);
+    const item = this.pending.get(requestId);
+    if (!grant || !item || !item.delivered || item.binding.id !== id || item.binding.sessionId !== sessionId || item.binding.generation !== generation || item.binding.grant !== grant.grant || !await this.current(item.binding)) throw new SessionConnectorError('denied');
+    this.pending.delete(requestId); clearTimeout(item.timer); item.resolve(result);
+  }
+  connector(binding:Binding, alias:string): SessionConnector {
+    const inspect = async () => {
+      const value = await this.call(binding,{op:'progress'});
+      if (!value || typeof value !== 'object') throw new SessionConnectorError('invalid-response');
+      const row = value as Record<string,unknown>;
+      if (row.sessionId !== binding.sessionId || row.generation !== binding.generation || typeof row.state !== 'string' || !states.has(row.state) || typeof row.canFollowUp !== 'boolean' || (row.summary !== undefined && !validText(row.summary, 1000))) throw new SessionConnectorError('invalid-response');
+      return {sessionId:binding.sessionId,generation:binding.generation,state:row.state as 'idle'|'running'|'waiting'|'completed'|'failed'|'cancelled',canFollowUp:binding.grant === 'followup' && row.canFollowUp, ...(typeof row.summary === 'string' ? {summary:row.summary} : {})};
+    };
+    const thisBroker = this;
+    return {
+      async listSessions() { const row = await inspect(); return [{id:binding.sessionId,name:alias,generation:binding.generation,state:row.state,canFollowUp:row.canFollowUp}]; },
+      async inspectProgress(id) { if (id !== binding.sessionId) throw new SessionConnectorError('denied'); return inspect(); },
+      async sendFollowUp(id, followUp) {
+        if (id !== binding.sessionId || binding.grant !== 'followup' || (followUp.expectedGeneration !== undefined && followUp.expectedGeneration !== binding.generation) || /\b(?:approv(?:e|es|ed|ing|al|als)|authori[sz](?:e|es|ed|ing|ation)|force[\s-]*push)\b|(?:^|\s)--force(?:-with-lease)?\b/i.test(followUp.message) || !validText(followUp.message,2000) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(followUp.idempotencyKey)) throw new SessionConnectorError('denied');
+        const value = await thisBroker.call(binding,{op:'followup',message:followUp.message,idempotencyKey:followUp.idempotencyKey});
+        if (!value || typeof value !== 'object') throw new SessionConnectorError('invalid-response');
+        const row = value as Record<string,unknown>;
+        if (row.sessionId !== id || row.generation !== binding.generation || row.idempotencyKey !== followUp.idempotencyKey || !validText(row.requestId,256)) throw new SessionConnectorError('invalid-response');
+        if (row.response !== undefined && !validText(row.response,500)) throw new SessionConnectorError('invalid-response');
+        return {sessionId:id,generation:binding.generation,idempotencyKey:followUp.idempotencyKey,requestId:row.requestId,...(typeof row.response === 'string' ? {response:row.response} : {})};
+      },
+    };
+  }
+}
+
+/** A reserved connector namespace whose IDs are pairing IDs, never provider IDs. */
+export function pairedNamespace(store:Pick<PairingStore,'list'>, broker:PairedBroker): SessionConnector {
+  const bindings = async () => {
+    const all = await store.list();
+    if (all.length > 1000) throw new SessionConnectorError('unavailable');
+    const rows = all.filter(row => row.status === 'claimed' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(row.displayName) && row.displayName.length <= 32);
+    const counts = new Map<string,number>();
+    for (const row of rows) counts.set(row.displayName,(counts.get(row.displayName) ?? 0)+1);
+    return rows.filter(row => counts.get(row.displayName) === 1);
+  };
+  const get = async (id:string) => {
+    const row = (await bindings()).find(item => item.id === id);
+    if (!row) throw new SessionConnectorError('denied');
+    return {row, connector:broker.connector({id:row.id,sessionId:row.sessionId,generation:row.generation,grant:row.grant},row.displayName)};
+  };
+  return {
+    async listSessions() {
+      // Discovery is registration only. Live state is fetched only for the selected binding.
+      return (await bindings()).map(row => ({id:row.id,name:row.displayName,generation:row.generation,
+        state:'idle' as const,canFollowUp:row.grant === 'followup'}));
+    },
+    async inspectProgress(id,options) { const {row,connector} = await get(id); const result = await connector.inspectProgress(row.sessionId,options); const current = await get(id); if (current.row.sessionId !== row.sessionId || current.row.generation !== row.generation || current.row.grant !== row.grant) throw new SessionConnectorError('denied'); return {...result,sessionId:id}; },
+    async sendFollowUp(id,followUp,options) { const {row,connector} = await get(id); const result = await connector.sendFollowUp(row.sessionId,followUp,options); const current = await get(id); if (current.row.sessionId !== row.sessionId || current.row.generation !== row.generation || current.row.grant !== row.grant) throw new SessionConnectorError('denied'); return {...result,sessionId:id}; },
+  };
+}

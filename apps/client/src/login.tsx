@@ -1,7 +1,9 @@
 import { createRoot } from 'react-dom/client'
 import { useAccount } from './account'
 import { FleetHeader } from './FleetHeader'
+import { Pairing } from './Pairing'
 import '@fleet/theme/theme.css'
+import './pairing.css'
 import './account.css'
 
 function LoginPortal() {
@@ -21,6 +23,7 @@ function LoginPortal() {
           {account.state === 'loading' ? 'Checking your session…' : 'No verified owner session is available.'}
         </p>}
       </section>
+      {account.state === 'authenticated' && <Pairing />}
     </main>
   </>
 }
