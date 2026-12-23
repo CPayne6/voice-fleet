@@ -89,7 +89,7 @@ run('javac',['--release','11','-d','rclasses',...sources]);
 run('jar',['cf','resources.jar','-C','rclasses','.']);
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',[platform,...jars].join(delimiter),'-jvm-target','17','-d','phone.jar',
-  join(src,'MainActivity.kt'),join(src,'OwnerGuard.kt'),join(src,'HeadsetCheck.kt'),join(src,'../FleetCall.kt')]);
+  join(src,'MainActivity.kt'),join(src,'OwnerGuard.kt'),join(src,'HeadsetCheck.kt'),join(src,'MicCheck.kt'),join(src,'AndroidMicInput.kt'),join(src,'../FleetCall.kt')]);
 const testClasspath=[join(work,'phone.jar'),...jars.filter(file=>file.includes('kotlin-stdlib'))];
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',testClasspath.join(delimiter),'-jvm-target','17','-d','headset-test.jar',
