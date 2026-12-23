@@ -9,9 +9,10 @@ function origin(value) {
 }
 function client(base, fetcher=fetch) {
   const root=origin(base);
-  return async (route, body) => {
+  return async (route, body, proof) => {
     if (!/^\/api\/devices\/(?:start|[a-f0-9-]{36}\/(?:poll|claim))$/i.test(route)) throw Error('Invalid device route');
-    const response=await fetcher(new URL(route,root),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(12000)});
+    const headers={'content-type':'application/json'};if(proof)headers.authorization='Bearer '+proof;
+    const response=await fetcher(new URL(route,root),{method:'POST',headers,body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(12000)});
     if(response.status===429) { const error=Error('Rate limited'); error.retryAfter=Math.min(60,Math.max(1,Number(response.headers.get('retry-after'))||5)); throw error; }
     if(!response.ok) throw Error('Device service unavailable');
     const text=await response.text(); if(Buffer.byteLength(text)>16384) throw Error('Invalid response');
@@ -33,9 +34,9 @@ async function enroll({base,ownerOrigin,agents,request=client(base),show=console
   qr(verification.toString()); show('Open '+verification.toString()); show('Code: '+response.code);
   while(Date.now()<expiry) {
     await wait(interval*1000);
-    let status; try { status=await request('/api/devices/'+response.id+'/poll',{proof}); } catch(error) { if(error.retryAfter){interval=error.retryAfter;continue;} throw error; }
+    let status; try { status=await request('/api/devices/'+response.id+'/poll',{},proof); } catch(error) { if(error.retryAfter){interval=error.retryAfter;continue;} throw error; }
     if(status.status==='approved') {
-      const binding=await request('/api/devices/'+response.id+'/claim',{proof});
+      const binding=await request('/api/devices/'+response.id+'/claim',{},proof);
       if(binding.id!==response.id || !Array.isArray(binding.bindings) || binding.bindings.length!==descriptors.length) throw Error('Invalid device binding');
       const ids=new Set();
       for(const descriptor of descriptors){const matches=binding.bindings.filter(x=>x.sessionId===descriptor.sessionId);if(matches.length!==1)throw Error('Invalid device binding');const member=matches[0];if(!/^[a-f0-9-]{36}$/i.test(member.id)||ids.has(member.id)||member.provider!==descriptor.provider||member.displayName!==descriptor.displayName||member.generation!==descriptor.generation||!['read','followup'].includes(member.grant))throw Error('Invalid device binding');ids.add(member.id);}
