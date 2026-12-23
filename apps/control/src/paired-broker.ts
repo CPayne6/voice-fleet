@@ -12,7 +12,7 @@ const states = new Set(['idle','running','waiting','completed','failed','cancell
 export class PairedBroker {
   private readonly pending = new Map<string,Pending>();
   private readonly usedKeys = new Set<string>();
-  constructor(private readonly store:Pick<PairingStore,'authorize'|'list'>) {}
+  constructor(private readonly store:Pick<PairingStore,'authorize'|'list'>, private readonly timeoutMs=10000) {}
   private async current(binding:Binding) {
     return (await this.store.list()).some(row => row.id === binding.id && row.status === 'claimed' && row.sessionId === binding.sessionId && row.generation === binding.generation && row.grant === binding.grant);
   }
@@ -26,7 +26,7 @@ export class PairedBroker {
     }
     const id = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new SessionConnectorError('timeout')); }, 10000);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new SessionConnectorError('timeout')); }, this.timeoutMs);
       this.pending.set(id,{binding,request:{...request,id,sessionId:binding.sessionId,generation:binding.generation},delivered:false,resolve,reject,timer});
     });
   }
