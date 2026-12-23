@@ -45,14 +45,20 @@ object HeadsetCheckRule {
 }
 
 /** A user-triggered local media cue. It never opens a microphone or a network connection. */
-class HeadsetCheck(private val activity: Activity, private val status: (String) -> Unit) {
+class HeadsetCheck(backend: HeadsetOutput) : HeadsetOutput by HeadsetOutputController(backend) {
+    constructor(activity: Activity, routing: HeadsetRouting<AudioDeviceInfo> = AndroidHeadsetRouting(activity), status: (String) -> Unit) :
+        this(AndroidHeadsetOutput(activity, status, routing))
+}
+
+private class AndroidHeadsetOutput(private val activity: Activity, private val status: (String) -> Unit,
+    private val routing: HeadsetRouting<AudioDeviceInfo>) : HeadsetOutput {
     private val running = AtomicBoolean(false)
     private val cancelled = AtomicBoolean(false)
     private fun report(text: String) = activity.runOnUiThread {
         if (!activity.isFinishing && !activity.isDestroyed) status(text)
     }
-    fun close() { cancelled.set(true) }
-    fun start() {
+    override fun close() { cancelled.set(true) }
+    override fun start() {
         if (!running.compareAndSet(false, true)) return
         cancelled.set(false)
         report("Preparing Bluetooth media route…")
@@ -61,8 +67,7 @@ class HeadsetCheck(private val activity: Activity, private val status: (String) 
             var listener: AudioRouting.OnRoutingChangedListener? = null
             var stage = "Preparing"
             try {
-                val audio = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { HeadsetCheckRule.bluetooth(it.type) }
+                val outputs = routing.bluetoothOutputs().map { it.handle }
                 if (outputs.isEmpty()) throw IllegalStateException("No Bluetooth audio output. Connect your headset and enable media audio.")
                 val rate = 16000
                 val buffer = maxOf(AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), rate)

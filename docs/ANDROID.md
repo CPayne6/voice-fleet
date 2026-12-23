@@ -96,3 +96,9 @@ node infra/android/standalone/local-sign.cjs /private/input.apk /private/new-out
 ```
 
 Set `JAVA_HOME` first. The Android signer prompts interactively for the existing keystore and key passwords; do not place passwords in arguments or upload keys to CI. The helper checks the source hash, package and version, signs a private copy, verifies v2/v3 signatures and the expected certificate, and writes a new private APK and SHA-256 sidecar without overwriting existing files. Verify the new checksum and certificate fingerprint independently before installation. Keep backups of the key and recovery information securely; losing the key prevents ordinary same-identity updates. An installed build signed by a different key requires a supported signing-key rotation or uninstalling it, which clears app data. Android also requires a compatible nondecreasing version code. This personal workflow has not been validated as a production distribution process.
+
+### Extending headset checks
+
+The native Android app uses `HeadsetRouting<T>` for the Bluetooth call-route state and Bluetooth input/output inventory. `AndroidHeadsetRouting` supplies Android audio-device handles; `FleetCall` uses the call-route check, while the local microphone and output checks use the relevant device lists. Device selection and confirmation of the actual recorder or player route remain the responsibility of each audio session. A listed device is not proof that audio is routed to it.
+
+For hardware-free checks, supply a fake `HeadsetRouting` and a fake `HeadsetOutput`; `HeadsetOutputController` owns the output check lifecycle. The microphone check accepts a `MicInput` that creates a `MicSession`, so a fake session can exercise its state and cancellation without recording audio. The standalone build runs the fake routing checks. Test actual Bluetooth handoff and loss separately on the intended headset; simulated checks do not establish hardware behavior.
