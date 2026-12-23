@@ -28,6 +28,9 @@
 !packages/fleet/*.json
 !packages/fleet/src/
 !packages/fleet/src/**
+!packages/theme/
+!packages/theme/package.json
+!packages/theme/theme.css
 **/node_modules
 **/dist
 **/*.tsbuildinfo

@@ -20,6 +20,9 @@ importers:
       '@fleet/core':
         specifier: workspace:*
         version: link:../../packages/fleet
+      '@fleet/theme':
+        specifier: workspace:*
+        version: link:../../packages/theme
       livekit-client:
         specifier: ^2.26.3
         version: 2.26.3(@types/dom-mediacapture-record@1.0.22)
@@ -128,6 +131,8 @@ importers:
         version: 0.13.35
 
   packages/fleet: {}
+
+  packages/theme: {}
 
 packages:
 
