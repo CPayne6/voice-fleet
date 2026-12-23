@@ -20,7 +20,8 @@ fun main() {
     check(callRoute.connected())
     routes.connected = false
     check(!callRoute.connected())
-    check(routes.bluetoothInputs().single().handle == "input")
+    check(HeadsetRouteSelection.input(routes, 7)?.handle == "input")
+    check(HeadsetRouteSelection.input(routes, 26) == null)
     check(routes.bluetoothOutputs().single().handle == "output")
     val fake = FakeOutput()
     val output = HeadsetOutputController(fake)

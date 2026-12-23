@@ -20,10 +20,10 @@ object BluetoothMicRule {
     fun matches(expected: Int?, actual: Int?, type: Int?, isSource: Boolean): Boolean =
         expected != null && expected == actual && type != null && input(type, isSource)
 }
-class AndroidMicInput(private val context: Context) : MicInput {
-    override fun create(): MicSession = AndroidMicSession(context)
+class AndroidMicInput(private val context: Context, private val routing: HeadsetRouting<AudioDeviceInfo> = AndroidHeadsetRouting(context)) : MicInput {
+    override fun create(): MicSession = AndroidMicSession(context, routing)
 }
-private class AndroidMicSession(context: Context) : MicSession {
+private class AndroidMicSession(context: Context, private val routing: HeadsetRouting<AudioDeviceInfo>) : MicSession {
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val closed = AtomicBoolean(false)
     @Volatile private var recorder: AudioRecord? = null
@@ -62,7 +62,8 @@ private class AndroidMicSession(context: Context) : MicSession {
         val deadline = SystemClock.elapsedRealtime() + 5000
         var device: AudioDeviceInfo? = null
         while (!closed.get() && SystemClock.elapsedRealtime() < deadline) {
-            device = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { bluetoothInput(it) && it.type == preferredType }
+            val candidate = HeadsetRouteSelection.input(routing, preferredType)
+            device = candidate?.handle?.takeIf { bluetoothInput(it) && it.id == candidate.id && it.type == candidate.type }
             if (device != null) break
             Thread.sleep(100)
         }
