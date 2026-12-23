@@ -16,7 +16,7 @@ function exact(body:unknown,keys:string[]):body is Record<string,any> {
   return !!body && typeof body==='object' && !Array.isArray(body) && Object.keys(body).sort().join(',')===keys.sort().join(',');
 }
 /** Separate ingress applications: only owner routes accept browser assertions. */
-export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:string,brokers?:HostedBrokers,events?:HostedEvents,notify?:(owner:HostedOwner)=>void,voices?:HostedVoices,capability?:{deviceOrigin:string;connectArchive?:{url:string;sha256:string}},ready?:()=>Promise<void>,copilot?:CopilotService):{owner:Application;device:Application} {
+export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:string,brokers?:HostedBrokers,events?:HostedEvents,notify?:(owner:HostedOwner)=>void,voices?:HostedVoices,capability?:{deviceOrigin:string;connectArchive?:{url:string;sha256:string;supportsEdits?:boolean}},ready?:()=>Promise<void>,copilot?:CopilotService):{owner:Application;device:Application} {
   const url=new URL(ownerOrigin); if(url.protocol!=='https:' || url.origin!==ownerOrigin || url.username || url.password) throw Error('Invalid owner origin');
   const owner=express(), device=express();
   for (const app of [owner,device]) { app.disable('x-powered-by'); app.use(express.json({limit:'16kb',strict:true})); app.use((_req,res,next)=>{res.setHeader('Cache-Control','private, no-store');next();}); }

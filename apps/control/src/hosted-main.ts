@@ -22,11 +22,14 @@ export function hostedConfig(env:Env){
  if(!team||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(team)||!audience?.trim()||!env.PGHOST)throw Error('Hosted authentication and database configuration required');
  const port=(value:string|undefined,defaultPort:number)=>{if(value!==undefined&&!/^\d{1,5}$/.test(value))throw Error('Invalid port');const n=value===undefined?defaultPort:Number(value);if(n<1||n>65535)throw Error('Invalid port');return n;};
  const ownerPort=port(env.FLEET_HOSTED_OWNER_PORT,3210),devicePort=port(env.FLEET_HOSTED_DEVICE_PORT,3212);if(ownerPort===devicePort)throw Error('Separate ports required');
- let connectArchive:{url:string;sha256:string}|undefined;
+ let connectArchive:{url:string;sha256:string;supportsEdits?:boolean}|undefined;
+ const editSupport=env.FLEET_CONNECT_ARCHIVE_SUPPORTS_EDITS;
+ if(editSupport!==undefined&&editSupport!==''&&editSupport!=='1')throw Error('Invalid connect archive edit capability');
+ if(editSupport==='1'&&(!env.FLEET_CONNECT_ARCHIVE_URL||!env.FLEET_CONNECT_ARCHIVE_SHA256))throw Error('Pinned connect archive required for edit capability');
  if(env.FLEET_CONNECT_ARCHIVE_URL||env.FLEET_CONNECT_ARCHIVE_SHA256){
   if(!env.FLEET_CONNECT_ARCHIVE_URL||!/^[a-f0-9]{64}$/.test(env.FLEET_CONNECT_ARCHIVE_SHA256??''))throw Error('Invalid connect archive');
   const url=new URL(env.FLEET_CONNECT_ARCHIVE_URL);if(url.origin!==deviceOrigin||url.protocol!=='https:'||url.username||url.password||url.hash||url.search)throw Error('Invalid connect archive');
-  connectArchive={url:url.href,sha256:env.FLEET_CONNECT_ARCHIVE_SHA256!};
+  connectArchive={url:url.href,sha256:env.FLEET_CONNECT_ARCHIVE_SHA256!,...(editSupport==='1'?{supportsEdits:true}:{})};
  }
  const values=[env.FLEET_COPILOT_CLIENT_ID,env.FLEET_COPILOT_CLIENT_SECRET,env.FLEET_COPILOT_KEY];let copilot:{clientId:string;clientSecret:string;key:Buffer}|undefined;if(values.some(Boolean)){const [clientId,clientSecret,keyText]=values;if(!clientId||!clientSecret||!keyText)throw Error('Incomplete Copilot configuration');const key=Buffer.from(keyText,'base64');if(key.length!==32||key.toString('base64')!==keyText)throw Error('Invalid Copilot key');copilot={clientId,clientSecret,key};}
  return {copilot,ownerOrigin,deviceOrigin,ownerPort,devicePort,issuer:`https://${team}.cloudflareaccess.com`,audience,connectArchive};

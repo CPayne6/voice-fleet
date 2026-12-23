@@ -5,4 +5,7 @@ test('hosted config requires isolated origins, Access, database and pinned devic
  assert.throws(()=>hostedConfig({...valid,FLEET_HOSTED_DEVICE_ORIGIN:valid.FLEET_HOSTED_OWNER_ORIGIN}));assert.throws(()=>hostedConfig({...valid,CF_ACCESS_TEAM:'bad/team'}));assert.throws(()=>hostedConfig({...valid,PGHOST:''}));assert.throws(()=>hostedConfig({...valid,FLEET_HOSTED_DEVICE_PORT:'3210'}));
  assert.throws(()=>hostedConfig({...valid,FLEET_CONNECT_ARCHIVE_URL:'https://owner.example.invalid/archive.tgz',FLEET_CONNECT_ARCHIVE_SHA256:'a'.repeat(64)}));assert.throws(()=>hostedConfig({...valid,FLEET_CONNECT_ARCHIVE_URL:'https://device.example.invalid/archive.tgz',FLEET_CONNECT_ARCHIVE_SHA256:'BAD'}));
  assert.deepEqual(hostedConfig({...valid,FLEET_CONNECT_ARCHIVE_URL:'https://device.example.invalid/archive.tgz',FLEET_CONNECT_ARCHIVE_SHA256:'a'.repeat(64)}).connectArchive,{url:'https://device.example.invalid/archive.tgz',sha256:'a'.repeat(64)});
+ assert.throws(()=>hostedConfig({...valid,FLEET_CONNECT_ARCHIVE_SUPPORTS_EDITS:'1'}));
+ assert.throws(()=>hostedConfig({...valid,FLEET_CONNECT_ARCHIVE_SUPPORTS_EDITS:'yes'}));
+ assert.deepEqual(hostedConfig({...valid,FLEET_CONNECT_ARCHIVE_URL:'https://device.example.invalid/archive.tgz',FLEET_CONNECT_ARCHIVE_SHA256:'a'.repeat(64),FLEET_CONNECT_ARCHIVE_SUPPORTS_EDITS:'1'}).connectArchive,{url:'https://device.example.invalid/archive.tgz',sha256:'a'.repeat(64),supportsEdits:true});
 });
