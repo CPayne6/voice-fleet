@@ -123,6 +123,20 @@ const migrations = [`
     binding text COLLATE "C" NOT NULL CHECK (binding ~ '^[0-9a-f]{64}$'),
     PRIMARY KEY (issuer, subject, name)
   );
+`, `
+  CREATE TABLE identity.pairings (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), issuer text NOT NULL, subject text NOT NULL,
+    display_name text NOT NULL, session_id text NOT NULL, generation text NOT NULL,
+    code_hash text NOT NULL UNIQUE, proof_hash text NOT NULL,
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','claimed','revoked')),
+    grant_kind text CHECK (grant_kind IN ('read','followup')),
+    created_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz NOT NULL,
+    CHECK ((status = 'pending' AND grant_kind IS NULL) OR status = 'revoked' OR (status IN ('approved','claimed') AND grant_kind IS NOT NULL))
+  );
+  CREATE TABLE identity.pairing_attempts (
+    issuer text NOT NULL, subject text NOT NULL, window_start timestamptz NOT NULL, attempts integer NOT NULL,
+    PRIMARY KEY (issuer,subject)
+  );
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */
