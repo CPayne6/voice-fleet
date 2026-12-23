@@ -49,6 +49,14 @@ export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:s
   }
   device.post('/api/devices/start',route(async(req,res)=>{if(!exact(req.body,['proof','bindings'])) {res.sendStatus(400);return;}res.status(201).json(await store.start(req.body as {proof:string;bindings:HostedDescriptor[]}));}));
   for (const operation of ['poll','claim'] as const) device.post('/api/devices/:id/'+operation,route(async(req,res)=>{const match=/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization')??'');if(!match) {res.sendStatus(401);return;}const id=String(req.params.id);const result=await store[operation](id,match[1]);if(operation==='claim'){const owner=await store.claimedOwner(id,match[1]);if(owner)notify?.(owner);}res.json(result);}));
+  device.post('/api/devices/:id/bindings/:binding/authorize',route(async(req,res)=>{
+    const match=/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization')??'');
+    if(!match) {res.sendStatus(401);return;}
+    if(!exact(req.body,['sessionId','generation'])) {res.sendStatus(400);return;}
+    const current=await store.authorize(String(req.params.id),String(req.params.binding),match[1],req.body.sessionId,req.body.generation);
+    if(!current) {res.sendStatus(401);return;}
+    res.json({sessionId:current.sessionId,generation:current.generation,grant:current.grant});
+  }));
   if (brokers) for (const operation of ['poll-operations','result'] as const) device.post('/api/devices/:id/bindings/:binding/'+operation,route(async(req,res)=>{
     const match=/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization')??'');
     if(!match) {res.sendStatus(401);return;}
