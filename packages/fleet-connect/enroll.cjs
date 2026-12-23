@@ -18,10 +18,10 @@ function client(base, fetcher=fetch) {
     return JSON.parse(text);
   };
 }
-async function enroll({base,ownerOrigin,provider,displayName,request=client(base),show=console.log,qr=()=>{},wait=sleep}) {
-  if(!['claude','codex'].includes(provider) || !/^[a-z][a-z0-9-]{0,31}$/.test(displayName)) throw Error('Invalid device details');
-  const proof=randomBytes(32).toString('base64url'), sessionId=randomUUID(), generation=randomBytes(16).toString('hex');
-  const descriptors=[{provider,displayName,sessionId,generation}];
+async function enroll({base,ownerOrigin,agents,request=client(base),show=console.log,qr=()=>{},wait=sleep}) {
+  if(!Array.isArray(agents) || agents.length<1 || agents.length>10 || new Set(agents.map(a=>a.displayName)).size!==agents.length || agents.some(a=>!['claude','codex'].includes(a.provider) || !/^[a-z][a-z0-9-]{0,31}$/.test(a.displayName))) throw Error('Invalid device details');
+  const proof=randomBytes(32).toString('base64url');
+  const descriptors=agents.map(({provider,displayName})=>({provider,displayName,sessionId:randomUUID(),generation:randomBytes(16).toString('hex')}));
   const response=await request('/api/devices/start',{proof,bindings:descriptors});
   if(!/^[a-f0-9-]{36}$/i.test(response.id) || !/^[A-Za-z0-9-]{4,128}$/.test(response.code)) throw Error('Invalid enrollment response');
   const verification=new URL(response.verificationUri), root=origin(base), owner=origin(ownerOrigin);
@@ -34,9 +34,9 @@ async function enroll({base,ownerOrigin,provider,displayName,request=client(base
     let status; try { status=await request('/api/devices/'+response.id+'/poll',{proof}); } catch(error) { if(error.retryAfter){interval=error.retryAfter;continue;} throw error; }
     if(status.status==='approved') {
       const binding=await request('/api/devices/'+response.id+'/claim',{proof});
-      if(binding.id!==response.id || !Array.isArray(binding.bindings) || binding.bindings.length!==1) throw Error('Invalid device binding');
-      const member=binding.bindings[0];
-      if(!/^[a-f0-9-]{36}$/i.test(member.id) || member.provider!==provider || member.displayName!==displayName || member.sessionId!==sessionId || member.generation!==generation || !['read','followup'].includes(member.grant)) throw Error('Invalid device binding');
+      if(binding.id!==response.id || !Array.isArray(binding.bindings) || binding.bindings.length!==descriptors.length) throw Error('Invalid device binding');
+      const ids=new Set();
+      for(const descriptor of descriptors){const matches=binding.bindings.filter(x=>x.sessionId===descriptor.sessionId);if(matches.length!==1)throw Error('Invalid device binding');const member=matches[0];if(!/^[a-f0-9-]{36}$/i.test(member.id)||ids.has(member.id)||member.provider!==descriptor.provider||member.displayName!==descriptor.displayName||member.generation!==descriptor.generation||!['read','followup'].includes(member.grant))throw Error('Invalid device binding');ids.add(member.id);}
       return {...binding,proof,origin:root.origin,ownerOrigin:owner.origin};
     }
     if(status.status==='revoked'||status.status==='expired') throw Error('Device request expired or revoked');
