@@ -1,11 +1,68 @@
 #!/usr/bin/env node
 'use strict';
-const {spawn}=require('node:child_process');const {realpathSync,statSync,existsSync,openSync,closeSync,unlinkSync}=require('node:fs');const {setTimeout:sleep}=require('node:timers/promises');const {enroll,origin}=require('./enroll.cjs');const {store,load,mutate,acquire,defaultPath}=require('./state.cjs');const {execute}=require('./session.cjs');
-function browser(url){const commands=process.platform==='win32'?['rundll32.exe',['url.dll,FileProtocolHandler',url]]:process.platform==='darwin'?['open',[url]]:['xdg-open',[url]];const child=spawn(commands[0],commands[1],{stdio:'ignore',detached:true,windowsHide:true});child.on('error',()=>{});child.unref();}
-async function post(base,route,body,proof,fetcher=fetch){if(!/^\/api\/devices\/[a-f0-9-]{36}\/bindings\/[a-f0-9-]{36}\/(?:poll-operations|result|events)$/i.test(route))throw Error('Invalid route');const r=await fetcher(new URL(route,origin(base)),{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+proof},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(12000)});if(!r.ok){const error=Error(r.status===401||r.status===403?'Device authorization revoked':'Device service unavailable');error.status=r.status;throw error;}const text=await r.text();if(Buffer.byteLength(text)>16384)throw Error('Invalid response');return JSON.parse(text);}
+const {spawn}=require('node:child_process');
+const {realpathSync,statSync,existsSync,renameSync}=require('node:fs');
+const {dirname,join}=require('node:path');
+const {randomUUID}=require('node:crypto');
+const {setTimeout:sleep}=require('node:timers/promises');
+const {enroll,origin}=require('./enroll.cjs');
+const {store,load,mutate,acquire,defaultPath}=require('./state.cjs');
+const {execute}=require('./session.cjs');
+function browser(url){const cmd=process.platform==='win32'?['rundll32.exe',['url.dll,FileProtocolHandler',url]]:process.platform==='darwin'?['open',[url]]:['xdg-open',[url]];const child=spawn(cmd[0],cmd[1],{stdio:'ignore',detached:true,windowsHide:true});child.on('error',()=>{});child.unref();}
+async function post(base,route,body,proof,fetcher=fetch){
+ if(!/^\/api\/devices\/[a-f0-9-]{36}\/bindings\/[a-f0-9-]{36}\/(?:poll-operations|result|events)$/i.test(route))throw Error('Invalid route');
+ const r=await fetcher(new URL(route,origin(base)),{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+proof},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(12000)});
+ if(!r.ok){const error=Error(r.status===401||r.status===403?'Device authorization denied':'Device service unavailable');error.status=r.status;throw error;}
+ const text=await r.text();if(Buffer.byteLength(text)>16384)throw Error('Invalid response');return JSON.parse(text);
+}
 function denyBinding(file,id){mutate(file,state=>{state.bindings=state.bindings.filter(x=>x.id!==id);if(!state.bindings.length)state.revoked=true;});}
-async function main(args){const file=defaultPath();if(args[0]==='revoke'){mutate(file,s=>{s.revoked=true});console.log('Local device revoked. Revoke it in Fleet to revoke the server grant too.');return;}
- if(args[0]==='connect') {const [base,ownerOrigin,...rest]=args.slice(1);const noBrowser=rest.includes('--no-browser');const shareAnswers=rest.includes('--share-answers');const terms=rest.filter(x=>x!=='--no-browser'&&x!=='--share-answers');if(!base||!ownerOrigin||terms.length<3||terms.length%3||terms.length>30)throw Error('Use connect DEVICE_ORIGIN OWNER_ORIGIN PROVIDER WORKSPACE ALIAS [PROVIDER WORKSPACE ALIAS ...] [--no-browser]');const previous=existsSync(file)?load(file):undefined;if(previous?.revoked)throw Error('Locally revoked');if(previous&&!previous.pending)return main(['run']);const agents=[];for(let i=0;i<terms.length;i+=3){const [provider,workspace,displayName]=terms.slice(i,i+3);const dir=realpathSync(workspace);if(!statSync(dir).isDirectory())throw Error('Workspace unavailable');agents.push({provider,workspace:dir,displayName});}if(previous&&(previous.origin!==origin(base).origin||previous.ownerOrigin!==origin(ownerOrigin).origin||JSON.stringify(previous.agents)!==JSON.stringify(agents)))throw Error('Pending device details changed');let opened=false;const onPending=pending=>{if(!previous)store(file,{origin:origin(base).origin,ownerOrigin:origin(ownerOrigin).origin,agents,pending,revoked:false},{create:true});};const binding=await enroll({base,ownerOrigin,agents,pending:previous?.pending,onPending,qr:url=>{try{require('qrcode-terminal').generate(url,{small:true})}catch{}if(!noBrowser&&!opened){opened=true;browser(url)}},show:console.log});binding.bindings=binding.bindings.map(member=>({...member,shareAnswers,workspace:agents.find(a=>a.displayName===member.displayName).workspace}));store(file,{...binding,revoked:false});console.log('Device connected.');return main(['run']);}
- if(args[0]!=='run')throw Error('Use connect, run, or revoke');const release=acquire(file+'.lock');try{const root=load(file);if(root.revoked)throw Error('Locally revoked');while(true){for(const member of root.bindings){const current=load(file);if(current.revoked)throw Error('Locally revoked');const active=current.bindings.find(x=>x.id===member.id);if(!active)continue;try{const base='/api/devices/'+current.id+'/bindings/'+active.id;const binding={...active,workspace:active.workspace,provider:active.provider,requests:active.requests,providerId:active.providerId,outbox:active.outbox,lastAnswer:active.lastAnswer,shareAnswers:active.shareAnswers};for(const event of active.outbox||[]){await post(current.origin,base+'/events',{sessionId:active.sessionId,generation:active.generation,...event},current.proof);mutate(file,latest=>{if(latest.revoked)throw Error('Locally revoked');const member=latest.bindings.find(x=>x.id===active.id);member.outbox=(member.outbox||[]).filter(x=>x.id!==event.id);});}const item=(await post(current.origin,base+'/poll-operations',{sessionId:active.sessionId,generation:active.generation},current.proof)).request;if(!item)continue;const persist=updated=>{mutate(file,latest=>{if(latest.revoked)throw Error('Locally revoked');const index=latest.bindings.findIndex(x=>x.id===active.id);if(index<0)throw Error('Binding removed');latest.bindings[index]={...latest.bindings[index],requests:updated.requests,providerId:updated.providerId,outbox:updated.outbox,lastAnswer:updated.lastAnswer};});};const guard=()=>{const latest=load(file);if(latest.revoked||!latest.bindings.some(x=>x.id===active.id))throw Error('Locally revoked')};const result=await execute(binding,item,persist,undefined,guard);const latest=load(file);if(latest.revoked)throw Error('Locally revoked');await post(current.origin,base+'/result',{sessionId:active.sessionId,generation:active.generation,requestId:item.id,result},current.proof);}catch(error){if(error.status===401||error.status===403){denyBinding(file,active.id);continue;}if(error instanceof TypeError||error.name==='TimeoutError'||error.status===429||error.status>=500)continue;throw error;}}await sleep(2000);}}finally{release();}}
+function canonical(agents){return agents.map(({provider,workspace,displayName})=>({provider,workspace,displayName})).sort((a,b)=>a.displayName.localeCompare(b.displayName));}
+function sameConnection(state,base,ownerOrigin,agents,shareAnswers){
+ if(state.origin!==origin(base).origin||state.ownerOrigin!==origin(ownerOrigin).origin)return false;
+ const saved=state.pending?state.agents:state.bindings;
+ if(!Array.isArray(saved)||JSON.stringify(canonical(saved))!==JSON.stringify(canonical(agents)))return false;
+ return state.pending ? (state.shareAnswers??false)===shareAnswers : saved.every(x=>(x.shareAnswers??false)===shareAnswers);
+}
+function retire(file,state){
+ const expired=state.pending && Number.isFinite(Date.parse(state.pending.response?.expiresAt)) && Date.parse(state.pending.response.expiresAt)<=Date.now();
+ if(!state.revoked&&!expired)throw Error('Revoke this device locally and in Fleet before replacement.');
+ const release=acquire(file+'.lock');let unlock;try{unlock=acquire(file+'.mutex');const current=load(file);if(JSON.stringify(current)!==JSON.stringify(state))throw Error('Device state changed');renameSync(file,join(dirname(file),'.retired-'+randomUUID()+'.json'));}finally{if(unlock)unlock();release();}
+}
+function markInterrupted(file){mutate(file,state=>{if(state.revoked||!Array.isArray(state.bindings))throw Error('Device unavailable');for(const binding of state.bindings){for(const request of Object.values(binding.requests||{})){if(request.status==='running'){request.status='unknown';binding.interrupted=true;delete binding.lastAnswer;}}}});}
+function eventFresh(event,now=Date.now()){const when=Date.parse(event?.occurredAt);return Number.isFinite(when)&&when<=now+30000&&when>=now-270000;}
+function removeEvent(file,id,eventId){mutate(file,state=>{if(state.revoked)throw Error('Locally revoked');const binding=state.bindings.find(x=>x.id===id);if(!binding)throw Error('Binding removed');binding.outbox=(binding.outbox||[]).filter(x=>x.id!==eventId);});}
+async function runOnce(file,memberId,send=post,executeFn=execute){
+ const current=load(file);if(current.revoked)throw Error('Locally revoked');const active=current.bindings.find(x=>x.id===memberId);if(!active)return;
+ const base='/api/devices/'+current.id+'/bindings/'+active.id;
+ for(const event of active.outbox||[]){if(!eventFresh(event)){removeEvent(file,active.id,event.id);continue;}try{await send(current.origin,base+'/events',{sessionId:active.sessionId,generation:active.generation,...event},current.proof);removeEvent(file,active.id,event.id);}catch(error){if([400,401,403,404,409,410,422].includes(error.status)){removeEvent(file,active.id,event.id);continue;}throw error;}}
+ let item;try{item=(await send(current.origin,base+'/poll-operations',{sessionId:active.sessionId,generation:active.generation},current.proof)).request;}catch(error){if(error.status===401||error.status===403){denyBinding(file,active.id);return;}throw error;}
+ if(!item)return;
+ if(typeof item.id!=='string'||item.id.length>64||item.sessionId!==active.sessionId||item.generation!==active.generation)throw Error('Stale binding');
+ if(active.interrupted&&item.op!=='progress')return;
+ const persist=updated=>mutate(file,latest=>{if(latest.revoked)throw Error('Locally revoked');const i=latest.bindings.findIndex(x=>x.id===active.id);if(i<0)throw Error('Binding removed');latest.bindings[i]={...latest.bindings[i],requests:updated.requests,providerId:updated.providerId,outbox:updated.outbox,lastAnswer:updated.lastAnswer};});
+ const guard=()=>{const latest=load(file);if(latest.revoked||!latest.bindings.some(x=>x.id===active.id))throw Error('Locally revoked');};
+ const result=active.interrupted?{sessionId:active.sessionId,generation:active.generation,state:'waiting',canFollowUp:false,summary:'Local session outcome is unknown. Revoke and reconnect before sending another task.'}:await executeFn(active,item,persist,undefined,guard);
+ guard();try{await send(current.origin,base+'/result',{sessionId:active.sessionId,generation:active.generation,requestId:item.id,result},current.proof);}catch(error){if([400,401,403,404,409,410,422].includes(error.status))return;throw error;}
+}
+async function main(args){
+ const file=defaultPath();if(args[0]==='revoke'){mutate(file,s=>{s.revoked=true});console.log('Local device revoked. Revoke it in Fleet to revoke the server grant too.');return;}
+ if(args[0]==='connect'){
+  const [base,ownerOrigin,...rest]=args.slice(1),noBrowser=rest.includes('--no-browser'),shareAnswers=rest.includes('--share-answers'),replace=rest.includes('--replace');
+  const terms=rest.filter(x=>!['--no-browser','--share-answers','--replace'].includes(x));
+  if(!base||!ownerOrigin||terms.length<3||terms.length%3||terms.length>30)throw Error('Use connect DEVICE_ORIGIN OWNER_ORIGIN PROVIDER WORKSPACE ALIAS [PROVIDER WORKSPACE ALIAS ...] [--no-browser] [--share-answers] [--replace]');
+  const agents=[];for(let i=0;i<terms.length;i+=3){const [provider,workspace,displayName]=terms.slice(i,i+3),dir=realpathSync(workspace);if(!statSync(dir).isDirectory())throw Error('Workspace unavailable');agents.push({provider,workspace:dir,displayName});}
+  let previous=existsSync(file)?load(file):undefined;
+  if(replace){if(!previous)throw Error('No device to replace');retire(file,previous);previous=undefined;console.log('Previous local state was retained privately. Ensure the old server grant is revoked.');}
+  if(previous?.revoked)throw Error('Locally revoked. Use --replace after revoking the old Fleet grant.');
+  if(previous&&!sameConnection(previous,base,ownerOrigin,agents,shareAnswers))throw Error('Connection details changed. Revoke the old grant and use --replace.');
+  if(previous&&!previous.pending)return main(['run']);
+  if(previous?.pending&&Date.parse(previous.pending.response.expiresAt)<=Date.now())throw Error('Pending authorization expired. Use --replace.');
+  let opened=false;const onPending=pending=>{if(!previous)store(file,{origin:origin(base).origin,ownerOrigin:origin(ownerOrigin).origin,agents,shareAnswers,pending,revoked:false},{create:true});};
+  const binding=await enroll({base,ownerOrigin,agents,pending:previous?.pending,onPending,qr:url=>{try{require('qrcode-terminal').generate(url,{small:true})}catch{}if(!noBrowser&&!opened){opened=true;browser(url);}},show:console.log});
+  binding.bindings=binding.bindings.map(member=>({...member,shareAnswers,workspace:agents.find(a=>a.displayName===member.displayName).workspace}));store(file,{...binding,revoked:false});console.log('Device connected.');return main(['run']);
+ }
+ if(args[0]!=='run')throw Error('Use connect, run, or revoke');
+ const release=acquire(file+'.lock');try{markInterrupted(file);while(true){const root=load(file);if(root.revoked)throw Error('Locally revoked');for(const member of root.bindings){try{await runOnce(file,member.id);}catch(error){if(error instanceof TypeError||error.name==='TimeoutError'||error.status===429||error.status>=500)continue;throw error;}}await sleep(2000);}}finally{release();}
+}
 if(require.main===module)main(process.argv.slice(2)).catch(error=>{console.error(error.message);process.exitCode=1});
-module.exports={main,post,denyBinding};
+module.exports={main,post,denyBinding,sameConnection,retire,markInterrupted,eventFresh,runOnce};
