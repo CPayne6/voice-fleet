@@ -18,15 +18,17 @@ function client(base, fetcher=fetch) {
     return JSON.parse(text);
   };
 }
-async function enroll({base,ownerOrigin,agents,request=client(base),show=console.log,qr=()=>{},wait=sleep}) {
+async function enroll({base,ownerOrigin,agents,request=client(base),show=console.log,qr=()=>{},wait=sleep,pending,onPending=()=>{}}) {
   if(!Array.isArray(agents) || agents.length<1 || agents.length>10 || new Set(agents.map(a=>a.displayName)).size!==agents.length || agents.some(a=>!['claude','codex'].includes(a.provider) || !/^[a-z][a-z0-9-]{0,31}$/.test(a.displayName))) throw Error('Invalid device details');
-  const proof=randomBytes(32).toString('base64url');
-  const descriptors=agents.map(({provider,displayName})=>({provider,displayName,sessionId:randomUUID(),generation:randomBytes(16).toString('hex')}));
-  const response=await request('/api/devices/start',{proof,bindings:descriptors});
+  const proof=pending?.proof ?? randomBytes(32).toString('base64url');
+  const descriptors=pending?.descriptors ?? agents.map(({provider,displayName})=>({provider,displayName,sessionId:randomUUID(),generation:randomBytes(16).toString('hex')}));
+  if(!/^[A-Za-z0-9_-]{43}$/.test(proof)||descriptors.length!==agents.length||descriptors.some((x,i)=>x.provider!==agents[i].provider||x.displayName!==agents[i].displayName))throw Error('Invalid pending device');
+  const response=pending?.response ?? await request('/api/devices/start',{proof,bindings:descriptors});
   if(!/^[a-f0-9-]{36}$/i.test(response.id) || !/^[A-Za-z0-9-]{4,128}$/.test(response.code)) throw Error('Invalid enrollment response');
   const verification=new URL(response.verificationUri), root=origin(base), owner=origin(ownerOrigin);
   if(verification.origin!==owner.origin || verification.pathname!=='/device' || verification.searchParams.getAll('code').length!==1 || verification.searchParams.get('code')!==response.code || [...verification.searchParams.keys()].some(x=>x!=='code') || verification.hash || verification.username || verification.password) throw Error('Invalid verification URL');
   const expiry=Date.parse(response.expiresAt); if(!Number.isFinite(expiry) || expiry<=Date.now() || expiry>Date.now()+30*60*1000) throw Error('Invalid expiration');
+  onPending({proof,descriptors,response});
   let interval=Math.min(60,Math.max(1,Number(response.intervalSeconds)||5));
   qr(verification.toString()); show('Open '+verification.toString()); show('Code: '+response.code);
   while(Date.now()<expiry) {

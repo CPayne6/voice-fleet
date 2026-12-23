@@ -16,19 +16,25 @@ function parse(provider,stream,prior) {
  }
  if(!id||typeof answer!=='string'||!answer.trim())throw Error('Provider result unavailable');return {id,answer:answer.trim().replace(/[\x00-\x1f\x7f]+/g,' ').slice(0,500)};
 }
-async function run(provider,id,workspace,prompt,launch=spawn) {
+async function run(provider,id,workspace,prompt,launch=spawn,guard=()=>{}) {
  const dir=realpathSync(workspace);if(!statSync(dir).isDirectory())throw Error('Workspace unavailable');if(typeof prompt!=='string'||!prompt.trim()||Buffer.byteLength(prompt)>8192)throw Error('Invalid prompt');
  const [bin,args]=command(provider,id);const env={};for(const k of ['PATH','HOME','USERPROFILE','SYSTEMROOT','TEMP','TMP','LOCALAPPDATA','APPDATA'])if(process.env[k])env[k]=process.env[k];
- return await new Promise((resolve,reject)=>{const child=launch(bin,args,{cwd:dir,env,stdio:['pipe','pipe','pipe'],shell:false,windowsHide:true});let out='',done=false;const finish=(error,value)=>{if(done)return;done=true;clearTimeout(timer);if(error)reject(error);else resolve(value)};const timer=setTimeout(()=>{child.kill();finish(Error('Provider timed out'))},120000);child.stdout.on('data',data=>{out+=data;if(Buffer.byteLength(out)>1048576){child.kill();finish(Error('Provider output exceeded limit'));}});child.stderr.resume();child.on('error',()=>finish(Error('Provider unavailable')));child.on('close',code=>{if(code!==0)return finish(Error('Provider failed'));try{finish(null,parse(provider,out,id))}catch{finish(Error('Provider result unavailable'))}});child.stdin.on('error',()=>{});child.stdin.end(prompt);});
+ return await new Promise((resolve,reject)=>{const child=launch(bin,args,{cwd:dir,env,stdio:['pipe','pipe','pipe'],shell:false,windowsHide:true});let out='',done=false;const finish=(error,value)=>{if(done)return;done=true;clearTimeout(timer);clearInterval(watch);if(error)reject(error);else resolve(value)};const timer=setTimeout(()=>{child.kill();finish(Error('Provider timed out'))},120000);const watch=setInterval(()=>{try{guard()}catch{child.kill();finish(Error('Device revoked'))}},500);child.stdout.on('data',data=>{out+=data;if(Buffer.byteLength(out)>1048576){child.kill();finish(Error('Provider output exceeded limit'));}});child.stderr.resume();child.on('error',()=>finish(Error('Provider unavailable')));child.on('close',code=>{if(code!==0)return finish(Error('Provider failed'));try{finish(null,parse(provider,out,id))}catch{finish(Error('Provider result unavailable'))}});child.stdin.on('error',()=>{});child.stdin.end(prompt);});
 }
-async function execute(state,request,persist,launch) {
- if(!request||request.sessionId!==state.sessionId||request.generation!==state.generation||state.revoked)throw Error('Stale binding');
- if(request.op==='progress')return {sessionId:state.sessionId,generation:state.generation,state:'running',canFollowUp:state.grant==='followup',summary:'Local session connected.'};
- if(request.op!=='followup'||state.grant!=='followup'||!/^[-A-Za-z0-9._]{1,128}$/.test(request.idempotencyKey)||typeof request.message!=='string'||/\b(?:approv(?:e|es|ed|ing|al|als)|authori[sz](?:e|es|ed|ing|ation)|force[\s-]*push)\b|(?:^|\s)--force(?:-with-lease)?\b/i.test(request.message))throw Error('Follow-up denied');
- state.requests??={};const prior=state.requests[request.idempotencyKey];if(prior){if(prior.message!==request.message)throw Error('Conflicting request');if(!prior.result)throw Error('Previous request outcome unknown');return prior.result;}
- if(Object.keys(state.requests).length>=1000)throw Error('Request limit reached');
- const requestId=randomUUID();state.requests[request.idempotencyKey]={message:request.message};persist(state);
- const result=await run(state.provider,state.providerId,state.workspace,request.message,launch);state.providerId=result.id;
- const value={sessionId:state.sessionId,generation:state.generation,idempotencyKey:request.idempotencyKey,requestId,response:result.answer};state.requests[request.idempotencyKey].result=value;persist(state);return value;
+
+function providerFor(state,persist,launch,guard) {
+ return {
+  async snapshot(sessionId,generation) {if(state.revoked||sessionId!==state.sessionId||generation!==state.generation)throw Error('Stale binding');return {sessionId,generation,state:'running',canFollowUp:state.grant==='followup',...(state.shareAnswers&&state.lastAnswer?{summary:state.lastAnswer}:{})};},
+  async acceptIfGeneration({sessionId,expectedGeneration,message,idempotencyKey}) {
+   if(state.revoked||state.grant!=='followup'||sessionId!==state.sessionId||expectedGeneration!==state.generation)throw Error('Stale binding');
+   state.requests??={};const old=state.requests[idempotencyKey];
+   if(old){if(old.message!==message)throw Error('Conflicting request');return {kind:'replayed',sessionId,generation:expectedGeneration,idempotencyKey,requestId:old.requestId};}
+   if(Object.keys(state.requests).length>=1000||Object.values(state.requests).some(x=>x.status==='running'))throw Error('Session busy');
+   const requestId=randomUUID();state.requests[idempotencyKey]={message,requestId,status:'running'};persist(state);
+   setImmediate(async()=>{try{const result=await run(state.provider,state.providerId,state.workspace,message,launch,guard);state.providerId=result.id;state.requests[idempotencyKey].status='completed';if(state.shareAnswers)state.lastAnswer=result.answer;state.outbox??=[];state.outbox.push({id:randomUUID(),kind:'completed',occurredAt:new Date().toISOString()});persist(state);}catch{state.requests[idempotencyKey].status='failed';state.outbox??=[];state.outbox.push({id:randomUUID(),kind:'failed',occurredAt:new Date().toISOString()});try{persist(state)}catch{}}});
+   return {kind:'accepted',sessionId,generation:expectedGeneration,idempotencyKey,requestId};
+  }
+ };
 }
-module.exports={command,parse,run,execute};
+async function execute(state,request,persist,launch,guard){const sdk=require(require('node:fs').existsSync(require('node:path').join(__dirname,'vendor','agent-sdk.cjs')) ? './vendor/agent-sdk.cjs' : '../agent-sdk/index.cjs');return sdk.execute(state,request,providerFor(state,persist,launch,guard));}
+module.exports={command,parse,run,execute,providerFor};

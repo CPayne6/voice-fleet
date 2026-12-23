@@ -17,5 +17,6 @@ function store(file,state,{create=false}={}) {
  } finally {if(fd!==undefined)fs.closeSync(fd);try{fs.unlinkSync(tmp)}catch{}}
 }
 function load(file){const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.size>262144||(process.platform!=='win32'&&(s.mode&0o077)))throw Error('Unsafe state file');return JSON.parse(crypt(fs.readFileSync(file,'utf8'),false));}
+function mutate(file,fn){const lock=file+'.mutex';let fd;try{fd=fs.openSync(lock,'wx',0o600);const state=load(file);const result=fn(state);store(file,state);return result;}finally{if(fd!==undefined){fs.closeSync(fd);fs.unlinkSync(lock);}}}
 function defaultPath(){return path.join(os.homedir(),'.fleet-connect','device.json');}
-module.exports={store,load,defaultPath};
+module.exports={store,load,mutate,defaultPath};
