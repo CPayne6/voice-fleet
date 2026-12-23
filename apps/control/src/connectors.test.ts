@@ -134,6 +134,7 @@ test('AoE configuration allows only a private socket and read-only aliases', lin
     { ...entry, socketPath: '/private/../aoe/api.sock' },
     { ...entry, sessions: [{ ...entry.sessions[0], allowFollowUp: false }] },
     { ...entry, sessions: [{ ...entry.sessions[0], allowFollowUp: true }] },
+    { ...entry, sessions: [{ ...entry.sessions[0], expectedGeneration: 'fixture-generation' }] },
   ]) {
     fixture.write({ connectors: [invalid] });
     assert.throws(loadConnectors, { code: 'invalid-config' });

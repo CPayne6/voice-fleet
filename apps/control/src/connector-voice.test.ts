@@ -169,6 +169,46 @@ test('two-provider voice reads stay bound to the pinned generation across reconn
   assert.deepEqual([...cloud.writes, ...lab.writes, ...localCalls, ...reconnected.localCalls], []);
 });
 
+test('pinned HTTP monitoring stays read-only even when the provider offers follow-ups', async t => {
+  const generation = 'pinned-monitor-generation';
+  const sessions = [
+    { id:'opaque-a', alias:'atlas', expectedGeneration:generation },
+    { id:'opaque-b', alias:'build', expectedGeneration:generation, allowFollowUp:false },
+  ];
+  const rows: ExternalSession[] = sessions.map(({ id }) => ({
+    id, name:'provider-title', state:'running', generation, canFollowUp:true,
+  }));
+  const provider = await loopbackConnector(rows);
+  t.after(provider.close);
+  const connectors = connectorsFromSettings({ connectors: [
+    { name:'cloud', driver:'http', baseUrl:provider.baseUrl, token, sessions },
+  ] });
+  const connector = connectors.get('cloud')!;
+  const { ask, localCalls } = voiceTranscript(connectors);
+  assert.equal(await ask('list sessions on cloud'), 'Sessions on cloud: atlas, build.');
+  for (const { id, alias } of sessions) {
+    assert.equal(await ask('check session '+alias+' on cloud'), 'Session '+alias+' on cloud is running. Follow-ups are disabled.');
+    assert.equal(await ask('tell session '+alias+' on cloud to check the layout'), 'Follow-ups are disabled for '+alias+' on cloud.');
+    const before = provider.calls.length;
+    await assert.rejects(connector.sendFollowUp(id, { message:'Inspect the layout', idempotencyKey:'fixture-turn' }),
+      { code:'denied' });
+    assert.equal(provider.calls.length, before);
+  }
+  for (const row of rows) {
+    provider.progress.set(row.id, { state:'completed', canFollowUp:true, generation:'other-generation' });
+  }
+  assert.equal(await ask('check session atlas on cloud'), 'Could not check session atlas on cloud.');
+  provider.progress.set(rows[1].id, { state:'running', canFollowUp:true });
+  assert.equal(await ask('check session build on cloud'), 'Could not check session build on cloud.');
+  delete rows[0].generation;
+  rows[1].generation = 'other-generation';
+  assert.equal(await ask('list sessions on cloud'), 'No unambiguous session names on cloud.');
+  assert.equal(await ask('check session atlas on cloud'), 'No session named atlas on cloud.');
+  assert.equal(await ask('check session build on cloud'), 'No session named build on cloud.');
+  assert.deepEqual(provider.writes, []);
+  assert.deepEqual(localCalls, []);
+});
+
 test('app bootstrap wires private HTTP and read-only Unix connector configuration to authenticated transcripts',
   { skip: process.platform !== 'linux' }, async t => {
     const dir = await mkdtemp(join(await realpath(tmpdir()), 'fleet-connector-boot-'));
