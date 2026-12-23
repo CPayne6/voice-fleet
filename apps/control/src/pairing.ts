@@ -15,7 +15,7 @@ export class PairingStore {
     if (!safeField(issuer,500) || !safeField(subject,500)) throw Error('Invalid owner identity');
   }
   async start(input:Start) {
-    if (!input || !safeField(input.displayName,100) || !safeField(input.sessionId,200) || !safeField(input.generation,200) || !validProof(input.proof)) throw Error('Invalid pairing request');
+    if (!input || !(typeof input.displayName === 'string' && input.displayName.length <= 32 && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(input.displayName)) || !safeField(input.sessionId,200) || !safeField(input.generation,200) || !validProof(input.proof)) throw Error('Invalid pairing request');
     const code=randomBytes(16).toString('hex');
     const {rows}=await this.db.query(`INSERT INTO identity.pairings(issuer,subject,display_name,session_id,generation,code_hash,proof_hash,expires_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,now()+interval '10 minutes') RETURNING id,expires_at`,

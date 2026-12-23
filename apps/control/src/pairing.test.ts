@@ -13,14 +13,15 @@ test('pairing requires owner approval and single-use device claim, scoped genera
     const owner=new PairingStore(db,'issuer','owner');
     const other=new PairingStore(db,'issuer','other');
     const proof=randomBytes(32).toString('base64url');
-    const request=await owner.start({displayName:'Untrusted agent',sessionId:'opaque-session',generation:'provider-generation',proof});
+    await assert.rejects(owner.start({displayName:'Invalid name',sessionId:'opaque-session',generation:'provider-generation',proof}));
+    const request=await owner.start({displayName:'untrusted-agent',sessionId:'opaque-session',generation:'provider-generation',proof});
     const stored=await db.query<{code_hash:string;proof_hash:string}>('SELECT code_hash,proof_hash FROM identity.pairings WHERE id=$1',[request.id]);
     assert.notEqual(stored.rows[0].code_hash,request.code);
     assert.notEqual(stored.rows[0].proof_hash,proof);
     await assert.rejects(owner.claim(request.id,proof));
     await assert.rejects(other.preview(request.code));
     const preview=await owner.preview(request.code);
-    assert.equal(preview.displayName,'Untrusted agent');
+    assert.equal(preview.displayName,'untrusted-agent');
     assert.equal(preview.generation,'provider-generation');
     await owner.approve(request.id,'read');
     await assert.rejects(owner.claim(request.id,randomBytes(32).toString('base64url')));
@@ -77,5 +78,18 @@ test('active bindings remain visible despite many pending and revoked records', 
     assert.equal(JSON.stringify(list).includes(proof),false);
     await store.revoke(item.id);
     assert.deepEqual(await store.list(),[]);
+  } finally {await db.close();}
+});
+
+test('concurrent claims have exactly one winner', async () => {
+  const db=new PGlite();
+  try {
+    await migrate(sql=>db.exec(sql));
+    const store=new PairingStore(db,'issuer','owner');
+    const proof=randomBytes(32).toString('base64url');
+    const item=await store.start({displayName:'agent',sessionId:'session',generation:'generation',proof});
+    await store.approve(item.id,'followup');
+    const claims=await Promise.allSettled([store.claim(item.id,proof),store.claim(item.id,proof)]);
+    assert.equal(claims.filter(result=>result.status==='fulfilled').length,1);
   } finally {await db.close();}
 });
