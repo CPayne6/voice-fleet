@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application' version '8.11.1'
+    id 'org.jetbrains.kotlin.android' version '2.2.10'
+}
+
+android {
+    namespace 'com.voicefleet.app.usb'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.voicefleet.app.usb'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType('release')) { variant ->
+        variant.enable = false
+    }
+}
+
+kotlin {
+    jvmToolchain(17)
+    sourceSets.main {
+        kotlin.srcDir '../../'
+        kotlin.include 'FleetCall.kt', 'standalone/MainActivity.kt', 'com/voicefleet/app/usb/**'
+    }
+}
+
+dependencies {
+    implementation 'io.livekit:livekit-android:2.32.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.5.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+}
