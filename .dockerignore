@@ -35,6 +35,8 @@
 !packages/fleet/src/
 !packages/fleet/src/**
 !packages/fleet-connect/
+!packages/fleet-connect/*.cjs
+!packages/fleet-connect/package.json
 !packages/theme/
 !packages/theme/package.json
 !packages/theme/theme.css
