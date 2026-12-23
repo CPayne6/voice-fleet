@@ -35,7 +35,7 @@ export async function startHosted(env:Env=process.env){
  const devices=new HostedDevices(pool,config.ownerOrigin),brokers=new HostedBrokers(devices),events=new HostedEvents(pool),voices=new HostedVoices(brokers,events);
  const verify=createHostedOwnerVerifier({issuer:config.issuer,audience:config.audience});
  let io:ReturnType<typeof attachHostedLive>|undefined;
- const apps=createHostedHttp(devices,verify,config.ownerOrigin,brokers,events,owner=>{if(io)notifyHostedOwner(io,owner);},voices,{deviceOrigin:config.deviceOrigin,...(config.connectArchive?{connectArchive:config.connectArchive}:{})});
+ const apps=createHostedHttp(devices,verify,config.ownerOrigin,brokers,events,owner=>{if(io)notifyHostedOwner(io,owner);},voices,{deviceOrigin:config.deviceOrigin,...(config.connectArchive?{connectArchive:config.connectArchive}:{})},async()=>{await pool.query('SELECT 1');});
  apps.owner.get(['/', '/device'],(_req,res)=>res.sendFile(resolve(ui,'login.html')));apps.owner.use(express.static(ui,{index:'index.html'}));
  ownerServer=createServer(apps.owner);deviceServer=createServer(apps.device);io=attachHostedLive(ownerServer,config.ownerOrigin,verify);
  const listen=(server:Server,port:number)=>new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',()=>{server.off('error',reject);resolve();});});

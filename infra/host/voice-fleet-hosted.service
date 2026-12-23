@@ -1,0 +1,24 @@
+[Unit]
+Description=Voice Fleet hosted owner and device control
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fleet-hosted
+Group=fleet-hosted
+WorkingDirectory=/opt/voice-fleet/current/runner
+EnvironmentFile=/etc/voice-fleet/hosted.env
+Environment=NODE_ENV=production
+Environment=FLEET_UI=/opt/voice-fleet/current/runner/public
+ExecStart=/usr/bin/node /opt/voice-fleet/current/runner/dist/hosted-main.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
