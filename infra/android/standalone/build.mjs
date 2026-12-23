@@ -7,6 +7,8 @@ import {hostedOrigin, appLinkFilter} from './app-links.mjs';
 
 const trust=ownerTrust(process.argv.slice(2));
 const hosted=hostedOrigin(process.env.FLEET_HOSTED_ORIGIN);
+const headsetTest=process.env.FLEET_HEADSET_TEST === '1';
+if (headsetTest && (hosted || trust)) throw Error('Headset test builds cannot contain hosted links or owner trust');
 const src=fileURLToPath(new URL('.',import.meta.url));
 const base=resolve(src,'../../../artifacts/phone');
 const work=mkdtempSync(join(base,'build-'));
@@ -40,6 +42,16 @@ for (const [i,aar] of files(libs,'.aar').entries()) {
   }
 }
 let manifest=join(src,'AndroidManifest.xml');
+if (headsetTest) {
+  const original=readFileSync(manifest,'utf8');
+  let test=original.replace('package="com.voicefleet.app"','package="com.voicefleet.app.headsettest"')
+    .replaceAll('com.voicefleet.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION','com.voicefleet.app.headsettest.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION')
+    .replace('android:label="Voice Fleet"','android:label="Fleet Test"');
+  for (const name of ['MainActivity','CallPermission','FleetCall']) test=test.replace(`android:name=".${name}"`,`android:name="com.voicefleet.app.${name}"`);
+  if (test === original || !test.includes('package="com.voicefleet.app.headsettest"')) throw Error('Test manifest could not be constructed');
+  manifest=join(work,'headset-test-manifest.xml');
+  writeFileSync(manifest,test);
+}
 run(aapt,['compile','--dir',join(src,'res'),'-o','app.zip']);
 overlays.push('-R','app.zip');
 if (trust) {
@@ -77,7 +89,7 @@ run('javac',['--release','11','-d','rclasses',...sources]);
 run('jar',['cf','resources.jar','-C','rclasses','.']);
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',[platform,...jars].join(delimiter),'-jvm-target','17','-d','phone.jar',
-  join(src,'MainActivity.kt'),join(src,'OwnerGuard.kt'),join(src,'../FleetCall.kt')]);
+  join(src,'MainActivity.kt'),join(src,'OwnerGuard.kt'),join(src,'HeadsetCheck.kt'),join(src,'../FleetCall.kt')]);
 const testClasspath=[join(work,'phone.jar'),...jars.filter(file=>file.includes('kotlin-stdlib'))];
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',testClasspath.join(delimiter),'-jvm-target','17','-d','headset-test.jar',
@@ -91,4 +103,4 @@ if (!existsSync(signing)) run('keytool',['-genkeypair','-storetype','PKCS12','-k
   '-storepass','android','-alias','fleet','-keyalg','RSA','-keysize','3072','-validity','3650','-dname','CN=Voice Fleet Local Debug']);
 run('java',['-cp',tool('apksig-'),join(src,'PackagePhone.java'),signing,...native,'--',...jars]);
 run(aapt,['dump','badging','signed.apk']);
-copyFileSync(join(work,'signed.apk'),join(base,trust?'voice-fleet-owner-arm64.apk':'voice-fleet-arm64.apk'));
+copyFileSync(join(work,'signed.apk'),join(base,headsetTest?'fleet-headset-test-arm64.apk':trust?'voice-fleet-owner-arm64.apk':'voice-fleet-arm64.apk'));

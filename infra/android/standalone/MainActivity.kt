@@ -24,6 +24,7 @@ import java.util.Locale
 class MainActivity : Activity() {
     private lateinit var browser: WebView
     private lateinit var address: TextView
+    private lateinit var headsetCheck: HeadsetCheck
     private val preferences by lazy { getSharedPreferences("fleet", MODE_PRIVATE) }
     private var pendingLink: String? = null
     private var waitingForGithub = false
@@ -82,6 +83,12 @@ class MainActivity : Activity() {
             }
         })
         root.addView(bar)
+        val checkRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(12, 0, 12, 4) }
+        val checkStatus = TextView(this).apply { setTextColor(Color.LTGRAY); textSize = 13f; text = "Offline Bluetooth audio check"; setPadding(8, 12, 4, 4) }
+        headsetCheck = HeadsetCheck(this) { checkStatus.text = it }
+        checkRow.addView(Button(this).apply { text = "Check headset"; setOnClickListener { requestHeadsetCheck() } })
+        checkRow.addView(checkStatus, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(checkRow)
         browser = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -140,11 +147,12 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Connect to Fleet")
             .setMessage("Continue to $hosted, or enter a self-hosted server address.")
             .setPositiveButton("Continue") { _, _ -> preferences.edit().putString("origin", hosted).apply(); loadServer(hosted) }
-            .setNegativeButton("Self-hosted") { _, _ -> editServer() }.show()
+            .setNegativeButton("Self-hosted") { _, _ -> editServer() }
+            .setNeutralButton("Check headset") { _, _ -> requestHeadsetCheck() }.show()
     }
     private fun editServer() {
         val input = EditText(this).apply { hint = "https://fleet.example.com"; setSingleLine(); setText(preferences.getString("origin", "")) }
-        val dialog = AlertDialog.Builder(this).setTitle("Fleet server origin").setMessage("Enter a trusted HTTPS server address.").setView(input).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create()
+        val dialog = AlertDialog.Builder(this).setTitle("Fleet server origin").setMessage("Enter a trusted HTTPS server address.").setView(input).setNegativeButton("Cancel", null).setNeutralButton("Check headset") { _, _ -> requestHeadsetCheck() }.setPositiveButton("Save", null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val value = origin(input.text.toString())
@@ -164,7 +172,19 @@ class MainActivity : Activity() {
         }
         dialog.show()
     }
+    private fun requestHeadsetCheck() {
+        if (android.os.Build.VERSION.SDK_INT >= 31 && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT), 27)
+        else headsetCheck.start()
+    }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == 27) {
+            if (results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) headsetCheck.start()
+            else android.widget.Toast.makeText(this, "Nearby device access is needed to check Bluetooth audio.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     @Suppress("DEPRECATION")
     override fun onBackPressed() { if (browser.canGoBack()) browser.goBack() else super.onBackPressed() }
-    override fun onDestroy() { browser.destroy(); super.onDestroy() }
+    override fun onDestroy() { headsetCheck.close(); browser.destroy(); super.onDestroy() }
 }
