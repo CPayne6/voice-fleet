@@ -3,6 +3,7 @@ import { AccessToken } from 'livekit-server-sdk';
 import { randomUUID } from 'node:crypto';
 import { destructiveIntent, type Job, type JobStore, type Session } from './jobs';
 import type { ApprovalStore } from './approvals';
+import type { PairedEvents } from './paired-events';
 import { allowedProject, projectSummary } from './projects';
 import { Announcements, normalizeSessionName, taskStatus, type SessionSelector } from '@fleet/core';
 import { SessionConnectorError, type ExternalSession, type ExternalSessionState, type SessionConnector } from '@fleet/core/dist/session-connector';
@@ -85,7 +86,7 @@ export class VoiceRoom {
     private readonly approvals?: Pick<ApprovalStore,'pending'>,
     private readonly connectors: ReadonlyMap<string, SessionConnector> = new Map(),
     private readonly plugins?: LinkedPlugins,
-    private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>) {}
+    private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>, private readonly pairedEvents?: PairedEvents) {}
 
   private async approvalPrompt(job: Job, pending?: ReturnType<ApprovalStore['pending']>) {
     const approval = (await (pending ?? this.approvals?.pending()))?.find(item => item.jobId === job.id);
@@ -299,7 +300,7 @@ export class VoiceRoom {
           return Array.from(counts, ([state,n]) => n+' '+state).join(', ') || 'No jobs yet.';
         },
         updates: mode => {
-          if (mode === 'digest') return this.updates.drain().join(' ') || 'No pending updates.';
+          if (mode === 'digest') return this.digestUpdates();
           if (mode === 'snooze') { this.updates.snooze(); return 'Routine updates paused for fifteen minutes.'; }
           this.updates.mode = mode === 'batch' ? 'digest' : 'live';
           return this.updates.mode === 'digest' ? 'Digest mode.' : 'Live mode.';
@@ -354,6 +355,39 @@ export class VoiceRoom {
     return {url,readyProbe:true,expiresAt,token:jwt};
   }
 
+  private async digestUpdates(): Promise<string> {
+    const messages=this.updates.drain();
+    if (this.pairedEvents && messages.length < 3) {
+      for (const event of await this.pairedEvents.pending()) {
+        if (messages.length >= 3) break;
+        if (!await this.pairedEvents.markDelivered(event)) continue;
+        const phrases={started:'has started.',progress:'has an update.',completed:'is finished.',failed:'failed. Check the task details.',blocked:'needs your input.'};
+        messages.push('Session '+event.alias+' on paired '+phrases[event.kind]);
+      }
+    }
+    return messages.join(' ') || 'No pending updates.';
+  }
+  private async deliverPairedEvents(room: Room) {
+    if (!this.pairedEvents) return;
+    const sender=room.localParticipant;
+    const targets=[...room.remoteParticipants.values()].map(p=>p.identity).filter(id=>this.authorized(id));
+    if (!sender || !targets.length) return;
+    for (const event of await this.pairedEvents.pending()) {
+      if (event.kind !== 'blocked' && !this.updates.routineAllowed()) continue;
+      if (!await this.pairedEvents.markDelivered(event)) continue;
+      const id='paired-event:'+event.sequence;
+      const message=this.updates.receive({id,task:'paired:'+event.pairingId,subject:'Session '+event.alias+' on paired',kind:event.kind});
+      if (message) {
+        try {
+          const live=targets.filter(id=>this.authorized(id));
+          if (!live.length) throw Error('No active voice session');
+          await sender.publishData(new TextEncoder().encode(JSON.stringify({type:'response',proactive:true,text:message})),{reliable:true,destination_identities:live});
+        } catch { this.updates.deliveryFailed(id); await this.pairedEvents.release(event); continue; }
+      }
+
+    }
+  }
+
   private async announceChanges(room: Room) {
     if (this.checking) return;
     this.checking = true;
@@ -361,6 +395,7 @@ export class VoiceRoom {
       const targets = [...room.remoteParticipants.values()].map(p => p.identity).filter(id => this.authorized(id));
       const sender = room.localParticipant;
       if (!targets.length || !sender) return;
+      await this.deliverPairedEvents(room);
       const jobs = await this.jobs.list();
       let pending: ReturnType<ApprovalStore['pending']> | undefined;
       for (const job of jobs) {
