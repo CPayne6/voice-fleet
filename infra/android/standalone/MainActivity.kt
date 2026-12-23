@@ -37,6 +37,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        ReplyHistory.purgeLegacy(this)
         window.statusBarColor = Color.rgb(16, 18, 21)
         window.navigationBarColor = Color.rgb(16, 18, 21)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(16, 18, 21)) }
@@ -67,6 +68,8 @@ class MainActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     val uri = android.net.Uri.parse(url)
+                    if (uri.path?.startsWith("/cdn-cgi/access/") == true || (uri.scheme == "https" && origin("https://${uri.authority}") != preferences.getString("origin", null)))
+                        OwnerSession.invalidate(this@MainActivity)
                     address.text = if (uri.scheme == "https") uri.authority else ""
                 }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = !request.url.scheme.equals("https", true)
@@ -99,6 +102,7 @@ class MainActivity : Activity() {
                 if (value == null) { input.error = "Enter an HTTPS origin without a path or credentials"; return@setOnClickListener }
                 val old = preferences.getString("origin", null)
                 if (old != value) {
+                    OwnerSession.invalidate(this)
                     preferences.edit().remove("origin").apply()
                     ReplyHistory.clear(this)
                     stopService(Intent(this, FleetCall::class.java))
