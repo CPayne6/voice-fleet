@@ -1,0 +1,47 @@
+* { box-sizing: border-box }
+:root {
+  color-scheme: dark;
+  --background: #11131a;
+  --panel: #191c26;
+  --raised: #202431;
+  --line: #34394a;
+  --text: #f4f5fb;
+  --soft: #aeb6c8;
+  --accent: #c1b4ff;
+  --mono: 12px/1.55 ui-monospace, Consolas, monospace;
+}
+body { margin: 0; background: var(--background); color: var(--text); font: 14px/1.5 Inter, "Segoe UI", system-ui, sans-serif }
+button, input, textarea { font: inherit; color: inherit }
+button { border: 0; background: transparent; border-radius: 8px; cursor: pointer }
+button:disabled { opacity: .58; cursor: default }
+button:hover:not(:disabled) { background: var(--raised) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+h1, h2, h3, p { margin: 0 }
+h2, h3, p { overflow-wrap: anywhere }
+h2 { font-size: 15px; font-weight: 670 }
+small { color: var(--soft) }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0 }
+
+.topbar { background: #151821; border-bottom: 1px solid #2b3040 }
+.header-inner { width: min(1080px, calc(100% - 64px)); min-height: 68px; margin-inline: auto; display: flex; align-items: center; gap: 20px; padding-block: 10px }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); font-size: 16px; font-weight: 680; letter-spacing: -.025em; text-decoration: none; white-space: nowrap }
+.brand-mark { display: flex; gap: 3px; align-items: end; justify-content: center; width: 32px; height: 32px; padding-bottom: 8px; color: var(--accent); border: 1px solid #5a4d86; background: #2b2443; border-radius: 9px }
+.brand-mark i { width: 3px; height: 7px; border-radius: 3px; background: currentColor }
+.brand-mark i:nth-child(2) { height: 12px }
+.brand-mark i:nth-child(3) { height: 16px }
+h1 { font-size: clamp(34px, 5vw, 46px); line-height: 1.12; letter-spacing: -.06em; font-weight: 680 }
+.button, .secondary-button { display: inline-flex; align-items: center; text-decoration: none; padding: 8px 13px; min-height: 38px; border: 1px solid var(--line); white-space: nowrap; font-size: 13px; font-weight: 610 }
+.secondary-button { background: var(--panel); color: var(--text) }
+.button { border-color: transparent; background: var(--accent); color: #20163d }
+.button:hover:not(:disabled) { background: #d4caff }
+
+h3 { font-size: 13px; font-weight: 650 }
+
+@media (max-width: 600px) {
+  .header-inner { width: calc(100% - 32px); min-height: 61px; gap: 10px; flex-wrap: wrap }
+  .brand { gap: 7px; font-size: 15px }
+  .brand-mark { width: 28px; height: 28px; padding-bottom: 6px }
+}
+@media (max-width: 340px) {
+  .header-inner { width: calc(100% - 24px); gap: 7px }
+}

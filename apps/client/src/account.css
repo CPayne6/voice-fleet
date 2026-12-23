@@ -1,0 +1,12 @@
+main { width: min(960px, calc(100% - 64px)); margin: 0 auto; padding: 48px 0 56px }
+.account-page { width: min(440px, calc(100% - 32px)); padding-top: clamp(32px, 10vw, 92px) }
+.account-panel { padding: clamp(18px, 5vw, 28px); background: var(--panel); border: 1px solid var(--line); border-radius: 14px }
+.account-panel h1 { font-size: clamp(28px, 7vw, 36px) }
+.account-summary { color: var(--soft); margin-top: 10px }
+.account-summary strong { color: var(--text) }
+.account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 22px }
+.account-actions a { display: inline-flex; align-items: center; border-radius: 8px; text-decoration: none }
+.account-link:hover { background: var(--raised) }
+
+@media (max-width: 600px) { main { width: calc(100% - 32px); padding-top: 29px } }
+@media (max-width: 340px) { main { width: calc(100% - 24px) } }
