@@ -18,6 +18,8 @@ For voice, configure the existing `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `LIVE
 
 Optionally set both `FLEET_CONNECT_ARCHIVE_URL` and `FLEET_CONNECT_ARCHIVE_SHA256` after publishing a verified local-connect archive. The URL must be on the exact device origin without a query or fragment, and the digest must be 64 lowercase hexadecimal characters. Serve the pinned archive directly without redirects. The capability is omitted when not configured; do not put credentials in the archive or URL.
 
+Only after verifying that exact pinned archive supports local `--allow-edits`, the operator may also set `FLEET_CONNECT_ARCHIVE_SUPPORTS_EDITS=1` to expose the optional per-workspace checkbox. This capability advertises compatibility; it grants no write permission. Local opt-in and a separate current follow-up grant are both required. Revocation checks are not atomic with every local filesystem write, so they cannot retract a write that has already begun.
+
 These settings describe a deployment; they do not provision Cloudflare, a database, LiveKit, speech recognition, or provider credentials. Test the ingress and recovery procedures in an isolated environment before admitting owners.
 
 ## Linux package and service
