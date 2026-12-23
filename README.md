@@ -6,6 +6,8 @@ Start with the [private-only Linux trial](docs/SETUP.md#private-only-cloudflare-
 
 ## Try typed session commands
 
+For the [local USB and browser fixture](docs/USB-DEMO.md), run `pnpm demo:usb`.
+
 From the repository root, install dependencies with `pnpm install --frozen-lockfile` and run `pnpm demo:sessions`. Type one transcript per line. Use sample text only because the terminal prints each accepted message verbatim as JSON.
 
 ```text

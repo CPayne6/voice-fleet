@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { Controller, Get, Module, OnApplicationShutdown, ServiceUnavailableException } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import type { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { resolve } from 'node:path';
 import { Pool } from 'pg';
@@ -83,7 +83,8 @@ async function listenForWorkerChanges(app: NestExpressApplication, io: ReturnTyp
   listener.start();
   app.getHttpServer().once('close', () => { void listener.close(); });
 }
-export async function createApp(store?: JobStore, verify?: (token: string) => Promise<string>, mode: Mode = 'disabled', approvals?: ApprovalStore) {
+export async function createApp(store?: JobStore, verify?: (token: string) => Promise<string>, mode: Mode = 'disabled',
+  approvals?: ApprovalStore, beforeStatic?: RequestHandler) {
   if (!store && mode !== 'disabled') throw Error('Workers require a database');
   const connectors = loadConnectors();
   let stop: (() => Promise<void>) | undefined;
@@ -219,6 +220,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
       next();
     });
   }
+  if (beforeStatic) app.use(beforeStatic);
   app.useStaticAssets(resolve(__dirname, process.env.FLEET_UI ?? '../../client/dist'));
   return { app, io };
 }

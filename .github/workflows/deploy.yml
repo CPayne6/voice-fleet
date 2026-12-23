@@ -30,7 +30,7 @@ jobs:
       - run: node --test infra/host/install.test.cjs infra/host/preflight.test.cjs infra/host/update.test.cjs
       - run: pnpm test:browser
       - run: pnpm test:voice
-      - run: node --test examples/http-adapter/adapter.test.cjs tools/demo-sessions.test.cjs
+      - run: node --test examples/http-adapter/adapter.test.cjs tools/demo-sessions.test.cjs tools/demo-usb.test.cjs
       - name: Run offline provider fixtures in disposable containers
         run: |
           docker build -t fleet-check:ci infra/check-worker

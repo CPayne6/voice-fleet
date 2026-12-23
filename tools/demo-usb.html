@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fleet USB simulation</title>
+  <script src="/fixture.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Fleet USB simulation</h1>
+    <form>
+      <label for="command">Type a command</label>
+      <input id="command" maxlength="2000" size="36" value="check session atlas on cloud" required>
+      <button>Send</button>
+    </form>
+    <p id="result" role="status"></p>
+    <p>Try <code>list sessions on cloud</code> or <code>tell session atlas on cloud to inspect the layout</code>.</p>
+    <p><a href="/api/local-fixture/deliveries">Simulated delivery counts</a></p>
+  </main>
+</body>
+</html>
