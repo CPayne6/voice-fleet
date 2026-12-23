@@ -9,6 +9,10 @@ import { WorkerListener } from './listener';
 import { Announcements } from '@fleet/core';
 import { migrate } from './database';
 import { createAccessVerifier } from './access';
+import { createServiceVerifier, isAgentRoute } from './service-access';
+import { PairingStore } from './pairing';
+import { createPairingControllers } from './pairing-controller';
+import { PairedBroker, pairedNamespace } from './paired-broker';
 import { JobStore } from './jobs';
 import { ApprovalStore } from './approvals';
 import { loadConnectors } from './connectors';
@@ -75,7 +79,11 @@ async function bootstrap() {
       throw error;
     }
   }
-  const { app, io } = await createApp(pool ? new JobStore(pool) : undefined, verify, workerMode(), pool ? new ApprovalStore(pool) : undefined);
+  const agentAudience = process.env.CF_ACCESS_AGENT_AUD;
+  const agentClientId = process.env.CF_ACCESS_AGENT_CLIENT_ID;
+  if (!!agentAudience !== !!agentClientId || ((agentAudience || agentClientId) && (!verify || !pool || !process.env.FLEET_PLUGIN_OWNER_SUB || !process.env.CF_ACCESS_TEAM || agentAudience === process.env.CF_ACCESS_AUD))) throw Error('Invalid paired agent configuration');
+  const agentVerify = agentAudience && agentClientId ? createServiceVerifier({ issuer:'https://'+process.env.CF_ACCESS_TEAM+'.cloudflareaccess.com', audience:agentAudience, clientId:agentClientId }) : undefined;
+  const { app, io } = await createApp(pool ? new JobStore(pool) : undefined, verify, workerMode(), pool ? new ApprovalStore(pool) : undefined, undefined, pool, agentVerify);
   app.enableShutdownHooks();
   if (pool) await listenForWorkerChanges(app, io);
   await app.listen(3210, process.env.FLEET_BIND ?? '127.0.0.1');
@@ -87,7 +95,7 @@ async function listenForWorkerChanges(app: NestExpressApplication, io: ReturnTyp
   app.getHttpServer().once('close', () => { void listener.close(); });
 }
 export async function createApp(store?: JobStore, verify?: (token: string) => Promise<string>, mode: Mode = 'disabled',
-  approvals?: ApprovalStore, beforeStatic?: RequestHandler, pluginDb: ConstructorParameters<typeof PluginLinks>[0] | undefined = pool) {
+  approvals?: ApprovalStore, beforeStatic?: RequestHandler, pluginDb: ConstructorParameters<typeof PluginLinks>[0] | undefined = pool, verifyAgent?: (token:string)=>Promise<void>) {
   if (!store && mode !== 'disabled') throw Error('Workers require a database');
   const connectors = loadConnectors();
   const catalog = loadPlugins();
@@ -95,6 +103,9 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   const accountEmail = process.env.CF_ACCESS_OWNER;
   const team = process.env.CF_ACCESS_TEAM;
   let plugins: LinkedPlugins | undefined;
+  if (verifyAgent && (!verify || !pluginDb || !team || !owner)) throw Error('Paired agents require authenticated owner and database');
+  const pairing = verifyAgent && pluginDb && team && owner ? new PairingStore(pluginDb, 'https://'+team+'.cloudflareaccess.com', owner) : undefined;
+  const broker = pairing ? new PairedBroker(pairing) : undefined;
   if (catalog.names().length) {
     if (!verify || !team || !owner?.trim() || !store || !pluginDb) {
       throw Error('Voice plugins require an authenticated owner and database');
@@ -104,7 +115,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   // Fleet has one room per installation. Only its pinned owner may enter when plugins are configured.
   const verifyOwner = verify && (async (token: string) => {
     const subject = await verify(token);
-    if (plugins && subject !== owner) throw new ForbiddenException();
+    if ((plugins || pairing) && subject !== owner) throw new ForbiddenException();
     return subject;
   });
   let stop: (() => Promise<void>) | undefined;
@@ -225,14 +236,31 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
     }
     async onModuleDestroy() { await voice?.close(); }
   }
-  @Module({ controllers: [DemoController, AccountController, JobsController, WorkerController, ApprovalsController, PluginController, VoiceController] })
+  const guardOwner = async (req:Request) => { const token = req.get('Cf-Access-Jwt-Assertion'); if (!token || !verifyOwner) throw new UnauthorizedException(); try { await verifyOwner(token); } catch { throw new UnauthorizedException(); } };
+  const guardAgent = async (req:Request) => { const token = req.get('Cf-Access-Jwt-Assertion'); if (!token || !verifyAgent) throw new UnauthorizedException(); try { await verifyAgent(token); } catch { throw new UnauthorizedException(); } };
+  const pairingControllers = pairing ? Object.values(createPairingControllers(pairing,guardOwner,guardAgent)) : [];
+  @Controller('api/paired')
+  class PairedTransportController {
+    private proof(req:Request) { const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.get('Authorization') ?? ''); if (!match) throw new UnauthorizedException(); return match[1]; }
+    @Post(':id/poll')
+    async poll(@Req() req:Request,@Param('id',ParseUUIDPipe) id:string,@Body() body:{sessionId:string;generation:string}) {
+      await guardAgent(req); if (!broker || !body || Object.keys(body).sort().join(',') !== 'generation,sessionId') throw new BadRequestException();
+      try { return {request:await broker.poll(id,this.proof(req),body.sessionId,body.generation)}; } catch { throw new UnauthorizedException(); }
+    }
+    @Post(':id/result')
+    async result(@Req() req:Request,@Param('id',ParseUUIDPipe) id:string,@Body() body:{sessionId:string;generation:string;requestId:string;result:unknown}) {
+      await guardAgent(req); if (!broker || !body || Object.keys(body).sort().join(',') !== 'generation,requestId,result,sessionId') throw new BadRequestException();
+      try { await broker.result(id,this.proof(req),body.sessionId,body.generation,body.requestId,body.result); return {ok:true}; } catch { throw new UnauthorizedException(); }
+    }
+  }
+  @Module({ controllers: [DemoController, AccountController, JobsController, WorkerController, ApprovalsController, PluginController, VoiceController, ...pairingControllers, ...(broker ? [PairedTransportController] : [])] })
   class FleetModule {}
   const app = await NestFactory.create<NestExpressApplication>(FleetModule);
   app.use(securityHeaders());
   const io = attachLive(app.getHttpServer(), verifyOwner);
   if (store) {
     const notify = () => io.emit('jobs:changed');
-    voice = new VoiceRoom(store, notify, mode !== 'disabled', approvals, connectors, plugins);
+    voice = new VoiceRoom(store, notify, mode !== 'disabled', approvals, connectors, plugins, pairing && broker ? async name => name === 'paired' ? pairedNamespace(pairing, broker) : undefined : undefined);
     const quit = supervise(store, mode, notify);
     let pendingExpiry: Promise<void> | undefined;
     const expireApprovals = () => {
@@ -259,7 +287,7 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
       if (req.method === 'GET' && req.path === '/health') return next();
       const token = req.get('Cf-Access-Jwt-Assertion');
       if (!token) return res.status(401).send('Unauthorized');
-      try { await verifyOwner(token); }
+      try { if (isAgentRoute(req.method, req.path)) { if (!verifyAgent) return res.status(401).send('Unauthorized'); await verifyAgent(token); } else await verifyOwner(token); }
       catch (error) {
         if (error instanceof ForbiddenException) return res.status(403).send('Forbidden');
         return res.status(401).send('Unauthorized');
@@ -269,6 +297,6 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   }
   if (beforeStatic) app.use(beforeStatic);
   app.useStaticAssets(resolve(__dirname, process.env.FLEET_UI ?? '../../client/dist'));
-  return { app, io };
+  return { app, io, broker, pairing, voice };
 }
 if (require.main === module) void bootstrap();
