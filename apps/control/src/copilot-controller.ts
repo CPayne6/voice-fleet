@@ -8,7 +8,7 @@ export function createCopilotController(service:CopilotService,resolveOwner:(req
   owner(req:Request){const owner=resolveOwner(req);if(!owner)throw new UnauthorizedException();return owner;}
   async perform<T>(action:()=>Promise<T>):Promise<T>{try{return await action();}catch(error){if(error instanceof UnauthorizedException)throw error;throw new BadRequestException('Request unavailable');}}
   @Post('connect') connect(@Req() req:Request){return this.perform(()=>service.begin(this.owner(req)));}
-  @Get('callback') @Redirect('/account?copilot=connected',303) async callback(@Req() req:Request,@Query('state') state:string,@Query('code') code:string){await this.perform(()=>service.callback(this.owner(req),state,code));}
+  @Get('callback') @Redirect('/login.html?copilot=connected',303) async callback(@Req() req:Request,@Query('state') state:string,@Query('code') code:string){await this.perform(()=>service.callback(this.owner(req),state,code));}
   @Get('accounts') accounts(@Req() req:Request){return this.perform(()=>service.accounts(this.owner(req)));}
   @Post('accounts/:id/disconnect') disconnect(@Req() req:Request,@Param('id') id:string){return this.perform(()=>{if(!/^\d{1,15}$/.test(id))throw new BadRequestException();return service.disconnect(this.owner(req),Number(id));});}
   @Get('repositories') repositories(@Req() req:Request,@Query('accountId') accountId:string){return this.perform(()=>{if(!/^\d{1,15}$/.test(accountId))throw new BadRequestException();return service.repositories(this.owner(req),Number(accountId));});}
