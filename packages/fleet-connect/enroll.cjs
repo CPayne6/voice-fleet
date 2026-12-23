@@ -1,0 +1,48 @@
+'use strict';
+const {randomBytes, randomUUID} = require('node:crypto');
+const {setTimeout:sleep} = require('node:timers/promises');
+
+function origin(value) {
+  const u = new URL(value);
+  if (u.protocol !== 'https:' || u.username || u.password || u.pathname !== '/' || u.search || u.hash) throw Error('A trusted HTTPS Fleet origin is required');
+  return u;
+}
+function client(base, fetcher=fetch) {
+  const root=origin(base);
+  return async (route, body) => {
+    if (!/^\/api\/devices\/(?:start|[a-f0-9-]{36}\/(?:poll|claim))$/i.test(route)) throw Error('Invalid device route');
+    const response=await fetcher(new URL(route,root),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(12000)});
+    if(response.status===429) { const error=Error('Rate limited'); error.retryAfter=Math.min(60,Math.max(1,Number(response.headers.get('retry-after'))||5)); throw error; }
+    if(!response.ok) throw Error('Device service unavailable');
+    const text=await response.text(); if(Buffer.byteLength(text)>16384) throw Error('Invalid response');
+    return JSON.parse(text);
+  };
+}
+async function enroll({base,ownerOrigin,provider,displayName,request=client(base),show=console.log,qr=()=>{},wait=sleep}) {
+  if(!['claude','codex'].includes(provider) || !/^[a-z][a-z0-9-]{0,31}$/.test(displayName)) throw Error('Invalid device details');
+  const proof=randomBytes(32).toString('base64url'), sessionId=randomUUID(), generation=randomBytes(16).toString('hex');
+  const descriptors=[{provider,displayName,sessionId,generation}];
+  const response=await request('/api/devices/start',{proof,bindings:descriptors});
+  if(!/^[a-f0-9-]{36}$/i.test(response.id) || !/^[A-Za-z0-9-]{4,128}$/.test(response.code)) throw Error('Invalid enrollment response');
+  const verification=new URL(response.verificationUri), root=origin(base), owner=origin(ownerOrigin);
+  if(verification.origin!==owner.origin || verification.pathname!=='/device' || verification.searchParams.getAll('code').length!==1 || verification.searchParams.get('code')!==response.code || [...verification.searchParams.keys()].some(x=>x!=='code') || verification.hash || verification.username || verification.password) throw Error('Invalid verification URL');
+  const expiry=Date.parse(response.expiresAt); if(!Number.isFinite(expiry) || expiry<=Date.now() || expiry>Date.now()+30*60*1000) throw Error('Invalid expiration');
+  let interval=Math.min(60,Math.max(1,Number(response.intervalSeconds)||5));
+  qr(verification.toString()); show('Open '+verification.toString()); show('Code: '+response.code);
+  while(Date.now()<expiry) {
+    await wait(interval*1000);
+    let status; try { status=await request('/api/devices/'+response.id+'/poll',{proof}); } catch(error) { if(error.retryAfter){interval=error.retryAfter;continue;} throw error; }
+    if(status.status==='approved') {
+      const binding=await request('/api/devices/'+response.id+'/claim',{proof});
+      if(binding.id!==response.id || !Array.isArray(binding.bindings) || binding.bindings.length!==1) throw Error('Invalid device binding');
+      const member=binding.bindings[0];
+      if(!/^[a-f0-9-]{36}$/i.test(member.id) || member.provider!==provider || member.displayName!==displayName || member.sessionId!==sessionId || member.generation!==generation || !['read','followup'].includes(member.grant)) throw Error('Invalid device binding');
+      return {...binding,proof,origin:root.origin,ownerOrigin:owner.origin};
+    }
+    if(status.status==='revoked'||status.status==='expired') throw Error('Device request expired or revoked');
+    if(status.status!=='pending') throw Error('Invalid device status');
+    interval=Math.min(60,Math.max(interval,Number(status.intervalSeconds)||interval));
+  }
+  throw Error('Device request expired');
+}
+module.exports={origin,client,enroll};

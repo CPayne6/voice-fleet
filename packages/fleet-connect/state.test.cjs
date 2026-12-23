@@ -1,0 +1,3 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');const {store,load}=require('./state.cjs');
+test('state uses private durable storage and rejects overwrite',()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-state-'));try{const f=path.join(dir,'device');store(f,{proof:'example'}, {create:true});assert.deepEqual(load(f),{proof:'example'});assert.throws(()=>store(f,{proof:'replaced'},{create:true}));store(f,{proof:'updated'});assert.equal(load(f).proof,'updated');if(process.platform==='win32')assert(!fs.readFileSync(f,'utf8').includes('updated'));else assert.equal(fs.statSync(f).mode&0o077,0);}finally{fs.rmSync(dir,{recursive:true,force:true});}});

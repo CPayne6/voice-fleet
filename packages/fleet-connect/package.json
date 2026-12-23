@@ -1,0 +1,7 @@
+{
+  "name": "@fleet/connect",
+  "version": "0.1.0",
+  "private": true,
+  "bin": { "fleet-connect": "./cli.cjs" },
+  "dependencies": { "qrcode-terminal": "0.12.0" }
+}
