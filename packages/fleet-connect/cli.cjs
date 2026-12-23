@@ -56,7 +56,6 @@ async function main(args){
   if(previous?.revoked)throw Error('Locally revoked. Use --replace after revoking the old Fleet grant.');
   if(previous&&!sameConnection(previous,base,ownerOrigin,agents,shareAnswers))throw Error('Connection details changed. Revoke the old grant and use --replace.');
   if(previous&&!previous.pending)return main(['run']);
-  if(previous?.pending&&Date.parse(previous.pending.response.expiresAt)<=Date.now())throw Error('Pending authorization expired. Use --replace.');
   let opened=false;const onPending=pending=>{if(!previous)store(file,{origin:origin(base).origin,ownerOrigin:origin(ownerOrigin).origin,agents,shareAnswers,pending,revoked:false},{create:true});};
   const binding=await enroll({base,ownerOrigin,agents,pending:previous?.pending,onPending,qr:url=>{try{require('qrcode-terminal').generate(url,{small:true})}catch{}if(!noBrowser&&!opened){opened=true;browser(url);}},show:console.log});
   binding.bindings=binding.bindings.map(member=>({...member,shareAnswers,workspace:agents.find(a=>a.displayName===member.displayName).workspace}));store(file,{...binding,revoked:false});console.log('Device connected.');return main(['run']);
