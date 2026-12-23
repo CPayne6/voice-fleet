@@ -28,3 +28,12 @@ test('phone reply SQL limits history, isolates origins and sorts newest first', 
     assert.equal(list.all('https://a.test','owner-b').length,0);
   } finally {db.close();}
 });
+
+test('native voice token request sends the configured origin', () => {
+  const source = readFileSync(join(__dirname, 'FleetCall.kt'), 'utf8');
+  const start = source.indexOf('private suspend fun runCall(');
+  const request = source.slice(start, source.indexOf('val session = LiveKit.create', start));
+  assert.match(request, /URL\(origin \+ "\/api\/voice\/token"\)/);
+  assert.match(request, /setRequestProperty\("Origin", origin\)/);
+  assert.match(request, /setRequestProperty\("Content-Type", "application\/json"\)/);
+});
