@@ -155,7 +155,7 @@ export async function joinVoice(url: string, token: string, control: ControlTran
                   if (!current()) return;
                   await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({ type: 'interrupt' })),
                     { reliable: true, destination_identities: [identity] });
-                });
+                }, identity);
               if (response !== null && current()) await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({ type: 'response', text: response })), { reliable: true, destination_identities: [identity] });
             } catch { trace('command or reply failed'); }
             finally { pending--; }

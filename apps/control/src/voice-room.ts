@@ -86,7 +86,7 @@ export class VoiceRoom {
     private readonly approvals?: Pick<ApprovalStore,'pending'>,
     private readonly connectors: ReadonlyMap<string, SessionConnector> = new Map(),
     private readonly plugins?: LinkedPlugins,
-    private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>, private readonly pairedEvents?: Pick<PairedEvents,'pending'|'markDelivered'|'release'>, private readonly hostedOnly = false) {}
+    private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>, private readonly pairedEvents?: Pick<PairedEvents,'pending'|'markDelivered'|'release'>, private readonly hostedOnly = false, private readonly copilotControls?: {prepare:(identity:string,repo:string,branch:string,goal:string)=>Promise<string>;confirm:(identity:string,authorized:()=>boolean)=>Promise<string>}) {}
 
   private async approvalPrompt(job: Job, pending?: ReturnType<ApprovalStore['pending']>) {
     const approval = (await (pending ?? this.approvals?.pending()))?.find(item => item.jobId === job.id);
@@ -307,6 +307,8 @@ export class VoiceRoom {
         },
         projects: async () => this.hostedOnly ? 'Projects are unavailable.' : projectSummary(),
         ...this.connectorVoiceControls(),
+        prepareCopilotTask: (identity,repo,branch,goal) => this.authorized(identity)&&this.copilotControls ? this.copilotControls.prepare(identity,repo,branch,goal) : Promise.resolve('Copilot task preparation is unavailable.'),
+        confirmCopilotTask: identity => this.authorized(identity)&&this.copilotControls ? this.copilotControls.confirm(identity,()=>this.authorized(identity)) : Promise.resolve('Copilot task confirmation is unavailable.'),
         ...this.pluginVoiceControls(),
         createSession: (id, name, goal, project) => this.startNamedSession(id, name, goal, project),
         listSessions: () => this.listNamedSessions(),

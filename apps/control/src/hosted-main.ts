@@ -11,6 +11,8 @@ import {HostedVoices} from './hosted-voice';
 import {createHostedOwnerVerifier} from './hosted-auth';
 import {createHostedHttp} from './hosted-http';
 import {attachHostedLive,notifyHostedOwner} from './hosted-live';
+import {CopilotStore,migrateCopilot} from './copilot-store';
+import {CopilotService} from './copilot-service';
 
 type Env=NodeJS.ProcessEnv;
 export function hostedConfig(env:Env){
@@ -26,16 +28,18 @@ export function hostedConfig(env:Env){
   const url=new URL(env.FLEET_CONNECT_ARCHIVE_URL);if(url.origin!==deviceOrigin||url.protocol!=='https:'||url.username||url.password||url.hash||url.search)throw Error('Invalid connect archive');
   connectArchive={url:url.href,sha256:env.FLEET_CONNECT_ARCHIVE_SHA256!};
  }
- return {ownerOrigin,deviceOrigin,ownerPort,devicePort,issuer:`https://${team}.cloudflareaccess.com`,audience,connectArchive};
+ const values=[env.FLEET_COPILOT_CLIENT_ID,env.FLEET_COPILOT_CLIENT_SECRET,env.FLEET_COPILOT_KEY];let copilot:{clientId:string;clientSecret:string;key:Buffer}|undefined;if(values.some(Boolean)){const [clientId,clientSecret,keyText]=values;if(!clientId||!clientSecret||!keyText)throw Error('Incomplete Copilot configuration');const key=Buffer.from(keyText,'base64');if(key.length!==32||key.toString('base64')!==keyText)throw Error('Invalid Copilot key');copilot={clientId,clientSecret,key};}
+ return {copilot,ownerOrigin,deviceOrigin,ownerPort,devicePort,issuer:`https://${team}.cloudflareaccess.com`,audience,connectArchive};
 }
 export async function startHosted(env:Env=process.env){
  const config=hostedConfig(env);const ui=resolve(__dirname,env.FLEET_UI??'../../client/dist');if(!existsSync(resolve(ui,'login.html'))||!existsSync(resolve(ui,'index.html')))throw Error('Hosted UI unavailable');
  const pool=new Pool();let ownerServer:Server|undefined,deviceServer:Server|undefined;
- const client=await pool.connect();try{await migrate(sql=>client.query(sql));}catch(error){client.release();await pool.end();throw error;}client.release();
- const devices=new HostedDevices(pool,config.ownerOrigin),brokers=new HostedBrokers(devices),events=new HostedEvents(pool),voices=new HostedVoices(brokers,events);
+ const client=await pool.connect();try{await migrate(sql=>client.query(sql));if(config.copilot){await client.query('BEGIN');try{await client.query("SELECT pg_advisory_xact_lock(hashtext('voice-fleet-copilot'))");await migrateCopilot(sql=>client.query(sql));await client.query('COMMIT');}catch(error){await client.query('ROLLBACK');throw error;}}}catch(error){client.release();await pool.end();throw error;}client.release();
+ const copilot=config.copilot?new CopilotService(new CopilotStore(pool),{clientId:config.copilot.clientId,clientSecret:config.copilot.clientSecret,callback:config.ownerOrigin+'/api/copilot/callback'},config.copilot.key):undefined;
+ const devices=new HostedDevices(pool,config.ownerOrigin),brokers=new HostedBrokers(devices),events=new HostedEvents(pool),voices=new HostedVoices(brokers,events,copilot);
  const verify=createHostedOwnerVerifier({issuer:config.issuer,audience:config.audience});
  let io:ReturnType<typeof attachHostedLive>|undefined;
- const apps=createHostedHttp(devices,verify,config.ownerOrigin,brokers,events,owner=>{if(io)notifyHostedOwner(io,owner);},voices,{deviceOrigin:config.deviceOrigin,...(config.connectArchive?{connectArchive:config.connectArchive}:{})});
+ const apps=createHostedHttp(devices,verify,config.ownerOrigin,brokers,events,owner=>{if(io)notifyHostedOwner(io,owner);},voices,{deviceOrigin:config.deviceOrigin,...(config.connectArchive?{connectArchive:config.connectArchive}:{})},copilot);
  apps.owner.get(['/', '/device'],(_req,res)=>res.sendFile(resolve(ui,'login.html')));apps.owner.use(express.static(ui,{index:'index.html'}));
  ownerServer=createServer(apps.owner);deviceServer=createServer(apps.device);io=attachHostedLive(ownerServer,config.ownerOrigin,verify);
  const listen=(server:Server,port:number)=>new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',()=>{server.off('error',reject);resolve();});});

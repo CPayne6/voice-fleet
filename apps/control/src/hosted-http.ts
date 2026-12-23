@@ -5,6 +5,8 @@ import { ownerMarker } from './owner-marker';
 import { HostedBrokers } from './hosted-broker';
 import { HostedEvents } from './hosted-events';
 import { HostedVoices } from './hosted-voice';
+import {CopilotService} from './copilot-service';
+import {createHostedCopilotRouter} from './copilot-router';
 type Verify=(token:string)=>Promise<HostedOwner>;
 function route(action:(req:Request,res:Response)=>Promise<void>) {
   return (req:Request,res:Response,next:NextFunction)=>{ void action(req,res).catch(next); };
@@ -13,14 +15,15 @@ function exact(body:unknown,keys:string[]):body is Record<string,any> {
   return !!body && typeof body==='object' && !Array.isArray(body) && Object.keys(body).sort().join(',')===keys.sort().join(',');
 }
 /** Separate ingress applications: only owner routes accept browser assertions. */
-export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:string,brokers?:HostedBrokers,events?:HostedEvents,notify?:(owner:HostedOwner)=>void,voices?:HostedVoices,capability?:{deviceOrigin:string;connectArchive?:{url:string;sha256:string}}):{owner:Application;device:Application} {
+export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:string,brokers?:HostedBrokers,events?:HostedEvents,notify?:(owner:HostedOwner)=>void,voices?:HostedVoices,capability?:{deviceOrigin:string;connectArchive?:{url:string;sha256:string}},copilot?:CopilotService):{owner:Application;device:Application} {
   const url=new URL(ownerOrigin); if(url.protocol!=='https:' || url.origin!==ownerOrigin || url.username || url.password) throw Error('Invalid owner origin');
   const owner=express(), device=express();
   for (const app of [owner,device]) { app.disable('x-powered-by'); app.use(express.json({limit:'16kb',strict:true})); app.use((_req,res,next)=>{res.setHeader('Cache-Control','private, no-store');next();}); }
   owner.use((req,res,next)=>{ const token=req.get('Cf-Access-Jwt-Assertion'); if (!token) {res.sendStatus(401);return;} void verify(token).then(value=>{res.locals.owner=value;next();},()=>res.sendStatus(401)); });
   owner.use((req,res,next)=>{if (!['GET','HEAD'].includes(req.method) && (req.get('Origin')!==ownerOrigin || !req.is('application/json'))) {res.sendStatus(403);return;}next();});
+  if(copilot)owner.use('/api/copilot',createHostedCopilotRouter(copilot,res=>res.locals.owner));
   owner.get('/api/account',route(async(_req,res)=>{ const value=res.locals.owner as HostedOwner;res.json({authenticated:true,ownerMarker:ownerMarker(value.issuer,value.subject)}); }));
-  if(capability) owner.get('/api/capabilities',route(async(_req,res)=>{res.json({hosted:{enabled:true,...capability}});}));
+  if(capability) owner.get('/api/capabilities',route(async(_req,res)=>{res.json({hosted:{enabled:true,...capability,...(copilot?{copilot:true}:{})}});}));
   if(voices) owner.post('/api/voice/token',route(async(req,res)=>{
     const owner=res.locals.owner as HostedOwner;const token=req.get('Cf-Access-Jwt-Assertion')!;
     let exp:number;try {const payload=JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString('utf8'));exp=payload.exp*1000;if(!Number.isSafeInteger(exp)||exp<=Date.now())throw Error('expired');}catch {res.sendStatus(401);return;}
