@@ -10,20 +10,21 @@ test('phone reply SQL limits history, isolates origins and sorts newest first', 
   const sql = prefix => statements.find(s=>s.startsWith(prefix));
   const db = new DatabaseSync(':memory:');
   try {
-    db.exec(sql('CREATE TABLE IF NOT EXISTS replies'));
-    const add = db.prepare(sql('INSERT INTO replies'));
-    const trim = db.prepare(sql('DELETE FROM replies'));
+    db.exec(sql('CREATE TABLE IF NOT EXISTS replies_v2'));
+    const add = db.prepare(sql('INSERT INTO replies_v2'));
+    const trim = db.prepare(sql('DELETE FROM replies_v2'));
     const list = db.prepare(sql('SELECT received,body'));
     for (let n=0;n<35;n++) {
-      add.run('https://a.test', n,'reply '+n);
+      add.run('https://a.test','owner-a', n,'reply '+n);
       trim.run();
     }
-    assert.equal(list.all('https://a.test').length,30);
-    assert.equal(list.all('https://a.test').at(-1).body,'reply 5');
-    add.run('https://b.test',36,"another server's reply");
+    assert.equal(list.all('https://a.test','owner-a').length,30);
+    assert.equal(list.all('https://a.test','owner-a').at(-1).body,'reply 5');
+    add.run('https://b.test','owner-b',36,"another server's reply");
     trim.run();
-    assert.equal(list.all('https://a.test').length,29);
-    assert.equal(list.all('https://a.test')[0].body,'reply 34');
-    assert.equal(list.all('https://b.test').length,1);
+    assert.equal(list.all('https://a.test','owner-a').length,29);
+    assert.equal(list.all('https://a.test','owner-a')[0].body,'reply 34');
+    assert.equal(list.all('https://b.test','owner-b').length,1);
+    assert.equal(list.all('https://a.test','owner-b').length,0);
   } finally {db.close();}
 });

@@ -28,6 +28,8 @@ import io.livekit.android.events.collect
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.Participant
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
@@ -37,6 +39,40 @@ private const val embeddedOrigin = "FLEET_ORIGIN"
 private fun Context.fleetOrigin() = if (embeddedOrigin.startsWith("https://")) embeddedOrigin
     else getSharedPreferences("fleet", Context.MODE_PRIVATE).getString("origin", null)
 
+internal object OwnerSession {
+    val guard = OwnerGuard()
+    private val mutex = Mutex()
+    @Volatile private var verifiedCookie: String? = null
+    fun cookieMatches(origin: String) = verifiedCookie != null && CookieManager.getInstance().getCookie(origin + "/api/account").orEmpty() == verifiedCookie
+    fun invalidate(context: Context) {
+        verifiedCookie = null
+        guard.update(null, null)
+        context.stopService(Intent(context, FleetCall::class.java))
+    }
+    suspend fun verify(context: Context, origin: String): OwnerGuard.Snapshot? = mutex.withLock { withContext(Dispatchers.IO) {
+        val ticket = guard.begin()
+        val endpoint = URL(origin + "/api/account")
+        val cookies = CookieManager.getInstance()
+        val cookie = cookies.getCookie(endpoint.toString()).orEmpty()
+        val marker = runCatching {
+            val http = endpoint.openConnection() as HttpsURLConnection
+            try {
+                http.instanceFollowRedirects = false
+                http.connectTimeout = 5000; http.readTimeout = 5000
+                http.setRequestProperty("Cookie", cookie)
+                if (http.responseCode != 200) null else {
+                    val body = JSONObject(http.inputStream.bufferedReader().use { it.readText() })
+                    if (body.optBoolean("authenticated")) body.optString("ownerMarker") else null
+                }
+            } finally { http.disconnect() }
+        }.getOrNull()
+        val unchanged = context.fleetOrigin() == origin && cookies.getCookie(endpoint.toString()).orEmpty() == cookie
+        val result = guard.finish(ticket, if (unchanged) origin else null, if (unchanged) marker else null)
+        verifiedCookie = if (result != null) cookie else null
+        result
+    } }
+}
+
 // Serial disk access keeps the audio thread free. No audio, commands or credentials are stored.
 internal object ReplyHistory {
     private val io = Executors.newSingleThreadExecutor()
@@ -45,36 +81,47 @@ internal object ReplyHistory {
         io.execute {
             runCatching {
                 SQLiteDatabase.openOrCreateDatabase(File(app.noBackupFilesDir, "replies.db"), null).use { db ->
-                    db.execSQL("CREATE TABLE IF NOT EXISTS replies (id INTEGER PRIMARY KEY, origin TEXT NOT NULL, received INTEGER NOT NULL, body TEXT NOT NULL)")
+                db.execSQL("DROP TABLE IF EXISTS replies")
+                db.execSQL("CREATE TABLE IF NOT EXISTS replies_v2 (id INTEGER PRIMARY KEY, origin TEXT NOT NULL, owner TEXT NOT NULL, received INTEGER NOT NULL, body TEXT NOT NULL)")
                     action(db)
                 }
             }
         }
     }
-    fun add(context: Context, origin: String, text: String) = database(context) { db ->
-        if (context.fleetOrigin() != origin || text.isBlank()) return@database
+    fun purgeLegacy(context: Context) = database(context) { }
+    fun add(context: Context, owner: OwnerGuard.Snapshot, text: String) = database(context) { db ->
+        if (!OwnerSession.guard.valid(owner) || !OwnerSession.cookieMatches(owner.origin) || context.fleetOrigin() != owner.origin || text.isBlank()) return@database
         db.beginTransaction()
         try {
-            db.execSQL("INSERT INTO replies(origin,received,body) VALUES(?,?,?)", arrayOf(origin,System.currentTimeMillis(),text))
-            db.execSQL("DELETE FROM replies WHERE id NOT IN (SELECT id FROM replies ORDER BY id DESC LIMIT 30)")
+            db.execSQL("INSERT INTO replies_v2(origin,owner,received,body) VALUES(?,?,?,?)", arrayOf(owner.origin,owner.marker,System.currentTimeMillis(),text))
+            db.execSQL("DELETE FROM replies_v2 WHERE id NOT IN (SELECT id FROM replies_v2 ORDER BY id DESC LIMIT 30)")
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
-    fun clear(context: Context) = database(context) { it.delete("replies", null, null) }
+    fun clear(context: Context) = database(context) { it.delete("replies_v2", null, null) }
     fun show(activity: Activity) {
         val origin = activity.fleetOrigin() ?: return
+        val owner = OwnerSession.guard.snapshot() ?: return
         database(activity) { db ->
             val rows = mutableListOf<String>()
             val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-            db.rawQuery("SELECT received,body FROM replies WHERE origin=? ORDER BY id DESC LIMIT 30", arrayOf(origin)).use {
+            db.rawQuery("SELECT received,body FROM replies_v2 WHERE origin=? AND owner=? ORDER BY id DESC LIMIT 30", arrayOf(origin,owner.marker)).use {
                 while (it.moveToNext()) rows.add(date.format(Date(it.getLong(0))) + "\n" + it.getString(1))
             }
             activity.runOnUiThread {
-                if (!activity.isFinishing && !activity.isDestroyed && activity.fleetOrigin() == origin) {
-                    AlertDialog.Builder(activity).setTitle("Recent replies - saved on phone")
+                if (!activity.isFinishing && !activity.isDestroyed && activity.fleetOrigin() == origin && OwnerSession.cookieMatches(origin) && OwnerSession.guard.valid(owner)) {
+                    val dialog = AlertDialog.Builder(activity).setTitle("Recent replies - saved on phone")
                         .setMessage(rows.joinToString("\n\n").ifEmpty { "No saved replies." })
                         .setPositiveButton("Close", null)
                         .setNeutralButton("Clear history") { _, _ -> clear(activity) }.show()
+                    CoroutineScope(Dispatchers.Main).launch {
+                        while (dialog.isShowing && !activity.isDestroyed) {
+                            delay(1000)
+                            if (!OwnerSession.cookieMatches(origin) && OwnerSession.verify(activity, origin) != owner) {
+                                dialog.dismiss(); OwnerSession.invalidate(activity); break
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -139,7 +186,13 @@ class CallPermission : Activity() {
         })
         box.addView(Button(this).apply {
             text = "Recent replies"
-            setOnClickListener { ReplyHistory.show(this@CallPermission) }
+            setOnClickListener {
+                val origin = fleetOrigin() ?: return@setOnClickListener
+                CoroutineScope(Dispatchers.Main).launch {
+                    if (OwnerSession.verify(this@CallPermission, origin) != null) ReplyHistory.show(this@CallPermission)
+                    else Toast.makeText(this@CallPermission, "Sign in to view replies.", Toast.LENGTH_LONG).show()
+                }
+            }
         })
         setContentView(ScrollView(this).apply { addView(box) })
     }
@@ -185,6 +238,7 @@ class HeadsetTapRule {
 }
 
 class FleetCall : Service() {
+    private var pinnedOwner: OwnerGuard.Snapshot? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var room: Room? = null
     private var speech: TextToSpeech? = null
@@ -246,6 +300,8 @@ class FleetCall : Service() {
 
     private fun sendTurn() {
         val session = room ?: return
+        val owner = pinnedOwner ?: return
+        if (!OwnerSession.cookieMatches(owner.origin) || !OwnerSession.guard.valid(owner)) { stopSpeech(); return }
         if (!listening || sendingRoom === session || (bluetoothOnly && !hasBluetoothRoute())) return
         if (session.remoteParticipants.values.none { it.identity?.value == "voice-agent" }) return
         sendingRoom = session
@@ -364,7 +420,7 @@ class FleetCall : Service() {
                         connectedBefore = true
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (error: Exception) {
-                        if (!connectedBefore || error is SecurityException) throw error
+                        if (!connectedBefore || error is SecurityException || error is SignInRequired) throw error
                     }
                     if (retries >= 6) error("Reconnect limit reached")
                     startForeground(42, notification("Connection lost. Reconnecting..."))
@@ -434,6 +490,10 @@ class FleetCall : Service() {
                 body
             } finally { http.disconnect() }
         }
+        val owner = OwnerSession.verify(applicationContext, origin) ?: throw SignInRequired()
+        if (credentials.optString("ownerMarker") != owner.marker) throw SignInRequired()
+        if (pinnedOwner != null && pinnedOwner != owner) throw SignInRequired()
+        pinnedOwner = owner
         val session = LiveKit.create(applicationContext)
         val expiresAt = credentials.optLong("expiresAt",Long.MAX_VALUE)
         room = session
@@ -459,14 +519,14 @@ class FleetCall : Service() {
                     }
                     if (json?.optString("type") == "started" && speech?.isSpeaking != true)
                         cue(ToneGenerator.TONE_PROP_BEEP2, 220)
-                    if (json?.optString("type") == "response" && ready) {
+                    if (json?.optString("type") == "response" && ready && OwnerSession.cookieMatches(origin) && OwnerSession.guard.valid(owner)) {
                         val text = json.optString("text").take(500)
                         if (!requireBluetooth || hasBluetoothRoute()) {
                             if (json.optBoolean("proactive") && speech?.isSpeaking != true && cue(ToneGenerator.TONE_PROP_ACK, 160))
                                 speech?.playSilentUtterance(300L, TextToSpeech.QUEUE_ADD, "lead-in")
                             speech?.speak(text, TextToSpeech.QUEUE_ADD, null, "reply")
                         }
-                        ReplyHistory.add(applicationContext, origin, text)
+                        ReplyHistory.add(applicationContext, owner, text)
                     }
                 }
             }
@@ -514,7 +574,11 @@ class FleetCall : Service() {
                 TextToSpeech.QUEUE_ADD, null, "connected")
             while (!disconnected.isCompleted && agentPresent() && System.currentTimeMillis() < expiresAt) {
                 if (requireBluetooth && !hasBluetoothRoute()) throw HeadsetLost()
-                delay(200)
+                if (!OwnerSession.cookieMatches(origin)) {
+                    stopSpeech()
+                    if (OwnerSession.verify(applicationContext, origin) != owner) throw SignInRequired()
+                }
+                delay(1000)
             }
         } finally {
             listening = false
