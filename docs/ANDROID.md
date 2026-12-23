@@ -38,13 +38,17 @@ Follow-ups require a running session and permission on that connector. If the ph
 
 The short sounds option is on by default. A single tone acknowledges a local send tap. Wait for the spoken reply to confirm server acceptance. A double tone signals an observed worker start when speech is idle and live updates are enabled. An incoming announcement can play a cue with a 300 ms lead-in. Direct command replies skip this delay. Turn sounds off in **Headset** before starting a call. The app uses call audio and does not change system volume.
 
-## Offline replies
+## Reply history
 
-Open **Headset → Recent replies** to read the last 30 server replies received by this phone, newest first. These snapshots can be stale. Approval decisions still require a live connection. The app stores reply text and timestamps in a private SQLite file excluded from Android backups. It does not cache microphone recordings or submitted commands here. Anyone with access to the unlocked app can read the history, even after a web session expires. **Clear history** removes all replies. Changing the server in the standalone app also clears history.
+**Headset → Recent replies** shows up to 30 replies for the verified signed-in owner. The phone removes older origin-only history and hides history when the account cannot be verified. Account changes stop the active call; changing the server also clears local history. Clear history removes saved replies. Update the server and phone together: the phone requires the server's verified owner marker for voice and history.
 
+## Optional hosted address and App Links
 
-If the phone reports the voice agent unavailable, check the server voice service and retry. If it reports a voice connection failure, check WARP and the private media route. A sign-in prompt means reopen the app and authenticate; a Bluetooth route message means reconnect the headset. The phone waits for the agent's readiness response before enabling the microphone or announcing a connection.
+An operator may build the standalone APK with `FLEET_HOSTED_ORIGIN=https://fleet.example.com node infra/android/standalone/build.mjs`, or supply the optional hosted origin to the phone workflow. Use one canonical HTTPS DNS origin without a path or port. First launch offers that origin and a self-hosted alternative. Without this build setting, enter the self-hosted server as before.
 
+To enable verified Android links, publish `https://fleet.example.com/.well-known/assetlinks.json` for package `com.voicefleet.app` with the SHA-256 fingerprint of the certificate that actually signs the distributed APK and relation `delegate_permission/common.handle_all_urls`. Verify domain association on a physical device with `adb shell pm get-app-links com.voicefleet.app`; signing with a different key requires the matching fingerprint. Only `/device?code=…` on the built-in hosted origin is accepted. A system camera or browser can open the link; manual code entry remains available. A link is a locator, not authorization: the owner must sign in and explicitly review each request. No camera permission is added to the app.
+
+Hosted device setup remains unavailable until the server advertises the capability and the service is deployed. The build option alone does not provision a hosted service.
 ## Optional private Access build
 
 Run the owner build from a Fleet source checkout at the matching release

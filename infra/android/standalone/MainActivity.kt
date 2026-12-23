@@ -25,6 +25,21 @@ class MainActivity : Activity() {
     private lateinit var browser: WebView
     private lateinit var address: TextView
     private val preferences by lazy { getSharedPreferences("fleet", MODE_PRIVATE) }
+    private var pendingLink: String? = null
+    private fun hostedOrigin(): String? {
+        val id = resources.getIdentifier("fleet_hosted_origin", "string", packageName)
+        return if (id == 0) null else origin(getString(id))
+    }
+    private fun deviceLink(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val uri = intent.data ?: return null
+        val hosted = hostedOrigin() ?: return null
+        if (uri.scheme != "https" || uri.userInfo != null || origin("https://${uri.authority}") != hosted || uri.path != "/device" || uri.fragment != null || uri.queryParameterNames != setOf("code")) return null
+        val codes = uri.getQueryParameters("code")
+        val code = codes.singleOrNull() ?: return null
+        if (!code.matches(Regex("[A-Za-z0-9-]{1,128}"))) return null
+        return "$hosted/device?code=$code"
+    }
 
     private fun origin(input: String): String? = try {
         val uri = URI(input.trim())
@@ -88,11 +103,31 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(root)
+        pendingLink = deviceLink(intent)
         val saved = preferences.getString("origin", null)?.let(::origin)
-        if (saved == null) editServer() else loadServer(saved)
+        if (saved == null) chooseServer() else loadServer(saved)
     }
 
-    private fun loadServer(value: String) { address.text = value; browser.loadUrl(value) }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        pendingLink = deviceLink(intent)
+        val saved = preferences.getString("origin", null)?.let(::origin)
+        if (saved != null && saved == hostedOrigin() && pendingLink != null) loadServer(saved)
+    }
+    private fun loadServer(value: String) {
+        address.text = value
+        val link = pendingLink.takeIf { value == hostedOrigin() }
+        pendingLink = null
+        browser.loadUrl(link ?: value)
+    }
+    private fun chooseServer() {
+        val hosted = hostedOrigin()
+        if (hosted == null) { editServer(); return }
+        AlertDialog.Builder(this).setTitle("Connect to Fleet")
+            .setMessage("Continue to $hosted, or enter a self-hosted server address.")
+            .setPositiveButton("Continue") { _, _ -> preferences.edit().putString("origin", hosted).apply(); loadServer(hosted) }
+            .setNegativeButton("Self-hosted") { _, _ -> editServer() }.show()
+    }
     private fun editServer() {
         val input = EditText(this).apply { hint = "https://fleet.example.com"; setSingleLine(); setText(preferences.getString("origin", "")) }
         val dialog = AlertDialog.Builder(this).setTitle("Fleet server origin").setMessage("Enter a trusted HTTPS server address.").setView(input).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create()
