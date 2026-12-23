@@ -35,10 +35,6 @@
 !packages/fleet/src/
 !packages/fleet/src/**
 !packages/fleet-connect/
-!packages/fleet-connect/enroll.cjs
-!packages/fleet-connect/cli.cjs
-!packages/fleet-connect/session.cjs
-!packages/fleet-connect/state.cjs
 !packages/theme/
 !packages/theme/package.json
 !packages/theme/theme.css
