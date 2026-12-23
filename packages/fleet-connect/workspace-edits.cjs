@@ -34,6 +34,7 @@ function nodeMode(root,name){
 }
 function checkJavaScript(root,item){const mode=nodeMode(root,item.name);if(!mode)return false;execFileSync(process.execPath,['--check','--input-type='+mode,'-'],{input:item.replacement,cwd:root,env:cleanEnv(),timeout:10000,maxBuffer:1024*1024,stdio:['pipe','pipe','pipe'],windowsHide:true});return true;}
 const digest=data=>createHash('sha256').update(data).digest('hex');
+function equalOwnership(a,b){if(!a||typeof a!=='object'||Array.isArray(a))return false;const left=Object.keys(a).sort(),right=Object.keys(b).sort();return left.length===right.length&&left.every((key,i)=>key===right[i]&&a[key]===b[key]);}
 /** Operator-controlled capability. Callbacks are scoped to a pinned local binding. */
 function createEditCapability({workspace,connectionId,allowEdits,grant,authorize,loadOwnership,saveOwnership}) {
  if(typeof workspace!=='string'||!path.isAbsolute(workspace)||!text(connectionId,200)||allowEdits!==true||grant!=='followup'||typeof authorize!=='function'||typeof loadOwnership!=='function'||typeof saveOwnership!=='function')fail();
@@ -41,12 +42,13 @@ function createEditCapability({workspace,connectionId,allowEdits,grant,authorize
  let busy=false;
  return Object.freeze({async apply(input){
   if(busy)fail();busy=true;
-  const handles=[],written=[];
+  const handles=[],written=[];let previous,next,saveAttempted=false;
   try{
    if(!input||Object.keys(input).sort().join(',')!=='changes,connectionId'||input.connectionId!==connectionId||!Array.isArray(input.changes)||!input.changes.length||input.changes.length>MAX_FILES)fail();
    if(await authorize()!==true)fail();
    const saved=await loadOwnership({connectionId,workspace:root});if(!saved||typeof saved!=='object'||Array.isArray(saved)||Object.keys(saved).length>1000)fail();
    const ownership=Object.create(null);for(const [name,hash] of Object.entries(saved)){relativeName(name);if(typeof hash!=='string'||!/^[a-f0-9]{64}$/.test(hash))fail();ownership[name]=hash;}
+   previous=Object.freeze({...ownership});
    const seen=new Set();
    for(const change of input.changes){
     if(!change||typeof change!=='object'||Array.isArray(change)||Object.keys(change).sort().join(',')!=='after,before,path'||!text(change.before,MAX_REPLACEMENT)||!text(change.after,MAX_REPLACEMENT,true))fail();
@@ -68,13 +70,17 @@ function createEditCapability({workspace,connectionId,allowEdits,grant,authorize
    let javascriptChecked=0;for(const item of handles)if(checkJavaScript(root,item))javascriptChecked++;
    if(await authorize()!==true)fail();
    for(const item of handles){sameFile(root,item.name,item.fd,item.replacement);ownership[item.name]=digest(item.replacement);}
-   if(await saveOwnership({connectionId,workspace:root,files:{...ownership}})!==true)fail();
+   next=Object.freeze({...ownership});saveAttempted=true;
+   if(await saveOwnership({connectionId,workspace:root,files:next,expected:previous,rollback:false})!==true)fail();
    if(await authorize()!==true)fail();
    for(const item of handles){git(root,['diff','--cached','--quiet','--no-ext-diff','--no-textconv','HEAD','--',item.name]);sameFile(root,item.name,item.fd,item.replacement);}
    return {status:'checked',files:handles.length,check:'passed',javascriptChecked};
   }catch{
    let restored=true;
    for(const item of written.reverse())try{const stat=fs.fstatSync(item.fd);if(stat.size>item.replacement.length)fail();const current=readFd(item.fd,stat.size);if(!item.replacement.subarray(0,current.length).equals(current))fail();sameFile(root,item.name,item.fd,current);writeFd(item.fd,item.original);}catch{restored=false;}
+   if(saveAttempted){
+    try{if(await saveOwnership({connectionId,workspace:root,files:previous,expected:next,rollback:true})!==true){const current=await loadOwnership({connectionId,workspace:root,rollback:true});if(!equalOwnership(current,previous))restored=false;}}catch{restored=false;}
+   }
    if(!restored)throw Error('Workspace edit could not be restored');
    fail();
   }finally{for(const item of handles)try{fs.closeSync(item.fd);}catch{}busy=false;}
