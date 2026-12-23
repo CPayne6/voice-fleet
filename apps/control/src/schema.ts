@@ -127,4 +127,7 @@ export const hostedEvents = identity.table('hosted_events', {
   sequence:bigint('sequence',{mode:'bigint'}).generatedAlwaysAsIdentity().primaryKey(),bindingId:uuid('binding_id').notNull().references(()=>hostedBindings.id),eventId:text('event_id').notNull(),kind:text('kind').notNull(),occurredAt:timestamp('occurred_at',{withTimezone:true}).notNull(),createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),deliveredAt:timestamp('delivered_at',{withTimezone:true}),
 });
 export const hostedEventLimits = identity.table('hosted_event_limits', {bindingId:uuid('binding_id').primaryKey().references(()=>hostedBindings.id),windowStart:timestamp('window_start',{withTimezone:true}).notNull(),attempts:integer('attempts').notNull()});
-export const schema = { hostedEvents, hostedEventLimits, hostedDevices, hostedPreviews, hostedBindings, hostedThrottle, pairedEvents, pairedEventLimits, pairings, pairingAttempts, jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };
+export const pairedInstructionRequests = identity.table('paired_instruction_requests', {
+  pairingId:uuid('pairing_id').notNull().references(()=>pairings.id),requestId:text('request_id').notNull(),createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),
+},table=>[primaryKey({columns:[table.pairingId,table.requestId]})]);
+export const schema = { pairedInstructionRequests, hostedEvents, hostedEventLimits, hostedDevices, hostedPreviews, hostedBindings, hostedThrottle, pairedEvents, pairedEventLimits, pairings, pairingAttempts, jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };

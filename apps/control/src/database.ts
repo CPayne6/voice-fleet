@@ -180,6 +180,8 @@ const migrations = [`
   );
   CREATE INDEX hosted_events_pending ON identity.hosted_events(sequence) WHERE delivered_at IS NULL;
   CREATE TABLE identity.hosted_event_limits (binding_id uuid PRIMARY KEY REFERENCES identity.hosted_bindings(id), window_start timestamptz NOT NULL, attempts integer NOT NULL);
+`, `
+  CREATE TABLE identity.paired_instruction_requests (pairing_id uuid NOT NULL REFERENCES identity.pairings(id), request_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(pairing_id,request_id));
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */
