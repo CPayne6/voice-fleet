@@ -18,16 +18,17 @@ if [[ -n $(find "$release/runner" -xtype l -print -quit) ]]; then
 fi
 cp -r apps/client/dist "$release/runner/public"
 cp apps/client/LICENSE "$release/runner/public/vite-license.txt"
-cp compose.yaml compose.voice.yaml compose.runner.yaml "$release/"
+cp compose.yaml compose.voice.yaml compose.runner.yaml compose.kokoro.yaml "$release/"
 mkdir -p "$release/infra"
 cp -r docs "$release/"
-for dir in host runner worker gateway; do
+for dir in host runner worker gateway kokoro; do
   mkdir "$release/infra/$dir"
 done
 cp infra/host/{compose.cjs,preflight.cjs,inventory.cjs,readiness.cjs,smoke.cjs,voice-ready.cjs,hosted-ready.cjs,hosted.env.example,voice-fleet-hosted.service,runner.cjs,repo-access.cjs,recover-patch.cjs,backup.sh,Dockerfile,install.sh,update.sh} "$release/infra/host/"
 cp infra/runner/{runner.env.example,voice-fleet-runner.service} "$release/infra/runner/"
 cp infra/worker/{Dockerfile,Dockerfile.browser,browser.cjs} "$release/infra/worker/"
 cp infra/gateway/{Dockerfile,README.md,server.js,server.test.js,compose.yaml,disabled.key} "$release/infra/gateway/"
+cp infra/kokoro/{Dockerfile,server.py,smoke.py,prepare.sh,README.md,voice-fleet-kokoro.service} "$release/infra/kokoro/"
 ln -s runner "$release/active-runner"
 sed -i 's|apps/control/dist/worker-main.js|active-runner/dist/worker-main.js|' "$release/infra/runner/voice-fleet-runner.service"
 revision=${GITHUB_SHA:-$(git rev-parse HEAD)}

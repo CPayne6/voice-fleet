@@ -1,0 +1,22 @@
+services:
+  control:
+    environment:
+      FLEET_LOCAL_SPEECH: "1"
+  kokoro:
+    build: ./infra/kokoro
+    network_mode: service:control
+    volumes:
+      - ${FLEET_KOKORO_MODEL_DIR:?Set FLEET_KOKORO_MODEL_DIR}:/models:ro
+    environment:
+      FLEET_KOKORO_THREADS: ${FLEET_KOKORO_THREADS:-4}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8880/health', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 8
+      start_period: 120s
+    restart: unless-stopped

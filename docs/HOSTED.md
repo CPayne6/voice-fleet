@@ -36,6 +36,8 @@ node infra/host/hosted-ready.cjs
 
 The checker defaults to ports 3210 and 3212; export `FLEET_HOSTED_OWNER_PORT` and `FLEET_HOSTED_DEVICE_PORT` if the service uses different values. Each `/health` response checks a database query; the checker also verifies that anonymous owner access is rejected and the device listener does not expose the owner account route. These checks do not validate Cloudflare, voice, provider access, or external TLS. Verify the reverse proxy and an authenticated browser separately.
 
+For optional local Heart speech, see [Kokoro setup](../infra/kokoro/README.md#hosted-systemd). It runs as a separate loopback-only service and requires an explicit Control setting.
+
 ## Upgrade and restore
 
 Before an upgrade, stop new submissions and the hosted service, take a protected PostgreSQL custom-format backup of the dedicated database with compatible `pg_dump`, and save the root-owned environment file and proxy configuration separately. Use a new backup path and verify the dump with `pg_restore --list`; test restoration into a separate empty database as described in [RECOVERY.md](RECOVERY.md). The Compose-specific backup helper in that guide is for the self-host stack, not this hosted service.
