@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { SessionConnectorError, type SessionConnector } from '@fleet/core/dist/session-connector';
 import type { PairingStore } from './pairing';
 
@@ -12,6 +12,7 @@ const states = new Set(['idle','running','waiting','completed','failed','cancell
 export class PairedBroker {
   private readonly pending = new Map<string,Pending>();
   private readonly usedKeys = new Set<string>();
+  private readonly receipts = new Map<string,{binding:Binding;digest:string;expires:number}>();
   constructor(private readonly store:Pick<PairingStore,'authorize'|'list'>, private readonly timeoutMs=10000) {}
   private async current(binding:Binding) {
     return (await this.store.list()).some(row => row.id === binding.id && row.status === 'claimed' && row.sessionId === binding.sessionId && row.generation === binding.generation && row.grant === binding.grant);
@@ -40,10 +41,21 @@ export class PairedBroker {
   }
   async result(id:string, proof:string, sessionId:string, generation:string, requestId:string, result:unknown): Promise<void> {
     const grant = await this.store.authorize(id,proof,sessionId,generation);
+    if (!grant) throw new SessionConnectorError('denied');
+    let serialized:string;try { serialized=JSON.stringify(result); } catch { throw new SessionConnectorError('denied'); }
+    if (typeof serialized!=='string' || Buffer.byteLength(serialized)>65536) throw new SessionConnectorError('denied');
+    const digest=createHash('sha256').update(serialized).digest('hex');
+    const now=Date.now();for(const [key,receipt] of this.receipts){if(receipt.expires>now)break;this.receipts.delete(key);}
+    let previous=this.receipts.get(requestId);if(previous && previous.expires<=now){this.receipts.delete(requestId);previous=undefined;}
+    if(previous){const b=previous.binding;if(b.id!==id||b.sessionId!==sessionId||b.generation!==generation||b.grant!==grant.grant||previous.digest!==digest||!await this.current(b))throw new SessionConnectorError('denied');return;}
     const item = this.pending.get(requestId);
-    if (!grant || !item || !item.delivered || item.binding.id !== id || item.binding.sessionId !== sessionId || item.binding.generation !== generation || item.binding.grant !== grant.grant || !await this.current(item.binding)) throw new SessionConnectorError('denied');
+    if (!item || !item.delivered || item.binding.id !== id || item.binding.sessionId !== sessionId || item.binding.generation !== generation || item.binding.grant !== grant.grant || !await this.current(item.binding)) throw new SessionConnectorError('denied');
+    if(this.pending.get(requestId)!==item){const raced=this.receipts.get(requestId);if(raced&&raced.binding.id===id&&raced.binding.sessionId===sessionId&&raced.binding.generation===generation&&raced.binding.grant===grant.grant&&raced.digest===digest)return;throw new SessionConnectorError('denied');}
+    if(this.receipts.size>=10000)this.receipts.delete(this.receipts.keys().next().value!);
+    this.receipts.set(requestId,{binding:{...item.binding},digest,expires:now+600000});
     this.pending.delete(requestId); clearTimeout(item.timer); item.resolve(result);
   }
+
   connector(binding:Binding, alias:string): SessionConnector {
     const inspect = async () => {
       const value = await this.call(binding,{op:'progress'});

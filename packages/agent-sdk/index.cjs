@@ -25,13 +25,13 @@ function transport(config, fetcher = fetch) {
   const url = new URL(config.origin);
   if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1','[::1]'].includes(url.hostname))) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw Error('Invalid Fleet origin');
   if (!valid(config.clientId,256) || !valid(config.clientSecret,512)) throw Error('Service identity is required');
-  return async (route, body, proof) => {
+  return async (route, body, proof, signal) => {
     if (!/^\/api\/(?:pairing\/(?:start|[a-f0-9-]{36}\/claim)|paired\/[a-f0-9-]{36}\/(?:poll|result|events))$/i.test(route)) throw Error('Invalid route');
     const headers = {'content-type':'application/json','CF-Access-Client-Id':config.clientId,'CF-Access-Client-Secret':config.clientSecret};
     if (proof) headers.authorization = 'Bearer '+proof;
-    const response = await fetcher(new URL(route,url), {method:'POST',headers,body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(12000)});
-    if (!response.ok) throw Error('Fleet request denied or unavailable');
-    const text = await response.text();
+    let response;try { const timeout=AbortSignal.timeout(12000);response=await fetcher(new URL(route,url), {method:'POST',headers,body:JSON.stringify(body),redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout}); } catch(error) { if(signal?.aborted)throw error;const failure=Error('Fleet transport unavailable');failure.retryable=error instanceof TypeError || error?.name==='TimeoutError';throw failure; }
+    if (!response.ok) {const failure=Error('Fleet request denied or unavailable');failure.status=response.status;failure.retryable=response.status===408||response.status===429||response.status>=500;throw failure;}
+    let text;try{text=await response.text();}catch(error){if(signal?.aborted)throw error;const failure=Error('Fleet transport unavailable');failure.retryable=error instanceof TypeError || error?.name==='TimeoutError';throw failure;}
     if (Buffer.byteLength(text)>65536) throw Error('Fleet response too large');
     return text ? JSON.parse(text) : {};
   };
@@ -78,6 +78,7 @@ async function runAgent(request, state, provider, signal) {
   const binding = {sessionId:state.sessionId,generation:state.generation};
   const seen = new Set();
   let cursor;
+  const send=async(route,body)=>{let transient=false;for(let attempt=0;attempt<6;attempt++){if(signal?.aborted)return undefined;try{return await request(route,body,state.proof,signal);}catch(error){if(signal?.aborted)return undefined;const retryable=error?.retryable===true || error instanceof TypeError || error?.status===408 || error?.status===429 || error?.status>=500;if(!retryable){if(transient && route.endsWith('/result'))throw Error('Result acknowledgement unavailable; outcome unknown');throw error;}transient=true;if(attempt===5)throw Error(route.endsWith('/result')?'Result acknowledgement unavailable; outcome unknown':'Fleet transport unavailable');try{await sleep(Math.min(2000,100*2**attempt),undefined,{signal});}catch(error){if(signal?.aborted)return undefined;throw error;}}}};
   while (!signal?.aborted) {
     if (typeof provider.events === 'function') {
       const batch = await provider.events(state.sessionId,state.generation,cursor);
@@ -86,21 +87,23 @@ async function runAgent(request, state, provider, signal) {
       for (const event of batch.events) {
         if (signal?.aborted) break;
         if (!event || Object.keys(event).sort().join(',') !== 'id,kind,occurredAt' || !valid(event.id,128) || !['started','progress','completed','failed','blocked'].includes(event.kind) || !valid(event.occurredAt,40)) throw Error('Invalid event');
-        await request('/api/paired/'+state.id+'/events',{...binding,id:event.id,kind:event.kind,occurredAt:event.occurredAt},state.proof);
+        await send('/api/paired/'+state.id+'/events',{...binding,id:event.id,kind:event.kind,occurredAt:event.occurredAt});
       }
       if (signal?.aborted) break;
       cursor=batch.cursor;
     }
     if (signal?.aborted) break;
-    const response = await request('/api/paired/'+state.id+'/poll',binding,state.proof);
+    const response = await send('/api/paired/'+state.id+'/poll',binding);
+    if(signal?.aborted)break;
+    if(!response || typeof response!=='object')throw Error('Invalid poll response');
     const item = response.request;
     if (item && !seen.has(item.id)) {
       seen.add(item.id);
       const result = await execute(state,item,provider);
-      await request('/api/paired/'+state.id+'/result',{...binding,requestId:item.id,result},state.proof);
+      await send('/api/paired/'+state.id+'/result',{...binding,requestId:item.id,result});
       if (seen.size > 1000) seen.delete(seen.values().next().value);
     }
-    await sleep(500);
+    try { await sleep(500,undefined,{signal}); } catch(error) { if(signal?.aborted)break;throw error; }
   }
 }
 function createClient(config, fetcher) {
