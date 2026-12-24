@@ -45,6 +45,19 @@ jobs:
           name: fleet-connect-prototype
           path: ${{ runner.temp }}/fleet-connect/*
           if-no-files-found: error
+      - name: Build paired-agent SDK archive
+        if: github.event_name == 'push'
+        run: |
+          mkdir -p "$RUNNER_TEMP/fleet-agent-sdk"
+          (cd packages/agent-sdk && npm pack --pack-destination "$RUNNER_TEMP/fleet-agent-sdk")
+          cd "$RUNNER_TEMP/fleet-agent-sdk"
+          sha256sum ./*.tgz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: fleet-agent-sdk
+          path: ${{ runner.temp }}/fleet-agent-sdk/*
+          if-no-files-found: error
       - name: Run offline provider fixtures in disposable containers
         run: |
           docker build -t fleet-check:ci infra/check-worker

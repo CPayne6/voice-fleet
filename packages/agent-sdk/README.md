@@ -1,6 +1,6 @@
 ﻿# Fleet paired-agent SDK
 
-This private, dependency-free package provides an outbound pairing client. Build a local tarball with `pnpm --filter @fleet/agent-sdk pack` and install that tarball on the agent host; it is not published to npm. Node 22 or newer is required.
+This private, dependency-free package provides an outbound pairing client. Download the `fleet-agent-sdk` artifact and `SHA256SUMS` from a successful main-branch [Test and publish run](https://github.com/CPayne6/voice-fleet/actions/workflows/deploy.yml), verify the archive checksum through a trusted channel, and install the verified tarball on the agent host with `npm install /absolute/path/fleet-agent-sdk-0.1.0.tgz`. Artifacts have limited retention and may require GitHub access; the SDK is not published to npm. You can also build a local tarball with `pnpm --filter @fleet/agent-sdk pack`. Node 22 or newer is required.
 
 The `fleet-agent enroll|claim|run /absolute/private-config.json` command uses a mode-0600 configuration and state file. The configuration contains the trusted Fleet HTTPS origin, Access service-token credentials, a lowercase agent alias, immutable session ID and generation, a new absolute state-file path, and an absolute path to a trusted provider module. See [the repository pairing guide](../../docs/PLUGIN-PAIRING.md) for the full setup and limitations. Never put credentials, proofs, or one-time codes in source control or logs.
 
