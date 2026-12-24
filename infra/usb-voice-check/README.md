@@ -40,3 +40,11 @@ or real user data with this fixture.
 
 The no-listener handler tests run with `node --test
 infra/usb-voice-check/bridge.test.cjs` after the build.
+
+Optional synthesized replies use authenticated `POST /speech` with JSON
+`{ "text": "..." }` and the same bearer secret. They use the same fixed
+loopback engine and bounds as [Fleet's private speech proxy](../../docs/VOICE-SERVICE.md#optional-private-speech-output),
+are independent of the manual-turn quota, and return `audio/wav`. Enable with
+`FLEET_LOCAL_SPEECH=1`; otherwise clients should use local offline TTS. After
+the final manual turn, the bridge preserves readiness for a short grace period
+so that its reply can be synthesized; it does not admit another turn.
