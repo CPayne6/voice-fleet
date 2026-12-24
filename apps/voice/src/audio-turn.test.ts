@@ -124,7 +124,7 @@ test('live manual turns hold long pauses and every Send number consumes at most 
   turn.push(voiced(320, 1100));
   const first = turn.commit(1);
   assert.ok(first);
-  assert.equal(first.length, 3200 + 640 + 16000 * 8);
+  assert.equal(first.length, 16000 + 640 + 16000 * 8);
   assert.deepEqual([...new Set(first)], [0, 1000, 1100]);
 
   turn.push(voiced(320, 1500));

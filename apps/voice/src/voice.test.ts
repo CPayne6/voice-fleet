@@ -52,7 +52,7 @@ test('retains the quiet consonant before a loud wake phrase without replaying it
   const audio = new Segmenter(true);
   audio.push(new Int16Array(320).fill(120));
   audio.push(new Int16Array(320).fill(1500));
-  assert.equal(audio.commit()![3199],120);
+  assert.equal(audio.commit()![15999],120);
   audio.push(new Int16Array(320).fill(1500));
   assert.equal(audio.commit()![3199],0);
 });
@@ -63,7 +63,7 @@ test('tap-only mode holds a five-second pause and discards overlong turns', () =
   assert.equal(audio.push(speech),null);
   assert.equal(audio.push(new Int16Array(80000)),null);
   assert.equal(audio.push(speech),null);
-  assert.equal(audio.commit()?.length,115200);
+  assert.equal(audio.commit()?.length,128000);
   for (let i=0;i<61;i++) assert.equal(audio.push(speech),null);
   assert.equal(audio.commit()?.length,0);
   assert.equal(audio.commit(),null);
