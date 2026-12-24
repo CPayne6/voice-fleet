@@ -1,0 +1,26 @@
+[Unit]
+Description=Fleet optional local Kokoro speech
+After=network.target
+
+[Service]
+Type=simple
+User=fleet-kokoro
+Group=fleet-kokoro
+WorkingDirectory=/opt/voice-fleet/current
+Environment=FLEET_KOKORO_MODEL_DIR=/var/lib/voice-fleet/kokoro-model
+Environment=FLEET_KOKORO_THREADS=4
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+ExecStart=/opt/voice-fleet/kokoro-venv/bin/python -I /opt/voice-fleet/current/infra/kokoro/server.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
