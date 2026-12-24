@@ -5,7 +5,8 @@ const {pathToFileURL}=require('node:url');
 const path=require('node:path'),fs=require('node:fs'),https=require('node:https'),net=require('node:net');
 const {spawn,execFileSync}=require('node:child_process');
 const src=process.env.ACCEPT_SRC,work=process.env.ACCEPT_WORK,req=createRequire(path.join(src,'apps/control/dist/main.js'));
-const {dataUpdate,deliveryControl}=req('@fleet/voice/dist/index'),{WakeGate}=req('@fleet/core');
+const {dataUpdate,deliveryControl}=req('@fleet/voice/dist/index'),{WakeGate,parseCommand}=req('@fleet/core'),{ManualCommand}=req('@fleet/voice/dist/manual-command');
+const {createSpeechService,validSpeechWav}=req('./speech');
 const {PGlite}=req('@electric-sql/pglite'),{migrate}=req('./database'),{HostedDevices}=req('./hosted-devices'),{HostedBrokers}=req('./hosted-broker'),{HostedEvents}=req('./hosted-events'),{HostedVoices}=req('./hosted-voice'),{createHostedHttp}=req('./hosted-http'),{createHostedOwnerVerifier}=req('./hosted-auth'),{handleTranscript}=req('@fleet/voice/dist/commands');
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn,ms=25000){const end=Date.now()+ms;while(Date.now()<end){const value=await fn();if(value)return value;await delay(100);}throw Error('Fixture timed out');}
@@ -20,7 +21,8 @@ function verifyDiff(root){execFileSync('git',['diff','--check','--no-ext-diff','
  const db=new PGlite();let ownerServer,deviceServer,child,voices;
  try{
   await migrate(sql=>db.exec(sql));const store=new HostedDevices(db,ownerOrigin),brokers=new HostedBrokers(store),events=new HostedEvents(db);voices=new HostedVoices(brokers,events);const verify=createHostedOwnerVerifier({issuer,audience},keys.publicKey);
-  const apps=createHostedHttp(store,verify,ownerOrigin,brokers,events),tls={key:fs.readFileSync(path.join(work,'key.pem')),cert:fs.readFileSync(path.join(work,'cert.pem'))};let authorizations=0;
+  const speech=createSpeechService(process.env.ACCEPT_KOKORO==='1');
+  const apps=createHostedHttp(store,verify,ownerOrigin,brokers,events,undefined,undefined,undefined,undefined,undefined,speech),tls={key:fs.readFileSync(path.join(work,'key.pem')),cert:fs.readFileSync(path.join(work,'cert.pem'))};let authorizations=0;
   ownerServer=https.createServer(tls,apps.owner);deviceServer=https.createServer(tls,(request,response)=>{if(request.url.endsWith('/authorize'))authorizations++;apps.device(request,response);});
   await Promise.all([[ownerServer,ownerOrigin],[deviceServer,deviceOrigin]].map(([server,url])=>new Promise((resolve,reject)=>{server.once('error',reject);server.listen(Number(new URL(url).port),'127.0.0.1',resolve);})));
   const repoA=repository('project-a',0),repoB=repository('project-b',10),home=path.join(work,'home'),bin=path.join(work,'agent-package/package/cli.cjs');fs.mkdirSync(home,{recursive:true});let output='';
@@ -41,11 +43,28 @@ function verifyDiff(root){execFileSync('git',['diff','--check','--no-ext-diff','
   const bobProof=require('node:crypto').randomBytes(32).toString('base64url'),bobRequest=await store.start({proof:bobProof,bindings:[{provider:'codex',displayName:'private-bob',sessionId:'bob-session',generation:'bob-generation'}]});await store.preview(bob,bobRequest.code);await store.approve(bob,bobRequest.id,'followup');const bobClaim=await store.claim(bobRequest.id,bobProof),bobBinding=bobClaim.bindings[0];await events.record(bobRequest.id,bobBinding.id,bobProof,{sessionId:bobBinding.sessionId,generation:bobBinding.generation,id:'bob-start',kind:'started',occurredAt:new Date().toISOString()});
   const calls=()=>{const file=path.join(home,'provider-calls.log');return fs.existsSync(file)?fs.readFileSync(file,'utf8').trim().split('\n').filter(Boolean).length:0;};
   const baselineCalls=calls();const unclear=await speak('tell the agent to make the change');assert.match(unclear,/choose|exact|session/i);await delay(500);assert.equal(calls(),baselineCalls);assert.equal(value(repoA),'const value = 0;\n');assert.equal(value(repoB),'const value = 10;\n');
-  const [voiceReply,typedResponse]=await Promise.all([speak('tell session atlas on paired to make the first change'),ownerRequest(`/api/devices/${beta.deviceId}/bindings/${beta.id}/instructions`,{sessionId:beta.sessionId,generation:beta.generation,instruction:'Make the first change',requestId:'beta-first'})]);assert.match(voiceReply,/accepted/i);assert.equal(typedResponse.status,200);assert.equal((await typedResponse.json()).status,'accepted');
+  let atlasTurn;
+  if(process.env.ACCEPT_SPOKEN==='1'){
+   let input;try{input=JSON.parse(fs.readFileSync(0,'utf8'));}catch{throw Error('Invalid synthetic speech input');}
+   if(!input||typeof input.transcript!=='string'||input.transcript.length>2200)throw Error('Invalid synthetic speech input');
+   const result=new ManualCommand().resolve(input.transcript,new WakeGate(),'Fleet');
+   if(!('command'in result))throw Error('Synthetic speech did not resolve to an authorized command');
+   const parsed=parseCommand(result.command),words=value=>value.toLowerCase().replace(/[.!?]+$/,'').trim().replace(/\s+/g,' ');
+   if(parsed.kind!=='connector-session-steer'||parsed.connector!=='paired'||parsed.name!=='atlas'||words(parsed.message)!=='make the first change')throw Error('Synthetic speech did not match the exact intended target and instruction');
+   atlasTurn=handleTranscript(new TextEncoder().encode(JSON.stringify({type:'transcript',text:result.command})),controls);
+  }else atlasTurn=speak('tell session atlas on paired to make the first change');
+  const [voiceReply,typedResponse]=await Promise.all([atlasTurn,ownerRequest(`/api/devices/${beta.deviceId}/bindings/${beta.id}/instructions`,{sessionId:beta.sessionId,generation:beta.generation,instruction:'Make the first change',requestId:'beta-first'})]);assert.match(voiceReply,/accepted/i);assert.equal(typedResponse.status,200);assert.equal((await typedResponse.json()).status,'accepted');
   await until(()=>value(repoA)==='const value = 1;\n'&&value(repoB)==='const value = 11;\n',45000);verifyDiff(repoA);verifyDiff(repoB);await until(async()=>(await events.pending(owner)).filter(event=>event.kind==='completed').length>=2,30000);
   assert.ok(authorizations>=4,'writes must recheck proof-bound grants');
   const overall=await speak('check status');assert.match(overall,/atlas/i);assert.match(overall,/beta/i);assert.doesNotMatch(overall,/private-bob/i);assert.match(await speak('check session atlas on paired'),/Git diff check passed/i);
   await room.deliverPairedEvents(fakeRoom);const ownerMessages=published.slice();assert(ownerMessages.length>=2,'completion must be delivered proactively');assert(ownerMessages.every(x=>x.targets.length===1&&x.targets[0]==='phone-alice'));for(const alias of ['atlas','beta'])assert(ownerMessages.some(x=>x.data.text==='Session '+alias+' on paired finished. Git diff and JavaScript syntax checks passed.'),'completion must announce checks for the correct session');assert(ownerMessages.every(x=>!/(?:private-bob|src\/app\.js|const value|project-a)/i.test(x.data.text)));await room.deliverPairedEvents(fakeRoom);assert.equal(published.length,ownerMessages.length,'delivered event must not repeat');
+  if(process.env.ACCEPT_KOKORO==='1'){
+   const summary=ownerMessages.find(x=>x.data.text==='Session atlas on paired finished. Git diff and JavaScript syntax checks passed.').data.text;
+   const requestSpeech=(assertion,origin)=>fetch(ownerOrigin+'/api/voice/speech',{method:'POST',headers:{'content-type':'application/json',origin,'cf-access-jwt-assertion':assertion},body:JSON.stringify({text:summary})});
+   assert.equal((await requestSpeech('invalid',ownerOrigin)).status,401);assert.equal((await requestSpeech(token,'https://wrong.invalid')).status,403);
+   const response=await requestSpeech(token,ownerOrigin);assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/^audio\/wav/);assert(validSpeechWav(Buffer.from(await response.arrayBuffer())));
+   console.log('PASS: authenticated fixed-result speech WAV');
+  }
   await bobRoom.deliverPairedEvents(fakeRoom);const bobMessages=published.slice(ownerMessages.length);assert.equal(bobMessages.length,1);assert.deepEqual(bobMessages[0].targets,['phone-bob']);assert.match(bobMessages[0].data.text,/private-bob/i);
   const sendControl=async(action,identity)=>{const delivery=deliveryControl(controls);try{const result=await dataUpdate(new TextEncoder().encode(action),identity,id=>room.authorized(id),delivery.control);if(result)await delivery.delivered();return result;}finally{await delivery.failed();}};
   assert.equal(await sendControl('snooze','phone-bob'),null,'another owner cannot use this room controls');assert.match((await sendControl('snooze','phone-alice')).text,/paused/i);
@@ -63,6 +82,6 @@ function verifyDiff(root){execFileSync('git',['diff','--check','--no-ext-diff','
   assert.match(await speak('tell session atlas on paired to make a change'),/ambiguous|more than one/i);await delay(500);assert.equal(calls(),beforeDuplicate);assert.equal(value(repoA),'const value = 2;\n');assert.equal(value(repoB),'const value = 11;\n');await store.revokeDevice(owner,duplicate.id);
   const readonlyProof=require('node:crypto').randomBytes(32).toString('base64url');const readonly=await store.start({proof:readonlyProof,bindings:[{provider:'codex',displayName:'readonly',sessionId:'read-session',generation:'read-generation'}]});await store.preview(owner,readonly.code);await store.approve(owner,readonly.id,'read');await store.claim(readonly.id,readonlyProof);
   const beforeReadonly=calls();assert.match(await speak('tell session readonly on paired to make a change'),/disabled|read.only/i);await delay(500);assert.equal(calls(),beforeReadonly);assert.equal(value(repoA),'const value = 2;\n');assert.equal(value(repoB),'const value = 11;\n');
-  await ownerRequest('/api/devices/'+preview.id+'/revoke',{});await until(()=>child.exitCode!==null,20000);console.log('PASS: transcript routing, targeted edits, interruption callback, proactive and digest controls, owner isolation and revocation');
+  await ownerRequest('/api/devices/'+preview.id+'/revoke',{});await until(()=>child.exitCode!==null,20000);console.log(process.env.ACCEPT_SPOKEN==='1'?'PASS: synthetic speech routed to exact paired edit; hosted checks, isolation and revocation':'PASS: transcript routing, targeted edits, interruption callback, proactive and digest controls, owner isolation and revocation');
  }finally{if(child&&child.exitCode===null&&!child.killed){child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));}await voices?.close();for(const server of [ownerServer,deviceServer])if(server)await new Promise(resolve=>server.close(resolve));await db.close();}
 })().catch(error=>{console.error(error.stack||error);process.exitCode=1});
