@@ -73,7 +73,7 @@ test('manual digest respects revocation and retains recent events while snoozed'
     await events.record(pair.id,proof,event);
     const voice=new VoiceRoom({list:async()=>[]} as unknown as JobStore,()=>{},false,undefined,new Map(),undefined,undefined,events);
     voice['updates'].snooze();
-    assert.equal(await voice['digestUpdates'](),'Session atlas on paired is finished.');
+    assert.equal(await voice['digestUpdates'](),'Session atlas on paired has finished.');
     assert.equal(await voice['digestUpdates'](),'No pending updates.');
     await events.record(pair.id,proof,{...event,id:'two'});
     await store.revoke(pair.id);
