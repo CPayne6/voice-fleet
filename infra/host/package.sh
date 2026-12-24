@@ -2,7 +2,7 @@
 set -euo pipefail
 [[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'Build on Linux x86_64' >&2; exit 1; }
 root=$(pwd)
-node --test infra/host/preflight.test.cjs infra/host/hosted-ready.test.cjs infra/host/inventory.test.cjs infra/host/readiness.test.cjs infra/host/runner.test.cjs infra/host/update.test.cjs infra/host/voice-ready.test.cjs infra/host/recover-patch.test.cjs
+node --test infra/host/operator-ready.test.cjs infra/host/preflight.test.cjs infra/host/hosted-ready.test.cjs infra/host/inventory.test.cjs infra/host/readiness.test.cjs infra/host/runner.test.cjs infra/host/update.test.cjs infra/host/voice-ready.test.cjs infra/host/recover-patch.test.cjs
 release=$(mktemp -d)
 trap 'rm -rf -- "$release"' EXIT
 pnpm --filter @fleet/control deploy --legacy --prod "$release/runner"
@@ -24,7 +24,7 @@ cp -r docs "$release/"
 for dir in host runner worker gateway kokoro; do
   mkdir "$release/infra/$dir"
 done
-cp infra/host/{compose.cjs,preflight.cjs,inventory.cjs,readiness.cjs,smoke.cjs,voice-ready.cjs,hosted-ready.cjs,hosted.env.example,voice-fleet-hosted.service,runner.cjs,repo-access.cjs,recover-patch.cjs,backup.sh,Dockerfile,install.sh,update.sh} "$release/infra/host/"
+cp infra/host/{compose.cjs,preflight.cjs,inventory.cjs,readiness.cjs,operator-ready.cjs,smoke.cjs,voice-ready.cjs,hosted-ready.cjs,hosted.env.example,voice-fleet-hosted.service,runner.cjs,repo-access.cjs,recover-patch.cjs,backup.sh,Dockerfile,install.sh,update.sh} "$release/infra/host/"
 cp infra/runner/{runner.env.example,voice-fleet-runner.service} "$release/infra/runner/"
 cp infra/worker/{Dockerfile,Dockerfile.browser,browser.cjs} "$release/infra/worker/"
 cp infra/gateway/{Dockerfile,README.md,server.js,server.test.js,compose.yaml,disabled.key} "$release/infra/gateway/"
