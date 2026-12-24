@@ -34,7 +34,10 @@ fun main() {
     check(sent == listOf("snooze", "digest"))
     dispatch("digest") { active = false }
     check(sent.size == 2)
-    active = true; owner = false; dispatch("snooze")
+    active = true; route = true; agent = true; owner = true
+    dispatch("digest") { route = false } // route changed after scheduling
+    check(sent.size == 2)
+    route = true; owner = false; dispatch("snooze")
     owner = true; route = false; dispatch("snooze")
     route = true; agent = false; dispatch("digest")
     check(sent.size == 2)
