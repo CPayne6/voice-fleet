@@ -10,6 +10,7 @@ import { Announcements } from '@fleet/core';
 import { migrate } from './database';
 import { createAccessVerifier } from './access';
 import { ownerMarker } from './owner-marker';
+import { createSpeechService, sendSpeech, type SpeechService } from './speech';
 import { CopilotStore, migrateCopilot } from './copilot-store';
 import { CopilotService } from './copilot-service';
 import { createCopilotController } from './copilot-controller';
@@ -30,7 +31,7 @@ import { allowedProject } from './projects';
 import { VoiceRoom } from './voice-room';
 import { attachLive } from './live';
 import { supervise, workerMode, type Mode } from './supervisor';
-import { BadRequestException, Body, Param, ParseUUIDPipe, Post, Req, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Param, ParseUUIDPipe, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 
 const pool = process.env.PGHOST ? new Pool() : undefined;
 
@@ -102,7 +103,7 @@ async function listenForWorkerChanges(app: NestExpressApplication, io: ReturnTyp
   app.getHttpServer().once('close', () => { void listener.close(); });
 }
 export async function createApp(store?: JobStore, verify?: (token: string) => Promise<string>, mode: Mode = 'disabled',
-  approvals?: ApprovalStore, beforeStatic?: RequestHandler, pluginDb: ConstructorParameters<typeof PluginLinks>[0] | undefined = pool, verifyAgent?: (token:string)=>Promise<void>) {
+  approvals?: ApprovalStore, beforeStatic?: RequestHandler, pluginDb: ConstructorParameters<typeof PluginLinks>[0] | undefined = pool, verifyAgent?: (token:string)=>Promise<void>, speech:SpeechService = createSpeechService(process.env.FLEET_LOCAL_SPEECH==='1')) {
   if (process.env.FLEET_HOSTED_MODE) throw Error('Hosted mode is not yet available; refusing single-owner startup');
   if (!store && mode !== 'disabled') throw Error('Workers require a database');
   const connectors = loadConnectors();
@@ -243,6 +244,13 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   }
   @Controller('api/voice')
   class VoiceController {
+    @Post('speech')
+    async speech(@Req() req:Request,@Res() res:Response) {
+      const subject=verifiedOwners.get(req),origin=req.get('Origin');
+      if(!verifyOwner||!issuer||!subject) {res.sendStatus(401);return;}
+      if(!origin||!['https://'+req.headers.host,'http://'+req.headers.host].includes(origin)||!req.is('application/json')) {res.sendStatus(403);return;}
+      await sendSpeech(req,res,JSON.stringify([issuer,subject]),speech);
+    }
     @Post('token')
     async issue(@Req() req: Request) {
       if (!voice) throw new ServiceUnavailableException('Voice is unavailable');

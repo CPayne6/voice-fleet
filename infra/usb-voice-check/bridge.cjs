@@ -9,22 +9,32 @@ const {PairedBroker,pairedNamespace}=require('../../apps/control/dist/paired-bro
 const {VoiceRoom}=require('../../apps/control/dist/voice-room');
 const {handleTranscript}=require('../../apps/voice/dist/commands');
 const {transcribe}=require('../../apps/voice/dist/audio');
+const {createSpeechService}=require('../../apps/control/dist/speech');
 const binding={id:'00000000-0000-4000-8000-000000000001',proof:'fixture-proof',sessionId:'notes-session',generation:'fixture-generation',grant:'followup'};
 const store={list:async()=>[{...binding,status:'claimed',displayName:'notes'}],authorize:async(id,proof,sessionId,generation)=>id===binding.id&&proof===binding.proof&&sessionId===binding.sessionId&&generation===binding.generation?binding:null};
 function linuxPath(file){const match=/^([A-Za-z]):[\\/](.*)$/.exec(file);if(!match)throw Error('Windows workspace path required');return '/mnt/'+match[1].toLowerCase()+'/'+match[2].replaceAll('\\','/');}
-function createHandler(secret,processTurn,finished,maxTurns=1,report=()=>{},readyCheck=async()=>true){
+function createHandler(secret,processTurn,finished,maxTurns=1,report=()=>{},readyCheck=async()=>true,speech=createSpeechService(false)){
  if(!Number.isInteger(maxTurns)||maxTurns<1||maxTurns>3)throw Error('Invalid turn limit');
- const secretBytes=Buffer.from(secret);let used=0,busy=false;
+ const secretBytes=Buffer.from(secret);let used=0,busy=false,finalGrace=false,speechActive=0,finalTimer;
+ const scheduleFinal=()=>{if(!finished||!finalGrace||speechActive)return;clearTimeout(finalTimer);finalTimer=setTimeout(finished,30000);finalTimer.unref();};
  return async(req,res)=>{
   const deny=(status)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end('{}');};
   const authorization=req.headers.authorization||'', supplied=Buffer.from(authorization.startsWith('Bearer ')?authorization.slice(7):'');
   if(supplied.length!==secretBytes.length||!timingSafeEqual(supplied,secretBytes))return deny(401);
   if(req.method==='GET'&&req.url==='/ready'){
-   let ready=false;try{ready=used<maxTurns&&!busy&&await readyCheck();}catch{}
+   let ready=false;try{ready=(used<maxTurns||finalGrace)&&!busy&&await readyCheck();}catch{}
    report(ready?'ready':'not ready');res.writeHead(ready?200:503,{'content-type':'application/json','cache-control':'no-store'});return res.end(JSON.stringify({ready}));
   }
+  if(req.method==='POST'&&req.url==='/speech'){
+   if((req.headers['content-type']||'').split(';')[0].trim()!=='application/json')return deny(400);
+   speechActive++;clearTimeout(finalTimer);const abort=new AbortController();const closed=()=>{if(!res.writableEnded)abort.abort();};res.once('close',closed);
+   try{const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>4096)throw Error('Invalid input');chunks.push(chunk);}
+    const body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));const wav=await speech('usb',body,abort.signal);
+    if(abort.signal.aborted||res.destroyed)return;res.writeHead(200,{'content-type':'audio/wav','content-length':String(wav.length),'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(wav);
+   }catch(error){if(!res.destroyed&&!abort.signal.aborted)deny(error?.status===429?429:error?.status===400?400:503);}finally{res.off('close',closed);speechActive--;scheduleFinal();}return;
+  }
   if(req.method!=='POST'||req.url!=='/turn'||req.headers['content-type']!=='application/octet-stream')return deny(400);
-  if(used>=maxTurns||busy)return deny(409);used++;busy=true;report('received');if(finished&&used>=maxTurns)res.once('finish',finished);
+  if(used>=maxTurns||busy)return deny(409);used++;busy=true;report('received');if(finished&&used>=maxTurns)res.once('finish',()=>{finalGrace=true;scheduleFinal();});
   const chunks=[];let size=0;
   try{for await(const chunk of req){size+=chunk.length;if(size>480000)throw Error('Turn too long');chunks.push(chunk);}if(!size||size%2)throw Error('Invalid PCM');
    const pcm=Buffer.concat(chunks);const samples=new Int16Array(size/2);for(let i=0;i<samples.length;i++)samples[i]=pcm.readInt16LE(i*2);
@@ -81,7 +91,8 @@ async function main(){
   const response=await fetch('http://127.0.0.1:8080/',{signal:AbortSignal.timeout(1500),redirect:'error'});
   await response.body?.cancel();return response.ok;
  };
- const server=createServer(createHandler(secret,processTurn,()=>cleanup(),maxTurns,report,readyCheck));server.requestTimeout=35000;server.headersTimeout=5000;
+ const speech=createSpeechService(process.env.FLEET_LOCAL_SPEECH==='1');
+ const server=createServer(createHandler(secret,processTurn,()=>cleanup(),maxTurns,report,readyCheck,speech));server.requestTimeout=35000;server.headersTimeout=5000;
  let closed=false;const cleanup=()=>{if(closed)return;closed=true;if(server.listening)server.close();if(!worker.stdin.destroyed){worker.stdin.write(JSON.stringify({type:'stop'})+'\n');worker.stdin.end();}setTimeout(()=>worker.kill(),3000).unref();};
  process.once('SIGINT',cleanup);process.once('SIGTERM',cleanup);server.once('close',cleanup);
  try {await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});} catch(error) {cleanup();throw error;}

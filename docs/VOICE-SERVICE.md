@@ -51,3 +51,25 @@ Named-project requests accept â€œqueue a job to fix the login form on project at
 In the native call, ï¿½check statusï¿½ identifies up to five active task numbers and their configured project aliases (or the default project), and gives the total when more are active. Numbered status also identifies the project when available. These responses do not read task goals or logs aloud.
 
 Hosted voice **check status** lists the current owner’s paired session aliases and gives the phrase for checking one session; numbered global-job status is unavailable in hosted mode. Local connector completion events carry only fixed check outcomes. Proactive speech and digests use the alias and those fixed outcomes, never provider prose, source, paths or logs. A snooze defers routine updates; an explicit digest can still retrieve them. Previously supported explicitly requested, opt-in shared responses remain available for session status and replies.
+
+## Optional private speech output
+
+By default Fleet does not synthesize speech on the server. To enable the
+optional path, set `FLEET_LOCAL_SPEECH=1` for control and run a separately
+managed, trusted speech engine on **127.0.0.1:8880 in the same network
+namespace**. Fleet uses only `POST /synthesize` at that fixed loopback address;
+there is no caller-configurable engine URL. Do not expose the engine as a
+public listener. Configure the engine to avoid writing or logging text and
+audio. The engine's deployment and model licensing remain the operator's
+responsibility.
+
+Authenticated owners may send same-origin JSON `{ "text": "..." }` to
+`POST /api/voice/speech`. Fleet accepts at most 500 Unicode code points,
+limits owners to 20 requests per minute and three concurrent requests per
+process, and enforces a 30-second deadline. It validates the complete result
+as mono PCM16 WAV at 24 kHz, capped at 1.5 MiB, before returning `audio/wav`
+with no-store headers. Disconnection aborts the upstream request; the engine
+may not be able to interrupt work already in progress. Unavailable, rejected,
+timed-out, or invalid synthesis returns a generic error so clients can use
+their local offline voice. Input text and output audio are not stored or logged
+by the Fleet proxy.
