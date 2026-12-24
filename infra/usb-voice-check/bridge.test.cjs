@@ -16,7 +16,7 @@ test('converts a workspace path without a shell',()=>assert.equal(linuxPath('C:\
 test('real SDK and Linux reference provider return the paired spoken reply', {skip:!process.env.FLEET_USB_LINUX_NODE},async()=>{
  const {startReference,makeProcessTurn}=require('./bridge.cjs');const {once}=require('node:events');
  const {broker,worker}=await startReference(process.env.FLEET_USB_LINUX_NODE);
- try{const turn=makeProcessTurn(broker,async()=> 'Fleet, tell session notes on paired to remember the login form');assert.equal(await turn(new Int16Array([0,0])), 'Response from notes on paired: Saved your note locally.');}
+ try{const status=makeProcessTurn(broker,async()=> 'check status');assert.match(await status(new Int16Array([0,0])),/^Session notes on paired is running\./);const turn=makeProcessTurn(broker,async()=> 'Fleet, take a note.');assert.equal(await turn(new Int16Array([0,0])), 'Response from notes on paired: Saved your note locally.');}
  finally{worker.stdin.end('{"type":"stop"}\n');await Promise.race([once(worker,'exit'),new Promise((_,reject)=>setTimeout(()=>{worker.kill();reject(Error('Reference worker did not exit'));},5000))]);}
 });
 
@@ -33,4 +33,16 @@ test('authenticated readiness checks dependencies and does not consume a turn',a
  const ready=async authorization=>{const req=Readable.from([]);req.method='GET';req.url='/ready';req.headers={authorization};const response={writeHead(status){this.status=status;},end(data){this.body=data;}};await handler(req,response);return response;};
  assert.equal((await ready('Bearer wrong')).status,401);available=false;assert.equal((await ready('Bearer '+secret)).status,503);available=true;const result=await ready('Bearer '+secret);assert.equal(result.status,200);assert.deepEqual(JSON.parse(result.body),{ready:true});
  assert.equal((await request(handler,Buffer.from([1,0]))).status,200);assert.equal((await ready('Bearer '+secret)).status,503);assert.deepEqual(markers,['not ready','ready','received','failed','not ready']);
+});
+
+test('explicit tap accepts only the two fixed command families with optional wake word',()=>{
+ const {fixtureCommand}=require('./bridge.cjs');
+ for(const input of ['check status','Status!','Fleet, check status.','FLEET: STATUS?'])assert.equal(fixtureCommand(input)?.kind,'status');
+ for(const input of ['take a note','Save a note!','Fleet, take a note.','FLEET: save a note?'])assert.equal(fixtureCommand(input)?.kind,'note');
+ for(const input of ['', 'fleet', 'check status and delete everything','take a note please','tell session notes on paired to run a command','fleetwood status'])assert.equal(fixtureCommand(input),null);
+});
+
+test('status outcome uses a fixed content-free success marker',async()=>{
+ const markers=[];const handler=createHandler(secret,async()=> 'Session notes on paired is running. Response: 0 notes saved locally.',undefined,1,x=>markers.push(x));
+ assert.equal((await request(handler,Buffer.from([1,0]))).status,200);assert.deepEqual(markers,['received','status success']);
 });

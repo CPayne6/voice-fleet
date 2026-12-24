@@ -28,10 +28,10 @@ with `Authorization: Bearer <secret>`, `Content-Type:
 application/octet-stream`, and at most 480,000 bytes (15 seconds) of little
 endian 16 kHz mono PCM16. The response is JSON `{ "text": "..." }`. Audio is
 held in memory and is never saved or logged. A second authorized request is
-rejected. Set `FLEET_USB_MAX_TURNS=3` before launching to permit up to three separate, sequential, manually submitted turns; the default remains one and the maximum is three. The bridge never retries a turn. It prints only fixed `ready`, `not ready`, `received`, `reference note success`, or `failed` outcome markers, and no audio or transcript. The bridge stops after the final response or after 15 minutes. Stop its separately managed inference server after
+rejected. Set `FLEET_USB_MAX_TURNS=3` before launching to permit up to three separate, sequential, manually submitted turns; the default remains one and the maximum is three. The bridge never retries a turn. It prints only fixed `ready`, `not ready`, `received`, `reference note success`, `status success`, `status command`, `note command`, `command rejected`, `transcription failed`, or `failed` outcome markers, and no audio or transcript. The bridge stops after the final response or after 15 minutes. Stop its separately managed inference server after
 use, and remove the USB reverse tunnel.
 
-Say: **“Fleet, tell session notes on paired to remember the login form.”**
+After tapping, say **“check status”** or **“take a note.”** Either phrase may optionally begin with “Fleet.” The latter sends the fixed disposable note “remember the login form”; arbitrary spoken instructions are not forwarded.
 The expected returned text is **“Response from notes on paired: Saved your
 note locally.”** A successful fixture turn demonstrates only this synthetic
 session; it does not establish production identity, headset routing, live
