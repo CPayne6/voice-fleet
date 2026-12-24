@@ -452,7 +452,11 @@ export class VoiceRoom {
           await sender.publishData(new TextEncoder().encode(JSON.stringify({type:'response',proactive:true,text:message,...(eventId?{eventId}: {})})),{reliable:true,destination_identities:live});
         } catch { this.updates.deliveryFailed(id); if(token && store.unclaim) await store.unclaim(event,token); else await store.release(event); continue; }
       }
-      if(token && store.confirm && !await store.confirm(event,token)) this.updates.deliveryFailed(id);
+      if(token && store.confirm) {
+        let confirmed=false;
+        try { confirmed=await store.confirm(event,token); }
+        finally { if(!confirmed) this.updates.deliveryFailed(id); }
+      }
     }
   }
 

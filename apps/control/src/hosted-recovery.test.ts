@@ -45,3 +45,16 @@ test('hosted proactive delivery waits for ready and retries with stable event id
   fail=false;await voice['deliverPairedEvents'](room as never);assert.equal(packets.length,2);assert.equal(packets[0].eventId,packets[1].eventId);await voice['deliverPairedEvents'](room as never);assert.equal(packets.length,2);await voices.close();
  }finally{await db.close();}
 });
+
+test('failed database confirmation does not suppress a later resend',async()=>{
+ const db=new PGlite();try{
+  await migrate(sql=>db.exec(sql));const owner={issuer:'issuer',subject:'alice'},devices=new HostedDevices(db,'https://owner.example.invalid'),events=new HostedEvents(db),proof=randomBytes(32).toString('base64url');
+  const device=await devices.start({proof,bindings:[{provider:'codex',displayName:'atlas',sessionId:'session',generation:'g'}]});await devices.preview(owner,device.code);await devices.approve(owner,device.id,'read');const binding=(await devices.claim(device.id,proof)).bindings[0];
+  await events.record(device.id,binding.id,proof,{sessionId:'session',generation:'g',id:'one',kind:'completed',occurredAt:new Date().toISOString()});
+  const voices=new HostedVoices(new HostedBrokers(devices),events),voice=voices.room(owner);voice['sessions'].set('phone-test',Date.now()+60000);voice['readyPhones'].add('phone-test');
+  const packets:any[]=[];const room={remoteParticipants:new Map([['phone-test',{identity:'phone-test'}]]),localParticipant:{publishData:async(data:Uint8Array)=>{packets.push(JSON.parse(new TextDecoder().decode(data)));}}};
+  const confirm=events.confirm.bind(events);let fail=true;events.confirm=async(...args)=>{if(fail){fail=false;throw Error('database offline');}return confirm(...args);};
+  await assert.rejects(voice['deliverPairedEvents'](room as never));await db.query("UPDATE identity.hosted_events SET claim_until=now()-interval '1 second'");await voice['deliverPairedEvents'](room as never);
+  assert.equal(packets.length,2);assert.equal(packets[0].eventId,packets[1].eventId);assert.deepEqual(await events.pending(owner),[]);await voices.close();
+ }finally{await db.close();}
+});

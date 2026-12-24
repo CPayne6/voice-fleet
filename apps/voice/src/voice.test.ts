@@ -204,3 +204,15 @@ test('conflicting project steering provides guidance without invoking the contro
   }
   assert.equal(calls,0);
 });
+
+test('readiness survives only a same-participant authorized reconnect and rejects stale probes', async()=>{
+  const {PhoneReadiness}=await import('./index.js');
+  const first={},replacement={},participants=new Map<string,object>([['phone-a',first]]),enabled=new Set(['phone-a']);
+  const changes:Array<[string,boolean]>=[];
+  const ready=new PhoneReadiness(identity=>participants.get(identity),identity=>enabled.has(identity),(identity,value)=>changes.push([identity,value]));
+  const initial=ready.probe('phone-a',first);initial();assert.deepEqual(changes,[['phone-a',true]]);
+  const stale=ready.probe('phone-a',first);ready.reconnectingNow();stale();assert.deepEqual(changes.at(-1),['phone-a',false]);ready.reconnected();assert.deepEqual(changes.at(-1),['phone-a',true]);
+  const before=changes.length;stale();assert.equal(changes.length,before);
+  ready.reconnectingNow();participants.set('phone-a',replacement);ready.reconnected();assert.deepEqual(changes.at(-1),['phone-a',false]);
+  ready.probe('phone-a',replacement)();ready.reconnectingNow();enabled.clear();ready.reconnected();assert.deepEqual(changes.at(-1),['phone-a',false]);
+});
