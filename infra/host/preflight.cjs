@@ -31,7 +31,27 @@ function validate(env, addresses) {
   if (env.FLEET_WAKE_PHRASE && (!env.FLEET_WAKE_PHRASE.trim() || /[\r\n]/.test(env.FLEET_WAKE_PHRASE))) errors.push('FLEET_WAKE_PHRASE must be a nonblank single line');
   if (env.FLEET_WHISPER_THREADS && (!/^\d+$/.test(env.FLEET_WHISPER_THREADS) || +env.FLEET_WHISPER_THREADS < 1 || +env.FLEET_WHISPER_THREADS > 128)) errors.push('FLEET_WHISPER_THREADS must be between 1 and 128');
   if (env.FLEET_EARLY_STT && !['0', '1'].includes(env.FLEET_EARLY_STT)) errors.push('FLEET_EARLY_STT must be 0 or 1');
+  if (!['', '0', '1'].includes(env.FLEET_KOKORO_ENABLED ?? '')) errors.push('FLEET_KOKORO_ENABLED must be 0 or 1');
+  if (env.FLEET_KOKORO_ENABLED === '1' && (!env.FLEET_KOKORO_MODEL_DIR || !path.isAbsolute(env.FLEET_KOKORO_MODEL_DIR) || env.FLEET_KOKORO_MODEL_DIR.includes(':'))) errors.push('FLEET_KOKORO_MODEL_DIR must be an absolute path without a colon');
+  if (env.FLEET_KOKORO_THREADS && !/^[1-8]$/.test(env.FLEET_KOKORO_THREADS)) errors.push('FLEET_KOKORO_THREADS must be between 1 and 8');
   return errors;
+}
+const KOKORO_MODELS = {
+  'config.json': '5abb01e2403b072bf03d04fde160443e209d7a0dad49a423be15196b9b43c17f',
+  'kokoro-v1_0.pth': '496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4',
+  'af_heart.pt': '0ab5709b8ffab19bfd849cd11d98f75b60af7733253ad0d67b12382a102cb4ff',
+};
+async function verifyKokoroModels(dir, expected = KOKORO_MODELS) {
+  for (const [name, digest] of Object.entries(expected)) {
+    try {
+      const file = path.join(dir, name), stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink()) return false;
+      const hash = crypto.createHash('sha256');
+      for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+      if (hash.digest('hex') !== digest) return false;
+    } catch { return false; }
+  }
+  return true;
 }
 function hostChecks({ platform = process.platform, arch = process.arch, nodeVersion = process.versions.node } = {}) {
   const [major, minor] = nodeVersion.split('.').map(Number);
@@ -64,6 +84,14 @@ async function preflight(dir = process.cwd()) {
       if (hash.digest('hex') !== EXPECTED_MODEL) errors.push('Whisper model SHA-256 does not match the expected base.en model');
     } catch { errors.push('Cannot read ggml-base.en.bin in WHISPER_MODEL_DIR'); }
   }
+  if (env.FLEET_KOKORO_ENABLED === '1') {
+    try { if (!fs.statSync(path.join(dir, 'compose.kokoro.yaml')).isFile()) throw Error(); } catch { errors.push('Missing compose.kokoro.yaml'); }
+    if (env.FLEET_KOKORO_MODEL_DIR && path.isAbsolute(env.FLEET_KOKORO_MODEL_DIR) && !await verifyKokoroModels(env.FLEET_KOKORO_MODEL_DIR)) errors.push('Kokoro model files are missing or do not match the expected SHA-256 hashes');
+    if (!errors.length) {
+      const image = spawnSync('docker', ['image', 'inspect', 'voice-fleet-kokoro:local'], { stdio: 'ignore', timeout: 30000 });
+      if (image.error || image.status !== 0) errors.push('Build the local Kokoro image before installation or update');
+    }
+  }
   if (!errors.length) {
     const { args, options } = composeInvocation(dir, ['config', '--quiet']);
     const result = spawnSync('docker', args, { ...options, stdio: 'ignore', timeout: 30000 });
@@ -71,7 +99,7 @@ async function preflight(dir = process.cwd()) {
   }
   return errors;
 }
-module.exports = { hostChecks, preflight, validate, EXPECTED_MODEL };
+module.exports = { hostChecks, preflight, validate, EXPECTED_MODEL, KOKORO_MODELS, verifyKokoroModels };
 if (require.main === module) {
   if (process.argv.slice(2).includes('--help')) { console.log('Usage: node preflight.cjs\nRun from the extracted Linux bundle directory. Read-only; does not start services.'); }
   else if (process.argv.length !== 2) { console.error('Unknown arguments; use --help'); process.exitCode = 2; }

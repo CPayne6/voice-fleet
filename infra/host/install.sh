@@ -40,7 +40,12 @@ if [[ $image == voice-fleet-local ]]; then
   [[ $tag == "$revision" ]] || { echo 'Set the local FLEET_TAG to the revision in REVISION.' >&2; exit 1; }
   docker build -t "$image:$tag" -f infra/host/Dockerfile runner
 fi
-node infra/host/compose.cjs up -d --wait --wait-timeout 150
+speech=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).FLEET_KOKORO_ENABLED || '0'")
+if [[ $speech == 1 ]]; then
+  node infra/host/compose.cjs up -d --no-build --wait --wait-timeout 150
+else
+  node infra/host/compose.cjs up -d --wait --wait-timeout 150
+fi
 curl --fail --silent --show-error http://127.0.0.1:3210/health
 node infra/host/compose.cjs exec -T control node - < infra/host/voice-ready.cjs
 echo

@@ -51,3 +51,21 @@ test('model directory must be an absolute path without a colon', () => {
   assert.ok(has(errors({ WHISPER_MODEL_DIR: '/opt/models:other' }), 'WHISPER_MODEL_DIR'));
   assert.ok(has(errors({ WHISPER_MODEL_DIR: '' }), 'WHISPER_MODEL_DIR'));
 });
+
+
+test('Kokoro is opt-in with validated settings and pinned model files', async t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto');
+  const { verifyKokoroModels } = require('./preflight.cjs');
+  assert.deepEqual(errors({ FLEET_KOKORO_ENABLED: '1', FLEET_KOKORO_MODEL_DIR: '/opt/kokoro', FLEET_KOKORO_THREADS: '4' }), []);
+  assert.ok(has(errors({ FLEET_KOKORO_ENABLED: '1' }), 'FLEET_KOKORO_MODEL_DIR'));
+  assert.ok(has(errors({ FLEET_KOKORO_ENABLED: 'yes' }), 'FLEET_KOKORO_ENABLED'));
+  assert.ok(has(errors({ FLEET_KOKORO_THREADS: '9' }), 'FLEET_KOKORO_THREADS'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kokoro-model-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const expected = { 'model': crypto.createHash('sha256').update('fixture').digest('hex') };
+  assert.equal(await verifyKokoroModels(root, expected), false);
+  fs.writeFileSync(path.join(root, 'model'), 'fixture');
+  assert.equal(await verifyKokoroModels(root, expected), true);
+  fs.writeFileSync(path.join(root, 'model'), 'different');
+  assert.equal(await verifyKokoroModels(root, expected), false);
+});
