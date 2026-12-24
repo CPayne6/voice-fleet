@@ -186,6 +186,8 @@ const migrations = [`
   CREATE TABLE identity.hosted_instruction_requests (binding_id uuid NOT NULL REFERENCES identity.hosted_bindings(id), request_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(binding_id,request_id));
 `, `
   ALTER TABLE identity.hosted_events ADD COLUMN result text CHECK (result IS NULL OR (kind='completed' AND result IN ('edit_checked_js','edit_checked')) OR (kind='failed' AND result='edit_unavailable'));
+`, `
+  ALTER TABLE identity.hosted_events ADD COLUMN claim_token uuid, ADD COLUMN claim_until timestamptz;
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */

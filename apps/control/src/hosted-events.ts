@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {ConflictException} from '@nestjs/common';
 import type {HostedOwner} from './hosted-devices';
 import type {PairedKind,PairedEvent,PairedResult} from './paired-events';
@@ -23,6 +23,19 @@ export class HostedEvents {
   await this.db.query("DELETE FROM identity.hosted_events e USING identity.hosted_bindings b,identity.hosted_devices d WHERE e.binding_id=b.id AND b.device_id=d.id AND d.issuer=$1 AND d.subject=$2 AND e.created_at<now()-interval '48 hours'",[owner.issuer,owner.subject]);
   const {rows}=await this.db.query(`SELECT e.sequence,b.id,b.display_name,e.kind,e.result FROM identity.hosted_events e JOIN identity.hosted_bindings b ON b.id=e.binding_id JOIN identity.hosted_devices d ON d.id=b.device_id WHERE d.issuer=$1 AND d.subject=$2 AND d.status='claimed' AND b.revoked_at IS NULL AND e.delivered_at IS NULL AND e.created_at>=now()-interval '24 hours' AND (e.result IS NULL OR d.grant_kind='followup') AND 1=(SELECT count(*) FROM identity.hosted_bindings x JOIN identity.hosted_devices y ON y.id=x.device_id WHERE y.issuer=d.issuer AND y.subject=d.subject AND y.status='claimed' AND x.revoked_at IS NULL AND x.display_name=b.display_name) ORDER BY e.sequence LIMIT 100`,[owner.issuer,owner.subject]);
   return rows.map(r=>({sequence:String(r.sequence),pairingId:r.id,alias:r.display_name,kind:r.kind,...(r.result?{result:r.result}:{})}));
+ }
+ async claim(owner:HostedOwner,event:PairedEvent):Promise<string|null>{
+  const token=randomUUID();
+  const {rows}=await this.db.query(`UPDATE identity.hosted_events e SET claim_token=$6,claim_until=now()+interval '30 seconds' FROM identity.hosted_bindings b JOIN identity.hosted_devices d ON d.id=b.device_id WHERE e.sequence=$1 AND e.binding_id=$2 AND e.delivered_at IS NULL AND (e.claim_until IS NULL OR e.claim_until<=now()) AND e.created_at>=now()-interval '24 hours' AND b.id=e.binding_id AND b.display_name=$3 AND b.revoked_at IS NULL AND d.status='claimed' AND (e.result IS NULL OR d.grant_kind='followup') AND d.issuer=$4 AND d.subject=$5 AND 1=(SELECT count(*) FROM identity.hosted_bindings x JOIN identity.hosted_devices y ON y.id=x.device_id WHERE y.issuer=d.issuer AND y.subject=d.subject AND y.status='claimed' AND x.revoked_at IS NULL AND x.display_name=b.display_name) RETURNING e.sequence`,[event.sequence,event.pairingId,event.alias,owner.issuer,owner.subject,token]);return rows.length?token:null;
+ }
+ async valid(owner:HostedOwner,event:PairedEvent,token:string):Promise<boolean>{
+  const {rows}=await this.db.query(`SELECT e.sequence FROM identity.hosted_events e JOIN identity.hosted_bindings b ON b.id=e.binding_id JOIN identity.hosted_devices d ON d.id=b.device_id WHERE e.sequence=$1 AND e.binding_id=$2 AND e.claim_token=$6 AND e.claim_until>now() AND e.delivered_at IS NULL AND b.display_name=$3 AND b.revoked_at IS NULL AND d.status='claimed' AND (e.result IS NULL OR d.grant_kind='followup') AND d.issuer=$4 AND d.subject=$5 AND 1=(SELECT count(*) FROM identity.hosted_bindings x JOIN identity.hosted_devices y ON y.id=x.device_id WHERE y.issuer=d.issuer AND y.subject=d.subject AND y.status='claimed' AND x.revoked_at IS NULL AND x.display_name=b.display_name)`,[event.sequence,event.pairingId,event.alias,owner.issuer,owner.subject,token]);return rows.length>0;
+ }
+ async confirm(owner:HostedOwner,event:PairedEvent,token:string):Promise<boolean>{
+  const {rows}=await this.db.query(`UPDATE identity.hosted_events e SET delivered_at=now(),claim_token=NULL,claim_until=NULL FROM identity.hosted_bindings b JOIN identity.hosted_devices d ON d.id=b.device_id WHERE e.sequence=$1 AND e.binding_id=$2 AND e.claim_token=$6 AND e.claim_until>now() AND e.delivered_at IS NULL AND b.id=e.binding_id AND b.display_name=$3 AND b.revoked_at IS NULL AND d.status='claimed' AND (e.result IS NULL OR d.grant_kind='followup') AND d.issuer=$4 AND d.subject=$5 AND 1=(SELECT count(*) FROM identity.hosted_bindings x JOIN identity.hosted_devices y ON y.id=x.device_id WHERE y.issuer=d.issuer AND y.subject=d.subject AND y.status='claimed' AND x.revoked_at IS NULL AND x.display_name=b.display_name) RETURNING e.sequence`,[event.sequence,event.pairingId,event.alias,owner.issuer,owner.subject,token]);return rows.length>0;
+ }
+ async unclaim(owner:HostedOwner,event:PairedEvent,token:string):Promise<void>{
+  await this.db.query(`UPDATE identity.hosted_events e SET claim_token=NULL,claim_until=NULL FROM identity.hosted_bindings b JOIN identity.hosted_devices d ON d.id=b.device_id WHERE e.sequence=$1 AND e.binding_id=$2 AND e.claim_token=$3 AND b.id=e.binding_id AND d.issuer=$4 AND d.subject=$5`,[event.sequence,event.pairingId,token,owner.issuer,owner.subject]);
  }
  async release(owner:HostedOwner,event:PairedEvent):Promise<void>{
   await this.db.query('UPDATE identity.hosted_events e SET delivered_at=NULL FROM identity.hosted_bindings b JOIN identity.hosted_devices d ON d.id=b.device_id WHERE e.sequence=$1 AND e.binding_id=$2 AND b.id=e.binding_id AND d.issuer=$3 AND d.subject=$4',[event.sequence,event.pairingId,owner.issuer,owner.subject]);

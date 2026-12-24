@@ -1,6 +1,6 @@
 import { ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { AccessToken } from 'livekit-server-sdk';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { destructiveIntent, type Job, type JobStore, type Session } from './jobs';
 import type { ApprovalStore } from './approvals';
 import type { PairedEvents, PairedEvent } from './paired-events';
@@ -97,6 +97,7 @@ export class VoiceRoom {
   private readonly updates = new Announcements();
   private readonly roomName = 'fleet-' + randomUUID();
   private readonly sessions = new Map<string,number>();
+  private readonly readyPhones = new Set<string>();
   private authorized(identity:string) {
     if ((this.sessions.get(identity) ?? 0) > Date.now()) return true;
     this.sessions.delete(identity);
@@ -107,7 +108,7 @@ export class VoiceRoom {
     private readonly approvals?: Pick<ApprovalStore,'pending'>,
     private readonly connectors: ReadonlyMap<string, SessionConnector> = new Map(),
     private readonly plugins?: LinkedPlugins,
-    private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>, private readonly pairedEvents?: Pick<PairedEvents,'pending'|'markDelivered'|'release'>, private readonly hostedOnly = false, private readonly copilotControls?: {prepare:(identity:string,repo:string,branch:string,goal:string)=>Promise<string>;confirm:(identity:string,authorized:()=>boolean)=>Promise<string>}) {}
+    private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>, private readonly pairedEvents?: Pick<PairedEvents,'pending'|'markDelivered'|'release'> & {valid?:(event:PairedEvent,token:string)=>Promise<boolean>;claim?:(event:PairedEvent)=>Promise<string|null>;confirm?:(event:PairedEvent,token:string)=>Promise<boolean>;unclaim?:(event:PairedEvent,token:string)=>Promise<void>}, private readonly hostedOnly = false, private readonly copilotControls?: {prepare:(identity:string,repo:string,branch:string,goal:string)=>Promise<string>;confirm:(identity:string,authorized:()=>boolean)=>Promise<string>}) {}
 
   private async approvalPrompt(job: Job, pending?: ReturnType<ApprovalStore['pending']>) {
     const approval = (await (pending ?? this.approvals?.pending()))?.find(item => item.jobId === job.id);
@@ -348,6 +349,7 @@ export class VoiceRoom {
       const { joinVoice, RoomEvent } = await import('@fleet/voice');
       const room = await joinVoice(internal, await token('voice-agent',true), {
         ...this.statusVoiceControls(),
+        ...(this.hostedOnly ? {prepareDigest:()=>this.prepareHostedDigest()} : {}),
         ...this.sessionVoiceControls(),
         ...this.connectorVoiceControls(),
         prepareCopilotTask: (identity,repo,branch,goal) => this.authorized(identity)&&this.copilotControls ? this.copilotControls.prepare(identity,repo,branch,goal) : Promise.resolve('Copilot task preparation is unavailable.'),
@@ -368,7 +370,7 @@ export class VoiceRoom {
           }
           return queueAcknowledgement(job, this.embedded, () => this.jobs.runners());
         },
-      }, identity=>this.authorized(identity));
+      }, identity=>this.authorized(identity), (identity,ready)=>{ if(ready) this.readyPhones.add(identity); else this.readyPhones.delete(identity); });
       if (!this.initialized) {
         const initial = await this.jobs.list();
         this.states = new Map(initial.filter(job => !['waiting','blocked'].includes(job.status)).map(job => [job.id, job.status]));
@@ -397,6 +399,26 @@ export class VoiceRoom {
     return {url,readyProbe:true,expiresAt,token:jwt};
   }
 
+  private async prepareHostedDigest() {
+    const claims:Array<{event:PairedEvent;token:string}>=[];
+    const store=this.pairedEvents;
+    try {
+      if(store?.claim) for(const event of await store.pending()) {
+        if(claims.length>=3) break;
+        const token=await store.claim(event);
+        if(token) claims.push({event,token});
+      }
+    } catch(error) {
+      await Promise.all(claims.map(({event,token})=>store?.unclaim?.(event,token)));
+      throw error;
+    }
+    return {
+      text:claims.map(({event})=>pairedAnnouncement(event)).join(' ') || 'No pending updates.',
+      valid:async()=>{for(const {event,token} of claims) if(!await store?.valid?.(event,token)) return false; return true;},
+      delivered:async()=>{for(const {event,token} of claims) await store?.confirm?.(event,token);},
+      failed:async()=>{for(const {event,token} of claims) await store?.unclaim?.(event,token);},
+    };
+  }
   private async digestUpdates(): Promise<string> {
     const messages=this.updates.drain();
     if (this.pairedEvents && messages.length < 3) {
@@ -410,23 +432,27 @@ export class VoiceRoom {
   }
   private async deliverPairedEvents(room: Room) {
     if (!this.pairedEvents) return;
+    const store=this.pairedEvents;
     const sender=room.localParticipant;
-    const targets=[...room.remoteParticipants.values()].map(p=>p.identity).filter(id=>this.authorized(id));
+    const targets=[...room.remoteParticipants.values()].map(p=>p.identity).filter(id=>this.authorized(id) && (!this.hostedOnly || this.readyPhones.has(id)));
     if (!sender || !targets.length) return;
-    for (const event of await this.pairedEvents.pending()) {
+    for (const event of await store.pending()) {
       if (event.kind !== 'blocked' && !this.updates.routineAllowed()) continue;
-      if (!await this.pairedEvents.markDelivered(event)) continue;
+      const token=store.claim ? await store.claim(event) : null;
+      if (store.claim ? !token : !await store.markDelivered(event)) continue;
       const id='paired-event:'+event.sequence;
       const policyMessage=this.updates.receive({id,task:'paired:'+event.pairingId,subject:'Session '+event.alias+' on paired',kind:event.kind});
       const message=policyMessage ? pairedAnnouncement(event) : null;
       if (message) {
         try {
-          const live=targets.filter(id=>this.authorized(id));
+          const live=targets.filter(id=>this.authorized(id) && (!this.hostedOnly || this.readyPhones.has(id)) && room.remoteParticipants.has(id));
           if (!live.length) throw Error('No active voice session');
-          await sender.publishData(new TextEncoder().encode(JSON.stringify({type:'response',proactive:true,text:message})),{reliable:true,destination_identities:live});
-        } catch { this.updates.deliveryFailed(id); await this.pairedEvents.release(event); continue; }
+          if(token && store.valid && !await store.valid(event,token)) throw Error('Event no longer authorized');
+          const eventId=token?createHash('sha256').update(event.pairingId+'\0'+event.sequence).digest('hex'):undefined;
+          await sender.publishData(new TextEncoder().encode(JSON.stringify({type:'response',proactive:true,text:message,...(eventId?{eventId}: {})})),{reliable:true,destination_identities:live});
+        } catch { this.updates.deliveryFailed(id); if(token && store.unclaim) await store.unclaim(event,token); else await store.release(event); continue; }
       }
-
+      if(token && store.confirm && !await store.confirm(event,token)) this.updates.deliveryFailed(id);
     }
   }
 

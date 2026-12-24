@@ -20,6 +20,7 @@ export interface ControlTransport {
   queue(requestId: string, goal: string, project?: string): Promise<void | string | null>;
   steer?(requestId: string, message: string, task?: number, project?: string): Promise<boolean | string>;
   updates?(mode: 'digest'|'live'|'batch'|'snooze'): string | Promise<string>;
+  prepareDigest?(): Promise<{text:string; valid?:()=>Promise<boolean>; delivered:()=>Promise<void>; failed:()=>Promise<void>}>;
 }
 
 const connectorUnavailable = 'Connector sessions are unavailable here.';

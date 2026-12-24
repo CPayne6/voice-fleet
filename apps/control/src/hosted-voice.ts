@@ -16,7 +16,7 @@ export class HostedVoices {
   if(this.rooms.size>=1000) throw Error('Voice unavailable');
   const disabled=async()=>{throw Error('Unavailable in hosted mode');};
   const jobs={list:async()=>[],listSessions:async()=>[],runners:async()=>[],create:disabled,createSession:disabled,steer:disabled,history:async()=>[]} as unknown as JobStore;
-  const eventStore={pending:()=>this.events.pending(owner),markDelivered:(event:Parameters<HostedEvents['markDelivered']>[1])=>this.events.markDelivered(owner,event),release:(event:Parameters<HostedEvents['release']>[1])=>this.events.release(owner,event)};
+  const eventStore={valid:(event:Parameters<HostedEvents['valid']>[1],token:string)=>this.events.valid(owner,event,token),claim:(event:Parameters<HostedEvents['claim']>[1])=>this.events.claim(owner,event),confirm:(event:Parameters<HostedEvents['confirm']>[1],token:string)=>this.events.confirm(owner,event,token),unclaim:(event:Parameters<HostedEvents['unclaim']>[1],token:string)=>this.events.unclaim(owner,event,token),pending:()=>this.events.pending(owner),markDelivered:(event:Parameters<HostedEvents['markDelivered']>[1])=>this.events.markDelivered(owner,event),release:(event:Parameters<HostedEvents['release']>[1])=>this.events.release(owner,event)};
   const room=new VoiceRoom(jobs,()=>{},false,undefined,new Map(),undefined,async name=>name==='paired'?this.brokers.namespace(owner):name==='copilot'&&this.copilot?copilotVoiceConnector(this.copilot,owner):undefined,eventStore,true,this.copilot?copilotVoiceActions(this.copilot,owner):undefined);
   this.rooms.set(key,room);return room;
  }
