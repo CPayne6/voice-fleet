@@ -9,6 +9,9 @@ Group=fleet-kokoro
 WorkingDirectory=/opt/voice-fleet/current
 Environment=FLEET_KOKORO_MODEL_DIR=/var/lib/voice-fleet/kokoro-model
 Environment=FLEET_KOKORO_THREADS=4
+Environment=HOME=/tmp
+Environment=HF_HOME=/tmp/fleet-hf
+Environment=XDG_CACHE_HOME=/tmp/fleet-cache
 Environment=HF_HUB_OFFLINE=1
 Environment=TRANSFORMERS_OFFLINE=1
 ExecStart=/opt/voice-fleet/kokoro-venv/bin/python -I /opt/voice-fleet/current/infra/kokoro/server.py

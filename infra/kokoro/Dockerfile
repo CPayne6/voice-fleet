@@ -9,5 +9,5 @@ RUN groupadd --system --gid 10001 fleet && useradd --system --uid 10001 --gid 10
 WORKDIR /app
 COPY server.py /app/server.py
 USER 10001:10001
-ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 CUDA_VISIBLE_DEVICES="" PYTHONUNBUFFERED=1
+ENV HOME=/tmp HF_HOME=/tmp/fleet-hf XDG_CACHE_HOME=/tmp/fleet-cache HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 CUDA_VISIBLE_DEVICES="" PYTHONUNBUFFERED=1
 ENTRYPOINT ["python", "-I", "/app/server.py"]
