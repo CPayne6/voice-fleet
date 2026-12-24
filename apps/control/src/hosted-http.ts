@@ -70,7 +70,7 @@ export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:s
   if(events) for(const eventRoute of ['events','delayed-events'] as const) device.post('/api/devices/:id/bindings/:binding/'+eventRoute,route(async(req,res)=>{
     const match=/^Bearer ([A-Za-z0-9_-]+)$/.exec(req.get('Authorization')??'');if(!match){res.sendStatus(401);return;}
     if(!exact(req.body,['sessionId','generation','id','kind','occurredAt'])&&!exact(req.body,['sessionId','generation','id','kind','occurredAt','result'])){res.sendStatus(400);return;}
-    try {const result=await events.record(String(req.params.id),String(req.params.binding),match[1],req.body as any,eventRoute==='delayed-events');if(result.inserted)notify?.(result.owner);res.json({ok:true});}catch{res.sendStatus(401);}
+    try {const result=await events.record(String(req.params.id),String(req.params.binding),match[1],req.body as any,eventRoute==='delayed-events');if(result.inserted)notify?.(result.owner);res.json({ok:true});}catch(error){if(error instanceof HttpException && error.getStatus()===429){res.setHeader('Retry-After','60');res.sendStatus(429);}else res.sendStatus(401);}
   }));
   for (const app of [owner,device]) app.use((error:unknown,_req:Request,res:Response,_next:NextFunction)=>{const code=error instanceof HttpException ? error.getStatus() : 400;if(code===429)res.setHeader('Retry-After','60');res.status(code>=400&&code<600?code:400).json({error:'Request unavailable'});});
   return {owner,device};

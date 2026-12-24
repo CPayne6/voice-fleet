@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {ConflictException} from '@nestjs/common';
+import {ConflictException,HttpException} from '@nestjs/common';
 import type {HostedOwner} from './hosted-devices';
 import type {PairedKind,PairedEvent,PairedResult} from './paired-events';
 type Database={query(sql:string,params?:any[]):Promise<{rows:any[]}>};
@@ -17,7 +17,7 @@ export class HostedEvents {
   ), inserted AS (
    INSERT INTO identity.hosted_events(binding_id,event_id,kind,occurred_at,result) SELECT id,$6,$7,$8::timestamptz,$9 FROM authorized WHERE (SELECT attempts FROM rate)<=60 AND $8::timestamptz>=now()-CASE WHEN $10::boolean THEN interval '24 hours' ELSE interval '5 minutes' END AND $8::timestamptz<=now()+interval '30 seconds' ON CONFLICT(binding_id,event_id) DO NOTHING RETURNING sequence
   ) SELECT (SELECT issuer FROM authorized) issuer,(SELECT subject FROM authorized) subject,(SELECT attempts FROM rate) attempts,(SELECT count(*) FROM inserted) inserted,($8::timestamptz>=now()-CASE WHEN $10::boolean THEN interval '24 hours' ELSE interval '5 minutes' END AND $8::timestamptz<=now()+interval '30 seconds') timely`,[deviceId,bindingId,hash,input.sessionId,input.generation,input.id,input.kind,input.occurredAt,input.result??null,delayed]);
-  const row=rows[0];if(!row.issuer||!row.subject||Number(row.attempts)>60||!row.timely)throw new ConflictException('Event unavailable');return {owner:{issuer:row.issuer,subject:row.subject},inserted:Number(row.inserted)>0};
+  const row=rows[0];if(!row.issuer||!row.subject||!row.timely)throw new ConflictException('Event unavailable');if(Number(row.attempts)>60)throw new HttpException('Event unavailable',429);return {owner:{issuer:row.issuer,subject:row.subject},inserted:Number(row.inserted)>0};
  }
  async pending(owner:HostedOwner):Promise<PairedEvent[]>{
   await this.db.query("DELETE FROM identity.hosted_events e USING identity.hosted_bindings b,identity.hosted_devices d WHERE e.binding_id=b.id AND b.device_id=d.id AND d.issuer=$1 AND d.subject=$2 AND e.created_at<now()-interval '48 hours'",[owner.issuer,owner.subject]);
