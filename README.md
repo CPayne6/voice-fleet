@@ -6,6 +6,8 @@ Start with the [hosted and self-hosted quickstart](docs/QUICKSTART.md). Operator
 
 The shared web and Tauri design system is documented in [Fleet theme](packages/theme/README.md).
 
+Developers integrating an external agent can start with the [third-party integration guide](docs/THIRD-PARTY.md).
+
 ## Connect other platforms
 
 Open the private account portal at `/login.html`. Under **More tools → Connected apps**, connect the [voice plugins](docs/PLUGINS.md) you want to use. Try “list connected apps”, “describe app work”, then “ask work for status of atlas”. For session lists and permission-controlled follow-ups, see [session connectors](docs/CONNECTORS.md).
