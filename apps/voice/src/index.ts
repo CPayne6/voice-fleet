@@ -64,6 +64,11 @@ export function readinessProbe(enabled: boolean, probe: () => Promise<unknown> =
 export async function replyIfCurrent(identity: string, active: () => boolean, authorized: (identity: string) => boolean, send: () => Promise<unknown>) {
   if (active() && authorized(identity)) await send();
 }
+/** Only the currently authorized phone can discard its own capture. */
+export function resetForInterruption(identity:string,current:boolean,authorized:(identity:string)=>boolean,reset:()=>void):boolean {
+  if(!identity.startsWith('phone-')||!current||!authorized(identity))return false;
+  reset();return true;
+}
 export async function joinVoice(url: string, token: string, control: ControlTransport, authorized:(identity:string)=>boolean = ()=>true, readiness?:(identity:string,ready:boolean)=>void) {
   const trace = (stage:string) => { if (process.env.FLEET_AUDIO_DEBUG === '1') console.info('Voice:',stage); };
   const room = new Room();
@@ -124,6 +129,11 @@ export async function joinVoice(url: string, token: string, control: ControlTran
         if(ok && current() && authorized(identity) && room.localParticipant) markReady();
       })).catch(()=>{});
     }
+    if(action==='reset') {
+      const capture=captures.get(participant.identity);
+      resetForInterruption(participant.identity,!!capture && !reconnecting && capture.participant===participant && room.remoteParticipants.get(participant.identity)===participant,authorized,()=>capture!.reset());
+      return;
+    }
     const sequence = /^commit:([1-9]\d{0,14})$/.exec(action)?.[1];
     if (action === 'commit' || sequence !== undefined) {
       const capture = captures.get(participant.identity);
@@ -155,7 +165,7 @@ export async function joinVoice(url: string, token: string, control: ControlTran
         const repair = new ManualCommand();
         let pending = 0;
         let queue = Promise.resolve();
-        const reset = () => { turn.reset(); gate.reset(); };
+        const reset = () => { turn.reset(); gate.reset(); repair.reset(); };
         const baseCurrent = () => captures.get(identity) === capture && !reconnecting && authorized(identity);
         const submit = (sequence?: number) => {
           if (!baseCurrent() || track.muted) return;
