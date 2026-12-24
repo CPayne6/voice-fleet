@@ -20,7 +20,7 @@ export function pairedAnnouncement(event:PairedEvent):string {
   if(event.kind==='completed' && event.result==='edit_checked_js') return subject+' finished. Git diff and JavaScript syntax checks passed.';
   if(event.kind==='completed' && event.result==='edit_checked') return subject+' finished. The Git diff check passed.';
   if(event.kind==='failed' && event.result==='edit_unavailable') return subject+' failed. The task or its checks did not complete.';
-  const phrases={started:'has started.',progress:'has an update.',completed:'is finished.',failed:'failed. Check the task details.',blocked:'needs your input.'};
+  const phrases={started:'has started.',progress:'has a progress update.',completed:'has finished.',failed:'has failed. Check the task details.',blocked:'needs your input.'};
   return subject+' '+phrases[event.kind];
 }
 function safePairedStatus(summary:unknown):string {

@@ -1,11 +1,18 @@
 import {parseCommand,WakeGate} from '@fleet/core';
 
 const readOnly=new Set(['status','digest','stop','session-list','session-status','connector-session-list','connector-session-status','projects']);
+// Exact read-only paraphrases only; unrecognized input remains unchanged.
 const alias=(text:string):string=>{
- const normalized=text.trim().replace(/[.!?]+$/,'').trim().replace(/\s+/g,' ').toLowerCase();
- if(['status','check the status','what is the status','what is my status',"what's the status"].includes(normalized))return 'check status';
- if(['what has finished','anything finished'].includes(normalized))return 'what finished';
- if(normalized==='stop')return 'stop speaking';
+ let normalized=text.trim().replace(/[.!?]+$/,'').trim().replace(/\s+/g,' ').toLowerCase();
+ for(let n=0;n<2;n++){const next=normalized.replace(/^(?:please|could you|can you|would you)\s+/,'');if(next===normalized)break;normalized=next;}
+ normalized=normalized.replace(/[,;:]?\s+please$/,'').trim();
+ if(['status','check status','check the status','what is the status','what is my status',"what's the status",'how are my tasks','how are my tasks doing'].includes(normalized))return 'check status';
+ if(['what finished','what has finished',"what's finished",'anything finished',"what's done",'tell me what finished'].includes(normalized))return 'what finished';
+ if(['stop','stop speaking','stop talking','stop the speech'].includes(normalized))return 'stop speaking';
+ const scoped=/^(?:how(?:'s| is) (?:the )?session|what(?:'s| is) (?:the )?status of (?:the )?session) ([a-z][a-z0-9-]{0,31}) on ([a-z][a-z0-9-]{0,31})(?: doing)?$/.exec(normalized);
+ if(scoped)return 'check session '+scoped[1]+' on '+scoped[2];
+ const session=/^(?:how(?:'s| is) (?:the )?session|what(?:'s| is) (?:the )?status of (?:the )?session) ([a-z][a-z0-9-]{0,31})(?: doing)?$/.exec(normalized);
+ if(session)return 'check session '+session[1];
  return text;
 };
 /** Applies only after an authenticated, deliberate Send; never dispatches itself. */
