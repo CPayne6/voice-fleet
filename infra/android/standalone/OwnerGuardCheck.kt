@@ -15,5 +15,14 @@ fun main() {
     val again = guard.update("https://fleet.example", a)!!
     check(!guard.valid(first) && guard.valid(again)) // old A callbacks stay invalid after sign-in
     check(guard.update("https://fleet.example", "invalid") == null && !guard.valid(again))
-    println("Owner isolation checks passed")
+    val dedup = ProactiveEvents(2)
+    val id1 = "1".repeat(64); val id2 = "2".repeat(64); val id3 = "3".repeat(64)
+    check(dedup.accept(again, id1)); check(!dedup.accept(again, id1))
+    check(dedup.accept(again, null)); check(dedup.accept(again, null)) // old server
+    check(!dedup.accept(again, "invalid"))
+    val other = OwnerGuard.Snapshot(again.origin, b, again.generation + 1)
+    check(dedup.accept(other, id1)); check(!dedup.accept(other, id1))
+    check(dedup.accept(again, id2)); check(dedup.accept(again, id3))
+    check(dedup.accept(again, id1)) // oldest owner-scoped entry is evicted
+    println("Owner isolation and proactive event checks passed")
 }

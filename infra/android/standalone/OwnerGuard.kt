@@ -25,3 +25,17 @@ class OwnerGuard {
     @Synchronized fun valid(snapshot: Snapshot): Boolean = !paused && current == snapshot
     @Synchronized fun snapshot(): Snapshot? = if (paused) null else current
 }
+
+// Retain only event IDs, bounded in memory for the lifetime of the call service.
+class ProactiveEvents(private val limit: Int = 256) {
+    private val seen = LinkedHashMap<String, Unit>()
+    @Synchronized fun accept(owner: OwnerGuard.Snapshot, id: String?): Boolean {
+        if (id == null) return true // Older servers do not send event IDs.
+        if (!id.matches(Regex("[a-f0-9]{64}"))) return false
+        val key = owner.origin + "\u0000" + owner.marker + "\u0000" + id
+        if (seen.containsKey(key)) return false
+        seen[key] = Unit
+        while (seen.size > limit) seen.remove(seen.keys.first())
+        return true
+    }
+}
