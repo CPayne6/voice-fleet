@@ -10,15 +10,17 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicBoolean
 
 // Queue all notifications without overlap; user replies take precedence over queued updates.
 class AndroidFleetSpeech(private val context:Context,private val tts:TextToSpeech?,private val offlineReady:()->Boolean,
     private val routeReady:()->Boolean,private val unavailable:()->Unit) {
-    private data class Item(val origin:String,val text:String,val proactive:Boolean,val authorized:()->Boolean,val onComplete:()->Unit)
+    private data class Item(val origin:String,val text:String,val proactive:Boolean,val authorized:()->Boolean,val onComplete:()->Unit,val policy:SpeechReplyRemote)
     private val executor=Executors.newSingleThreadExecutor()
     private val revision=AtomicLong()
     private val sequence=AtomicLong()
     private val player=BluetoothSpeechPlayback(context)
+    private val circuit=SpeechCircuit()
     private val lookahead=SpeechLookahead()
     private val lock=Any()
     private val queue=SpeechQueue<Item>(32)
@@ -35,6 +37,7 @@ class AndroidFleetSpeech(private val context:Context,private val tts:TextToSpeec
         })
     }
     fun isSpeaking()=synchronized(lock) { running }
+    fun newSession() { circuit.reset() }
     fun stop() {
         revision.incrementAndGet()
         synchronized(lock) { queue.clear();running=false }
@@ -46,7 +49,7 @@ class AndroidFleetSpeech(private val context:Context,private val tts:TextToSpeec
         var launch=false;var accepted=false
         synchronized(lock) {
             if(revision.get()==ticket) {
-                accepted=queue.offer(Item(origin,text,proactive,authorized,onComplete),proactive)
+                accepted=queue.offer(Item(origin,text,proactive,authorized,onComplete,SpeechReplyRemote(circuit)),proactive)
                 if(accepted && !running) { running=true;launch=true }
             }
         }
@@ -58,7 +61,7 @@ class AndroidFleetSpeech(private val context:Context,private val tts:TextToSpeec
             val item=synchronized(lock) {
                 if(revision.get()!=ticket)null else queue.next().also { if(it==null)running=false }
             } ?: return
-            val valid={revision.get()==ticket && item.authorized() && routeReady() && !Thread.currentThread().isInterrupted}
+            val valid={revision.get()==ticket && item.policy.current() && item.authorized() && routeReady() && !Thread.currentThread().isInterrupted}
             var file:File?=null;var success=false
             try {
                 check(valid())
@@ -71,19 +74,21 @@ class AndroidFleetSpeech(private val context:Context,private val tts:TextToSpeec
                 var deferred=false
                 for((index,part) in parts.withIndex()) {
                     check(valid())
-                    val audio=SpeechChoice.choose(valid,{if(index==0)remote.generate(part,valid) else lookahead.take(valid)},{
+                    val audio=SpeechChoice.choose(valid,{if(index==0)item.policy.fetch(valid,offlineReady){remote.generate(part,valid)} else lookahead.take(valid)},{
                         if(!offlineReady() || tts==null)return@choose null
                         val future=CompletableFuture<Boolean>();synthesis=future
                         val id="fleet-speech-$ticket-${sequence.incrementAndGet()}-$index";synthesisId=id
                         check(tts.synthesizeToFile(part,Bundle(),localFile,id)==TextToSpeech.SUCCESS)
                         check(future.get(20,TimeUnit.SECONDS));check(localFile.length()<=1_572_864)
-                        if(valid())localFile.readBytes() else null
+                        if(valid())localFile.readBytes().also { item.policy.offlineSelected() } else null
                     }) ?: throw IllegalStateException("Speech unavailable")
                     try { if(valid())localFile.writeBytes(audio) } finally { audio.fill(0) }
                     check(valid())
-                    if(index+1<parts.size) {
+                    if(index+1<parts.size && !item.policy.isOffline()) {
+                        val canceled=AtomicBoolean(false)
+                        val prefetchValid={valid() && !canceled.get()}
                         val next=SpeechRemote(item.origin+"/api/voice/speech",headers={mapOf("Origin" to item.origin,"Cookie" to CookieManager.getInstance().getCookie(item.origin+"/api/voice/speech").orEmpty())})
-                        lookahead.start(valid,{next.generate(parts[index+1],valid)},{next.cancel()})
+                        lookahead.start(prefetchValid,{item.policy.fetch(prefetchValid,offlineReady){next.generate(parts[index+1],prefetchValid)}},{canceled.set(true);next.cancel()})
                     }
                     player.play(localFile,valid)
                     if(item.proactive && index+1<parts.size && synchronized(lock) { queue.hasReplies() }) {

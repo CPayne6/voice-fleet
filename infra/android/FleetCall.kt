@@ -549,6 +549,7 @@ class FleetCall : Service() {
         if (credentials.optString("ownerMarker") != owner.marker) throw SignInRequired()
         if (pinnedOwner != null && pinnedOwner != owner) throw SignInRequired()
         pinnedOwner = owner
+        spoken?.newSession()
         val session = LiveKit.create(applicationContext)
         val expiresAt = credentials.optLong("expiresAt",Long.MAX_VALUE)
         room = session

@@ -30,6 +30,7 @@ class UsbVoiceActivity : Activity() {
     private val routing by lazy { AndroidHeadsetRouting(this) }
     private val player by lazy { BluetoothSpeechPlayback(this) }
     private val lookahead=SpeechLookahead()
+    private val speechCircuit=SpeechCircuit()
     private val active = AtomicBoolean(false)
     private val stop = AtomicBoolean(false)
     private val capturing = AtomicBoolean(false)
@@ -39,7 +40,7 @@ class UsbVoiceActivity : Activity() {
     @Volatile private var connection: HttpURLConnection? = null
     private var secret: String? = null
     private var speech: TextToSpeech? = null
-    private var voiceReady = false
+    @Volatile private var voiceReady = false
     @Volatile private var bridgeReady = false
     private var bridgeRevision = 0
     private var checking = false
@@ -81,6 +82,9 @@ class UsbVoiceActivity : Activity() {
         val candidate=intent?.getStringExtra("bridge_secret")
         intent?.removeExtra("bridge_secret")
         if(candidate==null)return
+        if(active.get())finishTurn("USB bridge changed. Tap to start again.")
+        speechCircuit.reset()
+        if(::replyView.isInitialized)replyView.text="No reply yet."
         secret=candidate.takeIf { it.matches(Regex("[A-Za-z0-9_-]{43}")) }
         bridgeReady=false
         val ticket=++bridgeRevision
@@ -141,24 +145,27 @@ class UsbVoiceActivity : Activity() {
                 check(active.get() && generation==ticket && routing.isBluetoothCallActive()) { "Bluetooth route lost." }
                 main.post { if(active.get() && generation==ticket) { replyView.text=reply;status.text="Reply received. Preparing speech…" } }
                 val file=File.createTempFile("fleet-reply-", ".wav", cacheDir)
-                val valid={ active.get() && generation==ticket && routing.isBluetoothCallActive() }
+                val policy=SpeechReplyRemote(speechCircuit)
+                val valid={ active.get() && generation==ticket && policy.current() && routing.isBluetoothCallActive() }
                 try {
                     val source=SpeechRemote("http://127.0.0.1:3219/speech",headers={ mapOf("Authorization" to "Bearer $token") });remoteSpeech=source
                     val parts=SpeechParts.split(reply)
                     for((index,part) in parts.withIndex()) {
                         if(!valid())break
-                        val audio=SpeechChoice.choose(valid,{ if(index==0)source.generate(part,valid) else lookahead.take(valid) },{
+                        val audio=SpeechChoice.choose(valid,{ if(index==0)policy.fetch(valid,{voiceReady}){source.generate(part,valid)} else lookahead.take(valid) },{
                             if(!voiceReady)return@choose null
                             show("Natural voice unavailable. Using offline voice…")
                             val done=CompletableFuture<Boolean>();synthesized=done;val id="usb-reply-$ticket-$index";synthesisId=id
                             check(speech?.synthesizeToFile(part,Bundle(),file,id)==TextToSpeech.SUCCESS)
-                            check(done.get(20,TimeUnit.SECONDS));if(!valid())null else file.readBytes()
+                            check(done.get(20,TimeUnit.SECONDS));if(!valid())null else file.readBytes().also { policy.offlineSelected() }
                         }) ?: throw IllegalStateException("Speech unavailable")
                         try { file.writeBytes(audio) } finally { audio.fill(0) }
                         check(valid())
-                        if(index+1<parts.size) {
+                        if(index+1<parts.size && !policy.isOffline()) {
+                            val canceled=AtomicBoolean(false)
+                            val prefetchValid={valid() && !canceled.get()}
                             val next=SpeechRemote("http://127.0.0.1:3219/speech",headers={mapOf("Authorization" to "Bearer $token")})
-                            lookahead.start(valid,{next.generate(parts[index+1],valid)},{next.cancel()})
+                            lookahead.start(prefetchValid,{policy.fetch(prefetchValid,{voiceReady}){next.generate(parts[index+1],prefetchValid)}},{canceled.set(true);next.cancel()})
                         }
                         player.play(file,valid)
                     }

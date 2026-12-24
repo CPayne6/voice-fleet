@@ -30,6 +30,29 @@ fun main() {
     var fallback=0
     check(SpeechChoice.choose({true},{wav},{fallback++;null})===wav && fallback==0)
     check(SpeechChoice.choose({true},{byteArrayOf(1)},{fallback++;wav})===wav && fallback==1)
+    var clock=0L;var attempts=0
+    val circuit=SpeechCircuit({clock},30000)
+    val first=SpeechReplyRemote(circuit)
+    check(first.fetch({true},{true}) { attempts++;null }==null && first.isOffline() && attempts==1)
+    clock=31000
+    check(first.fetch({true},{true}) { attempts++;wav }==null && attempts==1) // same reply never flips back
+    val recovered=SpeechReplyRemote(circuit)
+    check(recovered.fetch({true},{true}) { attempts++;wav.copyOf() }!=null && attempts==2) // later reply re-probes
+    val cooldown=SpeechCircuit({clock},30000);val failed=SpeechReplyRemote(cooldown)
+    check(failed.fetch({true},{true}) { null }==null)
+    val quick=SpeechReplyRemote(cooldown);val beginCooldown=System.nanoTime()
+    check(quick.fetch({true},{true}) { error("cooldown must skip remote") }==null && quick.isOffline())
+    val cooldownMs=(System.nanoTime()-beginCooldown)/1_000_000
+    val noOffline=SpeechReplyRemote(cooldown)
+    check(noOffline.fetch({true},{false}) { wav.copyOf() }!=null) // do not suppress the only available path
+    val lateOffline=SpeechReplyRemote(SpeechCircuit({clock},30000));var lateAttempts=0
+    check(lateOffline.fetch({true},{false}) { lateAttempts++;null }==null && !lateOffline.isOffline())
+    lateOffline.offlineSelected();check(lateOffline.fetch({true},{true}) { lateAttempts++;wav }==null && lateAttempts==1)
+    val canceledCircuit=SpeechCircuit({clock},30000);val canceledReply=SpeechReplyRemote(canceledCircuit);var live=true
+    check(canceledReply.fetch({live},{true}) { live=false;wav.copyOf() }==null && !canceledReply.isOffline())
+    live=true;check(SpeechReplyRemote(canceledCircuit).fetch({live},{true}) { wav.copyOf() }!=null)
+    val old=SpeechReplyRemote(canceledCircuit);canceledCircuit.reset();check(!old.current())
+    check(SpeechReplyRemote(canceledCircuit).fetch({true},{true}) { wav.copyOf() }!=null)
     val voices=listOf(SpeechVoiceCandidate("low",true,false,true,100,10,"low"),SpeechVoiceCandidate("best",true,false,true,400,50,"best"),SpeechVoiceCandidate("fast",true,false,true,400,20,"fast"),SpeechVoiceCandidate("download",true,false,false,500,1,"download"),SpeechVoiceCandidate("network",true,true,true,500,1,"network"))
     check(SpeechVoiceRank.select(voices)==listOf("fast","best","low"))
     val startup=StartupSpeech();startup.finish(false);startup.finish(true);check(startup.result()==false)
@@ -58,5 +81,5 @@ fun main() {
     check(slowMs in 2000..5000)
     var valid=true
     check(SpeechChoice.choose({valid},{valid=false;wav},{error("must not fall back")})==null)
-    println("Speech queue, selection and cancellation checks passed; fake request $fastMs ms, stalled deadline $slowMs ms, lookahead overlapped $overlapMs ms of fake playback")
+    println("Speech queue, selection and cancellation checks passed; fake request $fastMs ms, stalled deadline $slowMs ms, cooldown $cooldownMs ms, lookahead overlapped $overlapMs ms of fake playback")
 }

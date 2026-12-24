@@ -40,6 +40,37 @@ object SpeechChoice {
     }
 }
 
+// A session-local circuit avoids repeatedly waiting on a disabled or slow engine.
+class SpeechCircuit(private val now:()->Long={System.nanoTime()/1_000_000},private val cooldownMs:Long=30_000) {
+    private var retryAt=0L
+    private var generation=0L
+    @Synchronized fun token()=generation
+    @Synchronized fun reset() { generation++;retryAt=0L }
+    @Synchronized fun current(token:Long)=generation==token
+    @Synchronized fun allowed(token:Long)=generation==token && now()>=retryAt
+    @Synchronized fun failed(token:Long) { if(generation==token)retryAt=now()+cooldownMs }
+    @Synchronized fun succeeded(token:Long) { if(generation==token)retryAt=0L }
+}
+
+// Once an offline voice is used, this reply stays offline across all remaining parts.
+class SpeechReplyRemote(private val circuit:SpeechCircuit) {
+    private val token=circuit.token()
+    @Volatile private var offline=false
+    fun isOffline()=offline
+    fun offlineSelected() { if(current())offline=true }
+    fun current()=circuit.current(token)
+    fun fetch(valid:()->Boolean,offlineAvailable:()->Boolean,request:()->ByteArray?):ByteArray? {
+        if(!valid() || !current() || offline)return null
+        if(!circuit.allowed(token) && offlineAvailable()) { offline=true;return null }
+        val audio=try { request() } catch (_:Exception) { null }
+        if(!valid() || !current()) { audio?.fill(0);return null }
+        if(audio!=null && SpeechWav.valid(audio)) { circuit.succeeded(token);return audio }
+        audio?.fill(0);circuit.failed(token)
+        if(offlineAvailable())offline=true
+        return null
+    }
+}
+
 object SpeechParts {
     fun split(text:String):List<String> {
         val result=mutableListOf<String>();var remaining=text.trim()
