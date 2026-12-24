@@ -1,0 +1,42 @@
+# Single-turn USB voice fixture
+
+This local development fixture is separate from Fleet's production voice and
+sign-in paths. It simulates an owner-approved pairing and uses the real Fleet
+voice command router, paired broker, SDK agent and Linux reference note
+provider. It never launches LiveKit or a model. The note provider creates
+and removes a disposable Linux temporary directory; it does not run shell
+commands or modify a real project.
+
+Prerequisites: Node 22 and workspace dependencies on Windows; WSL with a
+Linux Node 22 executable; and an independently started whisper.cpp inference
+server at `http://127.0.0.1:8080/inference`. The existing Fleet transcriber
+sends WAV in memory to that loopback server. Build first:
+
+```powershell
+pnpm exec tsc -b apps/control
+$env:FLEET_USB_LINUX_NODE = '/absolute/linux/path/to/node'
+$bytes = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+$env:FLEET_USB_TEST_SECRET = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
+node infra/usb-voice-check/bridge.cjs
+```
+
+The bridge listens only on `127.0.0.1:3219` (override with
+`FLEET_USB_TEST_PORT`). The test phone must use an explicitly configured USB
+reverse tunnel. Supply the same fresh per-run secret privately to the test
+client; do not print or store it. The single allowed request is `POST /turn`,
+with `Authorization: Bearer <secret>`, `Content-Type:
+application/octet-stream`, and at most 480,000 bytes (15 seconds) of little
+endian 16 kHz mono PCM16. The response is JSON `{ "text": "..." }`. Audio is
+held in memory and is never saved or logged. A second authorized request is
+rejected. The bridge stops after that response or after 15 minutes. Stop its separately managed inference server after
+use, and remove the USB reverse tunnel.
+
+Say: **“Fleet, tell session notes on paired to remember the login form.”**
+The expected returned text is **“Response from notes on paired: Saved your
+note locally.”** A successful fixture turn demonstrates only this synthetic
+session; it does not establish production identity, headset routing, live
+provider access, or deployment readiness. Never use a production credential
+or real user data with this fixture.
+
+The no-listener handler tests run with `node --test
+infra/usb-voice-check/bridge.test.cjs` after the build.
