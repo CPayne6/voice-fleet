@@ -124,7 +124,7 @@ export const hostedThrottle = identity.table('hosted_throttle', {
   bucket:text('bucket').primaryKey(),windowStart:timestamp('window_start',{withTimezone:true}).notNull(),attempts:integer('attempts').notNull(),
 });
 export const hostedEvents = identity.table('hosted_events', {
-  sequence:bigint('sequence',{mode:'bigint'}).generatedAlwaysAsIdentity().primaryKey(),bindingId:uuid('binding_id').notNull().references(()=>hostedBindings.id),eventId:text('event_id').notNull(),kind:text('kind').notNull(),occurredAt:timestamp('occurred_at',{withTimezone:true}).notNull(),createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),deliveredAt:timestamp('delivered_at',{withTimezone:true}),result:text('result'),
+  sequence:bigint('sequence',{mode:'bigint'}).generatedAlwaysAsIdentity().primaryKey(),bindingId:uuid('binding_id').notNull().references(()=>hostedBindings.id),eventId:text('event_id').notNull(),kind:text('kind').notNull(),occurredAt:timestamp('occurred_at',{withTimezone:true}).notNull(),createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),deliveredAt:timestamp('delivered_at',{withTimezone:true}),result:text('result'),claimToken:uuid('claim_token'),claimUntil:timestamp('claim_until',{withTimezone:true}),
 });
 export const hostedEventLimits = identity.table('hosted_event_limits', {bindingId:uuid('binding_id').primaryKey().references(()=>hostedBindings.id),windowStart:timestamp('window_start',{withTimezone:true}).notNull(),attempts:integer('attempts').notNull()});
 export const pairedInstructionRequests = identity.table('paired_instruction_requests', {

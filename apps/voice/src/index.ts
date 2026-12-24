@@ -9,6 +9,19 @@ export async function dataUpdate(payload: Uint8Array, identity: string | undefin
   if (action !== 'snooze' && action !== 'digest') return null;
   return { identity, text: await control.updates(action) };
 }
+/** Keep digest claims until the transport accepts the response. */
+export function deliveryControl(control:ControlTransport) {
+  let prepared:Awaited<ReturnType<NonNullable<ControlTransport['prepareDigest']>>>|undefined;
+  return {
+    control:{...control,updates:async(mode:'digest'|'live'|'batch'|'snooze')=>{
+      if(mode==='digest' && control.prepareDigest){prepared=await control.prepareDigest();return prepared.text;}
+      return await control.updates?.(mode) ?? 'No pending updates.';
+    }},
+    valid:async()=>!prepared?.valid || await prepared.valid(),
+    delivered:async()=>{await prepared?.delivered();prepared=undefined;},
+    failed:async()=>{await prepared?.failed();prepared=undefined;},
+  };
+}
 // Share a short-lived synthetic probe across repeated ready packets. It never
 // contains microphone audio and uses the same loopback inference endpoint.
 export function readinessProbe(enabled: boolean, probe: () => Promise<unknown> = () => transcribe(new Int16Array(16000), fetch, 5000)) {
@@ -26,7 +39,7 @@ export function readinessProbe(enabled: boolean, probe: () => Promise<unknown> =
 export async function replyIfCurrent(identity: string, active: () => boolean, authorized: (identity: string) => boolean, send: () => Promise<unknown>) {
   if (active() && authorized(identity)) await send();
 }
-export async function joinVoice(url: string, token: string, control: ControlTransport, authorized:(identity:string)=>boolean = ()=>true) {
+export async function joinVoice(url: string, token: string, control: ControlTransport, authorized:(identity:string)=>boolean = ()=>true, readiness?:(identity:string,ready:boolean)=>void) {
   const trace = (stage:string) => { if (process.env.FLEET_AUDIO_DEBUG === '1') console.info('Voice:',stage); };
   const room = new Room();
   type Capture = {
@@ -45,13 +58,16 @@ export async function joinVoice(url: string, token: string, control: ControlTran
   };
   room.on(RoomEvent.Reconnecting, () => {
     reconnecting = true;
+    for (const participant of room.remoteParticipants.values()) readiness?.(participant.identity,false);
     for (const capture of captures.values()) capture.reset();
   });
   room.on(RoomEvent.Reconnected, () => { reconnecting = false; });
   room.on(RoomEvent.Disconnected, () => {
+    for (const participant of room.remoteParticipants.values()) readiness?.(participant.identity,false);
     for (const [identity, capture] of captures) closeCapture(identity, capture);
   });
   room.on(RoomEvent.ParticipantDisconnected, participant => {
+    readiness?.(participant.identity,false);
     const capture = captures.get(participant.identity);
     if (capture?.participant === participant) closeCapture(participant.identity, capture);
   });
@@ -78,6 +94,7 @@ export async function joinVoice(url: string, token: string, control: ControlTran
         await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify(ok
           ? {type:'ready'} : {type:'response',text:'Local speech recognition is unavailable. Check the server and try again.'})),
           {reliable:true,destination_identities:[identity]});
+        if(ok && current() && authorized(identity) && room.localParticipant) readiness?.(identity,true);
       })).catch(()=>{});
     }
     const sequence = /^commit:([1-9]\d{0,14})$/.exec(action)?.[1];
@@ -89,12 +106,12 @@ export async function joinVoice(url: string, token: string, control: ControlTran
       return;
     }
     const identity = participant.identity;
-    void dataUpdate(payload, identity, authorized, control).then(async update => {
-      if (update) await replyIfCurrent(identity, () => room.remoteParticipants.get(identity) === participant, authorized, async () => {
-        await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text:update.text})),
-          {reliable:true,destination_identities:[identity]});
-      });
-    }).catch(()=>{});
+    const delivery=deliveryControl(control);
+    void dataUpdate(payload, identity, authorized, delivery.control).then(async update => {
+      if (!update || !await delivery.valid() || room.remoteParticipants.get(identity)!==participant || !authorized(identity) || !room.localParticipant) return;
+      await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text:update.text})), {reliable:true,destination_identities:[identity]});
+      await delivery.delivered();
+    }).catch(()=>{}).finally(()=>{void delivery.failed().catch(()=>{});});
   });
   if (process.env.FLEET_LOCAL_STT === '1') {
     room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
@@ -149,14 +166,17 @@ export async function joinVoice(url: string, token: string, control: ControlTran
               const command = gate.receive(text, process.env.FLEET_WAKE_PHRASE || 'Fleet');
               if (command === null) return;
               trace('wake phrase matched');
+              const delivery=deliveryControl(control);
+              try {
               const response = command === '' ? 'Listening.' : await handleTranscript(
-                new TextEncoder().encode(JSON.stringify({ type: 'transcript', text: command })), control,
+                new TextEncoder().encode(JSON.stringify({ type: 'transcript', text: command })), delivery.control,
                 async () => {
                   if (!current()) return;
                   await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({ type: 'interrupt' })),
                     { reliable: true, destination_identities: [identity] });
                 }, identity);
-              if (response !== null && current()) await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({ type: 'response', text: response })), { reliable: true, destination_identities: [identity] });
+              if (response !== null && await delivery.valid() && current() && room.localParticipant) { await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ type: 'response', text: response })), { reliable: true, destination_identities: [identity] }); await delivery.delivered(); }
+              } finally { await delivery.failed(); }
             } catch { trace('command or reply failed'); }
             finally { pending--; }
           });
