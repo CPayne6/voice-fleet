@@ -72,3 +72,22 @@ Start with generated speech and a disconnected command sink. Give each case an e
 Report counts and denominators for correct action plus target, missed commands, false wakes, clarification requests and wrong-target commands. Reject any candidate that dispatches a wrong-target command in the test set. Zero observed errors still leaves uncertainty. Preserve a held-out set of speakers and names.
 
 For eventual authorized device trials, measure from the actual end of speech or tap to the first meaningful audible reply. Use synchronized physical timing for the final measurement. Server logs and Android speech callbacks can isolate delays but omit some playback time. Report median and p95 separately by mode, Wi-Fi or cellular, and server load. Count missing replies and timeouts separately. Earcons do not qualify. The locked-phone Sony WF-1000XM6 target of under 500 ms p95 remains unverified.
+
+## Local short-speech comparison, 2026-12-24
+
+An opt-in [local evaluation](../infra/short-speech-check/README.md) compared
+raw generated fixture PCM with the current padded explicit-Send path using
+local whisper.cpp and Fleet's command normalization. On this machine, one
+run of two phrases from the same generated voice produced the exact intended
+safe route in **11/12 before** and **12/12 after**. The difference was the
+intentionally no-wake read-only status after explicit Send; the old wake gate
+declined it. Normalized literal words matched **6/11** in each path; steering
+task number and instruction still matched on the five steering variants.
+The clipped steering negative produced no command in both paths.
+
+Conditions were original, quiet, added silence, a low residual bed derived
+from the generated clip, a long pause, the fixture-specific no-wake read,
+and the clipped mutation negative. The background bed is not real-world
+noise, and one voice and two phrases are not an accuracy study. The test
+writes no audio or transcript and does not execute the parsed requests.
+These results do not establish hardware, acoustic or production performance.
