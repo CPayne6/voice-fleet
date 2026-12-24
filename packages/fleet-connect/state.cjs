@@ -12,7 +12,7 @@ function crypt(text,protect) {
 function dircheck(dir) {fs.mkdirSync(dir,{recursive:true,mode:0o700});const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||(process.platform!=='win32'&&(s.mode&0o077)))throw Error('Local state directory must be private');}
 function store(file,state,{create=false}={}) {
  const dir=path.dirname(file);dircheck(dir);const tmp=path.join(dir,'.fleet-'+randomUUID());let fd;
- try {fd=fs.openSync(tmp,'wx',0o600);fs.writeFileSync(fd,crypt(JSON.stringify(state),true));fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;
+ try {const serialized=JSON.stringify(state);if(Buffer.byteLength(serialized)>262144)throw Error('Local state exceeds limit');const encoded=crypt(serialized,true);if(Buffer.byteLength(encoded)>262144)throw Error('Local state exceeds limit');fd=fs.openSync(tmp,'wx',0o600);fs.writeFileSync(fd,encoded);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;
  if(create) {fs.linkSync(tmp,file);fs.unlinkSync(tmp);} else {const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||(process.platform!=='win32'&&(s.mode&0o077)))throw Error('Unsafe state file');fs.renameSync(tmp,file);}
  } finally {if(fd!==undefined)fs.closeSync(fd);try{fs.unlinkSync(tmp)}catch{}}
 }

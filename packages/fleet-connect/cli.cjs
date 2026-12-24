@@ -40,7 +40,7 @@ async function runOnce(file,memberId,send=post,executeFn=execute){
  if(typeof item.id!=='string'||item.id.length>64||item.sessionId!==active.sessionId||item.generation!==active.generation)throw Error('Stale binding');
  if(active.interrupted&&item.op!=='progress')return;
  const check=latest=>{if(latest.revoked||latest.id!==current.id||latest.origin!==current.origin||latest.proof!==current.proof)throw Error('Stale binding');const binding=latest.bindings.find(x=>x.id===active.id);if(!binding||['sessionId','generation','provider','workspace','grant','shareAnswers','allowEdits'].some(key=>binding[key]!==active[key]))throw Error('Stale binding');return binding;};
- const persist=updated=>mutate(file,latest=>{const binding=check(latest);const i=latest.bindings.indexOf(binding);latest.bindings[i]={...binding,requests:updated.requests,providerId:updated.providerId,outbox:updated.outbox,lastAnswer:updated.lastAnswer,lastEditStatus:updated.lastEditStatus,turnState:updated.turnState};});
+ const persist=updated=>mutate(file,latest=>{const binding=check(latest);const i=latest.bindings.indexOf(binding);latest.bindings[i]={...binding,requests:updated.requests,providerId:updated.providerId,outbox:updated.outbox,lastAnswer:updated.lastAnswer,lastEditStatus:updated.lastEditStatus,turnState:updated.turnState,interrupted:updated.interrupted};});
  const guard=()=>{check(load(file));};
  const sameMap=(a,b)=>JSON.stringify(Object.entries(a||{}).sort())===JSON.stringify(Object.entries(b||{}).sort());
  let editCapability;

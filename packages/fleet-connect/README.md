@@ -26,3 +26,5 @@ node infra/check-connect-session/edits.cjs
 ```
 
 The first verifies exact session continuation across process restarts; the second verifies a checked edit and a correction after restart. They do not verify real provider accounts, hosted ingress or a phone. The separate [hosted acceptance fixture](../../infra/hosted-check/README.md) uses simulated providers and a disposable local hosted service.
+
+Completion events older than 270 seconds are discarded locally to stay within the hosted service's five-minute ingestion window. After a longer disconnect, check the session and workspace directly; the connector does not replay stale announcements. If an edit outcome cannot be confirmed, the binding reports an unknown outcome and blocks further work until revoked and reconnected. A helper-confirmed rollback remains a failed edit. Local state has a bounded size; if persistence fails, the previous readable state is retained.
