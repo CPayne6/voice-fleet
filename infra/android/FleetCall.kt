@@ -27,6 +27,7 @@ import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.Participant
+import io.livekit.android.room.track.DataPublishReliability
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -247,6 +248,11 @@ class HeadsetCommandGate(
     fun allows(): Boolean = active() && ownerValid() && routeValid() && agentPresent()
 }
 
+// Only an explicit user interruption resets the server's buffered turn.
+class ExplicitInterruption(private val stop:()->Unit,private val reset:()->Unit) {
+    fun interrupt() { stop();reset() }
+}
+
 class FleetCall : Service() {
     private var pinnedOwner: OwnerGuard.Snapshot? = null
     private val proactiveEvents = ProactiveEvents()
@@ -275,6 +281,7 @@ class FleetCall : Service() {
     private val callRoute = HeadsetCallRoute { headsetRoutingOverride ?: defaultHeadsetRouting }
     private fun hasBluetoothRoute(): Boolean = callRoute.connected()
     private val headsetTaps = HeadsetTapRule()
+    private val userInterrupt = ExplicitInterruption({stopSpeech()},{sendReset()})
     private var pendingHeadsetSend: Job? = null
     private var sendSequence = 0L
     private var sendingRoom: Room? = null
@@ -292,12 +299,31 @@ class FleetCall : Service() {
         speech?.stop()
     }
 
+    private fun sendReset() {
+        val session=room ?: return
+        val owner=pinnedOwner ?: return
+        val gate=HeadsetCommandGate(
+            active={room===session && listening},
+            ownerValid={OwnerSession.cookieMatches(owner.origin) && OwnerSession.guard.valid(owner)},
+            routeValid={ !bluetoothOnly || hasBluetoothRoute() },
+            agentPresent={session.remoteParticipants.values.any { it.identity?.value=="voice-agent" }}
+        )
+        if(!gate.allows())return
+        scope.launch {
+            if(!gate.allows())return@launch
+            try { session.localParticipant.publishData("reset".toByteArray(),DataPublishReliability.RELIABLE,
+                identities=listOf(Participant.Identity("voice-agent"))) }
+            catch (cancel:CancellationException) { throw cancel }
+            catch (_:Exception) { /* An interruption is never retried automatically. */ }
+        }
+    }
+
     private fun headsetTap() {
         val session = room ?: return
         if (!listening) return
         when (headsetTaps.press(SystemClock.elapsedRealtime(), (spoken?.isSpeaking() == true || speech?.isSpeaking == true))) {
             HeadsetTapRule.Action.IGNORE -> return
-            HeadsetTapRule.Action.INTERRUPT -> stopSpeech()
+            HeadsetTapRule.Action.INTERRUPT -> userInterrupt.interrupt()
             HeadsetTapRule.Action.SNOOZE -> trackCommand("snooze")
             HeadsetTapRule.Action.SEND_AFTER_WINDOW -> {
                 cancelHeadsetSend()
@@ -305,7 +331,7 @@ class FleetCall : Service() {
                     delay(HeadsetTapRule.DOUBLE_TAP_MS + 1L)
                     pendingHeadsetSend = null
                     if (room !== session || !listening) return@launch
-                    if ((spoken?.isSpeaking() == true || speech?.isSpeaking == true)) stopSpeech() else sendTurn()
+                    if ((spoken?.isSpeaking() == true || speech?.isSpeaking == true)) userInterrupt.interrupt() else sendTurn()
                 }
             }
         }
@@ -412,7 +438,7 @@ class FleetCall : Service() {
         when (intent?.action) {
             "end" -> { stopSelf(); return START_NOT_STICKY }
             "send" -> { sendTurn(); if (speech == null) stopSelf(); return START_NOT_STICKY }
-            "interrupt", "tap" -> { stopSpeech(); if (speech == null) stopSelf(); return START_NOT_STICKY }
+            "interrupt", "tap" -> { userInterrupt.interrupt(); if (speech == null) stopSelf(); return START_NOT_STICKY }
         }
         if (room != null || speech != null) return START_NOT_STICKY
         bluetoothOnly = intent?.getBooleanExtra("bluetooth",true) != false

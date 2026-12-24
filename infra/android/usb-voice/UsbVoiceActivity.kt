@@ -29,6 +29,7 @@ class UsbVoiceActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val routing by lazy { AndroidHeadsetRouting(this) }
     private val player by lazy { BluetoothSpeechPlayback(this) }
+    private val lookahead=SpeechLookahead()
     private val active = AtomicBoolean(false)
     private val stop = AtomicBoolean(false)
     private val capturing = AtomicBoolean(false)
@@ -41,9 +42,12 @@ class UsbVoiceActivity : Activity() {
     private var voiceReady = false
     @Volatile private var bridgeReady = false
     private var bridgeRevision = 0
+    private var checking = false
+    @Volatile private var foreground = false
     @Volatile private var synthesized: CompletableFuture<Boolean>? = null
     private lateinit var status: TextView
     private lateinit var button: Button
+    private lateinit var replyView: TextView
     @Volatile private var generation = 0
     private fun show(value: String) { runOnUiThread { if (!isFinishing && !isDestroyed) status.text = value } }
     override fun onCreate(state: Bundle?) {
@@ -53,6 +57,7 @@ class UsbVoiceActivity : Activity() {
         box.addView(TextView(this).apply { text="Fleet USB Voice Test"; textSize=24f })
         status=TextView(this).apply { text="Preparing offline speech…"; textSize=17f };box.addView(status)
         button=Button(this).apply { text="Tap to talk"; setOnClickListener { onTap() } };box.addView(button)
+        replyView=TextView(this).apply { text="No reply yet.";textSize=17f };box.addView(replyView)
         setContentView(box)
         receive(intent)
         speech=TextToSpeech(this) { result ->
@@ -70,7 +75,7 @@ class UsbVoiceActivity : Activity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); receive(intent) }
     private fun showReadiness() {
-        show(if (bridgeReady) "USB bridge ready. Connect Bluetooth, then tap to talk." else "USB bridge unavailable. Reconnect it and try again.")
+        show(if (bridgeReady) "USB bridge ready. Connect Bluetooth, then tap to talk." else "USB session expired or unavailable. Reconnect the bridge.")
     }
     private fun receive(intent: Intent?) {
         val candidate=intent?.getStringExtra("bridge_secret")
@@ -80,7 +85,10 @@ class UsbVoiceActivity : Activity() {
         bridgeReady=false
         val ticket=++bridgeRevision
         val token=secret ?: run { showReadiness();return }
-        show("Checking local USB bridge…")
+        verifyReady(token,ticket) { valid -> bridgeReady=valid;showReadiness() }
+    }
+    private fun verifyReady(token:String,ticket:Int,done:(Boolean)->Unit) {
+        checking=true;button.isEnabled=false;show("Checking local USB bridge…")
         worker.execute {
             val valid=runCatching {
                 val http=URL("http://127.0.0.1:3219/ready").openConnection(Proxy.NO_PROXY) as HttpURLConnection
@@ -93,12 +101,20 @@ class UsbVoiceActivity : Activity() {
                     JSONObject(String(bytes.toByteArray(),Charsets.UTF_8)).optBoolean("ready")
                 } finally { http.disconnect() }
             }.getOrDefault(false)
-            main.post { if(ticket==bridgeRevision && !isDestroyed) { bridgeReady=valid;showReadiness() } }
+            main.post { if(ticket==bridgeRevision && !isDestroyed && foreground) { checking=false;button.isEnabled=true;done(valid) } }
         }
     }
     private fun onTap() {
         if(active.get()) { if(capturing.get()) { stop.set(true);show("Sending when capture stops…") } else finishTurn("Stopped.");return }
-        if(secret==null || !bridgeReady) { show("Connect the local USB test bridge first.");return }
+        if(checking)return
+        val token=secret ?: run { show("Connect the local USB test bridge first.");return }
+        val ticket=++bridgeRevision
+        verifyReady(token,ticket) { valid ->
+            bridgeReady=valid
+            if(!valid)showReadiness() else beginCapture()
+        }
+    }
+    private fun beginCapture() {
         val permissions=mutableListOf(Manifest.permission.RECORD_AUDIO)
         if(android.os.Build.VERSION.SDK_INT>=31) permissions.add(Manifest.permission.BLUETOOTH_CONNECT)
         val missing=permissions.filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
@@ -123,24 +139,31 @@ class UsbVoiceActivity : Activity() {
                 val reply=send(bytes,token)
                 replyReceived=true
                 check(active.get() && generation==ticket && routing.isBluetoothCallActive()) { "Bluetooth route lost." }
-                show(reply)
+                main.post { if(active.get() && generation==ticket) { replyView.text=reply;status.text="Reply received. Preparing speech…" } }
                 val file=File.createTempFile("fleet-reply-", ".wav", cacheDir)
                 val valid={ active.get() && generation==ticket && routing.isBluetoothCallActive() }
                 try {
                     val source=SpeechRemote("http://127.0.0.1:3219/speech",headers={ mapOf("Authorization" to "Bearer $token") });remoteSpeech=source
-                    for((index,part) in SpeechParts.split(reply).withIndex()) {
+                    val parts=SpeechParts.split(reply)
+                    for((index,part) in parts.withIndex()) {
                         if(!valid())break
-                        val audio=SpeechChoice.choose(valid,{ source.generate(part,valid) },{
+                        val audio=SpeechChoice.choose(valid,{ if(index==0)source.generate(part,valid) else lookahead.take(valid) },{
                             if(!voiceReady)return@choose null
+                            show("Natural voice unavailable. Using offline voice…")
                             val done=CompletableFuture<Boolean>();synthesized=done;val id="usb-reply-$ticket-$index";synthesisId=id
                             check(speech?.synthesizeToFile(part,Bundle(),file,id)==TextToSpeech.SUCCESS)
                             check(done.get(20,TimeUnit.SECONDS));if(!valid())null else file.readBytes()
                         }) ?: throw IllegalStateException("Speech unavailable")
                         try { file.writeBytes(audio) } finally { audio.fill(0) }
-                        check(valid());player.play(file,valid)
+                        check(valid())
+                        if(index+1<parts.size) {
+                            val next=SpeechRemote("http://127.0.0.1:3219/speech",headers={mapOf("Authorization" to "Bearer $token")})
+                            lookahead.start(valid,{next.generate(parts[index+1],valid)},{next.cancel()})
+                        }
+                        player.play(file,valid)
                     }
                     main.post { if(generation==ticket) finishTurn("Reply complete.") }
-                } finally { remoteSpeech=null;synthesized=null;synthesisId=null;file.delete() }
+                } finally { lookahead.cancel();remoteSpeech=null;synthesized=null;synthesisId=null;file.delete() }
             } catch (_:Exception) {
                 if(active.get() && generation==ticket) main.post { finishTurn(if(replyReceived) "Reply received, but speech or Bluetooth is unavailable." else "Turn could not be confirmed. Check the session before trying again.") }
             } finally { bytes?.fill(0); session?.close() }
@@ -164,9 +187,10 @@ class UsbVoiceActivity : Activity() {
     }
     private fun finishTurn(message:String) {
         if(!active.getAndSet(false))return
-        generation++;stop.set(true);capturing.set(false);player.cancel();synthesisId=null;synthesized?.cancel(true);speech?.stop();remoteSpeech?.cancel();connection?.disconnect();current?.close();current=null
+        generation++;stop.set(true);capturing.set(false);player.cancel();lookahead.cancel();synthesisId=null;synthesized?.cancel(true);speech?.stop();remoteSpeech?.cancel();connection?.disconnect();current?.close();current=null
         button.text="Tap to talk";status.text=message
     }
-    override fun onStop() { finishTurn("Voice test stopped.");speech?.stop();super.onStop() }
-    override fun onDestroy() { secret=null;speech?.shutdown();worker.shutdownNow();super.onDestroy() }
+    override fun onStart() { super.onStart();foreground=true }
+    override fun onStop() { foreground=false;bridgeRevision++;checking=false;if(::button.isInitialized)button.isEnabled=true;finishTurn("Voice test stopped.");speech?.stop();super.onStop() }
+    override fun onDestroy() { secret=null;lookahead.close();speech?.shutdown();worker.shutdownNow();super.onDestroy() }
 }

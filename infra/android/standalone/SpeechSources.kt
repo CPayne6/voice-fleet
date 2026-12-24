@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Future
 
 object SpeechWav {
     fun valid(bytes:ByteArray):Boolean = runCatching {
@@ -76,10 +77,42 @@ class SpeechQueue<T>(private val limit:Int=32) {
         (if(proactive) alerts else replies).addLast(item);return true
     }
     fun next():T? = if(replies.isNotEmpty()) replies.removeFirst() else if(alerts.isNotEmpty()) alerts.removeFirst() else null
+    fun hasReplies()=replies.isNotEmpty()
+    fun prependAlert(item:T):Boolean { if(replies.size+alerts.size>=limit)return false;alerts.addFirst(item);return true }
     fun clear() { replies.clear();alerts.clear() }
     fun size()=replies.size+alerts.size
 }
 
+
+// At most one future segment is prepared; invalidated audio is erased before use.
+class SpeechLookahead {
+    private val executor=Executors.newSingleThreadExecutor { task -> Thread(task,"fleet-speech-lookahead").apply { isDaemon=true } }
+    private var pending:Future<ByteArray?>?=null
+    private var cancelRequest:(()->Unit)?=null
+    @Synchronized fun start(valid:()->Boolean,generate:()->ByteArray?,cancel:()->Unit) {
+        check(pending==null)
+        cancelRequest=cancel
+        pending=executor.submit<ByteArray?> {
+            if(!valid())return@submit null
+            val audio=try { generate() } catch (_:Exception) { null }
+            if(!valid()) { audio?.fill(0);null } else audio
+        }
+    }
+    fun take(valid:()->Boolean):ByteArray? {
+        val future=synchronized(this) { pending } ?: return null
+        val audio=try { future.get() } catch (_:Exception) { null }
+        synchronized(this) { if(pending===future) { pending=null;cancelRequest=null } }
+        if(!valid()) { audio?.fill(0);return null }
+        return audio
+    }
+    fun cancel() {
+        val pair=synchronized(this) { val pair=pending to cancelRequest;pending=null;cancelRequest=null;pair }
+        pair.second?.invoke()
+        val future=pair.first ?: return
+        if(future.isDone && !future.isCancelled)runCatching { future.get()?.fill(0) } else future.cancel(true)
+    }
+    fun close() { cancel();executor.shutdownNow() }
+}
 
 class SpeechRemote(private val endpoint:String, private val headers:()->Map<String,String>,
     private val open:(URL)->HttpURLConnection = { it.openConnection(Proxy.NO_PROXY) as HttpURLConnection }) {

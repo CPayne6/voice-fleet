@@ -36,8 +36,18 @@ fun main() {
     val started=StartupSpeech();started.finish(true);started.finish(false);check(started.result()==true)
     val queue=SpeechQueue<String>(3)
     check(queue.offer("blocked",true));check(queue.offer("finished",true));check(queue.offer("reply",false))
-    check(!queue.offer("overflow",true));check(queue.next()=="reply");check(queue.next()=="blocked");check(queue.next()=="finished");check(queue.next()==null)
+    check(!queue.offer("overflow",true));check(queue.hasReplies());check(queue.next()=="reply");check(queue.prependAlert("remaining blocked"));check(queue.next()=="remaining blocked");check(queue.next()=="blocked");check(queue.next()=="finished");check(queue.next()==null)
     check(SpeechParts.split("First sentence. Second sentence.")==listOf("First sentence.","Second sentence."))
+    val lookahead=SpeechLookahead();val began=CountDownLatch(1);val release=CountDownLatch(1)
+    val playing=java.util.concurrent.atomic.AtomicBoolean(true);val overlapped=java.util.concurrent.atomic.AtomicBoolean(false)
+    val overlapStart=System.nanoTime()
+    lookahead.start({true},{ began.countDown();release.await(2,TimeUnit.SECONDS);overlapped.set(playing.get());wav.copyOf() },{})
+    check(began.await(1,TimeUnit.SECONDS));release.countDown();Thread.sleep(100);playing.set(false)
+    check(overlapped.get());check(lookahead.take({true})!!.contentEquals(wav))
+    val overlapMs=(System.nanoTime()-overlapStart)/1_000_000
+    val canceled=java.util.concurrent.atomic.AtomicBoolean(false);val blocked=CountDownLatch(1)
+    lookahead.start({!canceled.get()},{ blocked.countDown();Thread.sleep(5000);wav.copyOf() },{})
+    check(blocked.await(1,TimeUnit.SECONDS));canceled.set(true);lookahead.cancel();check(lookahead.take({true})==null);lookahead.close()
     val fast=FakeHttp(URL("http://127.0.0.1:3219/speech"),wav)
     val begin=System.nanoTime();check(SpeechRemote(fast.url.toString(),{mapOf("Origin" to "https://owner.example.invalid")},{fast}).generate("test",{true})!!.contentEquals(wav))
     val fastMs=(System.nanoTime()-begin)/1_000_000
@@ -48,5 +58,5 @@ fun main() {
     check(slowMs in 2000..5000)
     var valid=true
     check(SpeechChoice.choose({valid},{valid=false;wav},{error("must not fall back")})==null)
-    println("Speech queue, selection and cancellation checks passed; fake request $fastMs ms, stalled deadline $slowMs ms")
+    println("Speech queue, selection and cancellation checks passed; fake request $fastMs ms, stalled deadline $slowMs ms, lookahead overlapped $overlapMs ms of fake playback")
 }
