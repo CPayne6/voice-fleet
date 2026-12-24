@@ -13,20 +13,26 @@ const {WakeGate}=require('../../packages/fleet/dist/commands');
 const binding={id:'00000000-0000-4000-8000-000000000001',proof:'fixture-proof',sessionId:'notes-session',generation:'fixture-generation',grant:'followup'};
 const store={list:async()=>[{...binding,status:'claimed',displayName:'notes'}],authorize:async(id,proof,sessionId,generation)=>id===binding.id&&proof===binding.proof&&sessionId===binding.sessionId&&generation===binding.generation?binding:null};
 function linuxPath(file){const match=/^([A-Za-z]):[\\/](.*)$/.exec(file);if(!match)throw Error('Windows workspace path required');return '/mnt/'+match[1].toLowerCase()+'/'+match[2].replaceAll('\\','/');}
-function createHandler(secret,processTurn,finished){
- const secretBytes=Buffer.from(secret);let used=false;
+function createHandler(secret,processTurn,finished,maxTurns=1,report=()=>{},readyCheck=async()=>true){
+ if(!Number.isInteger(maxTurns)||maxTurns<1||maxTurns>3)throw Error('Invalid turn limit');
+ const secretBytes=Buffer.from(secret);let used=0,busy=false;
  return async(req,res)=>{
   const deny=(status)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end('{}');};
   const authorization=req.headers.authorization||'', supplied=Buffer.from(authorization.startsWith('Bearer ')?authorization.slice(7):'');
   if(supplied.length!==secretBytes.length||!timingSafeEqual(supplied,secretBytes))return deny(401);
+  if(req.method==='GET'&&req.url==='/ready'){
+   let ready=false;try{ready=used<maxTurns&&!busy&&await readyCheck();}catch{}
+   report(ready?'ready':'not ready');res.writeHead(ready?200:503,{'content-type':'application/json','cache-control':'no-store'});return res.end(JSON.stringify({ready}));
+  }
   if(req.method!=='POST'||req.url!=='/turn'||req.headers['content-type']!=='application/octet-stream')return deny(400);
-  if(used)return deny(409);used=true;if(finished)res.once('finish',finished);
+  if(used>=maxTurns||busy)return deny(409);used++;busy=true;report('received');if(finished&&used>=maxTurns)res.once('finish',finished);
   const chunks=[];let size=0;
   try{for await(const chunk of req){size+=chunk.length;if(size>480000)throw Error('Turn too long');chunks.push(chunk);}if(!size||size%2)throw Error('Invalid PCM');
    const pcm=Buffer.concat(chunks);const samples=new Int16Array(size/2);for(let i=0;i<samples.length;i++)samples[i]=pcm.readInt16LE(i*2);
    const text=await processTurn(samples);if(typeof text!=='string'||text.length>2200)throw Error('Invalid result');
+   report(text==='Response from notes on paired: Saved your note locally.'?'reference note success':'failed');
    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({text}));
-  }catch{deny(400);}
+  }catch{report('failed');deny(400);}finally{busy=false;}
  };
 }
 async function startReference(linuxNode) {
@@ -53,10 +59,16 @@ function makeProcessTurn(broker,infer=transcribe) {
 async function main(){
  const secret=process.env.FLEET_USB_TEST_SECRET;if(!/^[A-Za-z0-9_-]{43}$/.test(secret||''))throw Error('Set a fresh 32-byte base64url FLEET_USB_TEST_SECRET');
  const port=Number(process.env.FLEET_USB_TEST_PORT||'3219');if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Invalid port');
+ const rawLimit=process.env.FLEET_USB_MAX_TURNS||'1';if(!/^[1-3]$/.test(rawLimit))throw Error('Invalid turn limit');const maxTurns=Number(rawLimit);
  const linuxNode=process.env.FLEET_USB_LINUX_NODE;if(!linuxNode||!linuxNode.startsWith('/'))throw Error('Set FLEET_USB_LINUX_NODE to an existing Linux Node 22 executable');
  const {broker,worker}=await startReference(linuxNode);
  const processTurn=makeProcessTurn(broker);
- const server=createServer(createHandler(secret,processTurn,()=>cleanup()));server.requestTimeout=35000;server.headersTimeout=5000;
+ const readyCheck=async()=>{
+  if(worker.exitCode!==null||worker.killed)return false;
+  const response=await fetch('http://127.0.0.1:8080/',{signal:AbortSignal.timeout(1500),redirect:'error'});
+  await response.body?.cancel();return response.ok;
+ };
+ const server=createServer(createHandler(secret,processTurn,()=>cleanup(),maxTurns,marker=>console.log(marker),readyCheck));server.requestTimeout=35000;server.headersTimeout=5000;
  let closed=false;const cleanup=()=>{if(closed)return;closed=true;if(server.listening)server.close();if(!worker.stdin.destroyed){worker.stdin.write(JSON.stringify({type:'stop'})+'\n');worker.stdin.end();}setTimeout(()=>worker.kill(),3000).unref();};
  process.once('SIGINT',cleanup);process.once('SIGTERM',cleanup);server.once('close',cleanup);
  try {await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});} catch(error) {cleanup();throw error;}
