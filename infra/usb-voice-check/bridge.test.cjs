@@ -1,0 +1,21 @@
+'use strict';
+const test=require('node:test');const assert=require('node:assert/strict');const {Readable}=require('node:stream');const {createHandler,linuxPath}=require('./bridge.cjs');
+const secret='A'.repeat(43);
+function request(handler,body,authorization='Bearer '+secret){const req=Readable.from([body]);req.headers={authorization,'content-type':'application/octet-stream'};req.method='POST';req.url='/turn';const response={writeHead(status){this.status=status;},end(data){this.body=data;}};return handler(req,response).then(()=>response);}
+test('only one authenticated bounded PCM turn is processed',async()=>{
+ let calls=0;const handler=createHandler(secret,async samples=>{calls++;assert.deepEqual([...samples],[1,-2]);return 'Fixture reply.';});
+ assert.equal((await request(handler,Buffer.from([1,0,254,255]),'Bearer wrong')).status,401);
+ const accepted=await request(handler,Buffer.from([1,0,254,255]));assert.equal(accepted.status,200);assert.deepEqual(JSON.parse(accepted.body),{text:'Fixture reply.'});
+ assert.equal((await request(handler,Buffer.from([1,0]))).status,409);assert.equal(calls,1);
+});
+test('odd and oversized PCM are refused without processing',async()=>{
+ for(const body of [Buffer.from([1]),Buffer.alloc(480002)]){let calls=0;const response=await request(createHandler(secret,async()=>{calls++;return ''; }),body);assert.equal(response.status,400);assert.equal(calls,0);}
+});
+test('converts a workspace path without a shell',()=>assert.equal(linuxPath('C:\\Users\\fixture\\work space'),'/mnt/c/Users/fixture/work space'));
+
+test('real SDK and Linux reference provider return the paired spoken reply', {skip:!process.env.FLEET_USB_LINUX_NODE},async()=>{
+ const {startReference,makeProcessTurn}=require('./bridge.cjs');const {once}=require('node:events');
+ const {broker,worker}=await startReference(process.env.FLEET_USB_LINUX_NODE);
+ try{const turn=makeProcessTurn(broker,async()=> 'Fleet, tell session notes on paired to remember the login form');assert.equal(await turn(new Int16Array([0,0])), 'Response from notes on paired: Saved your note locally.');}
+ finally{worker.stdin.end('{"type":"stop"}\n');await Promise.race([once(worker,'exit'),new Promise((_,reject)=>setTimeout(()=>{worker.kill();reject(Error('Reference worker did not exit'));},5000))]);}
+});
