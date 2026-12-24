@@ -249,6 +249,7 @@ class HeadsetCommandGate(
 
 class FleetCall : Service() {
     private var pinnedOwner: OwnerGuard.Snapshot? = null
+    private val proactiveEvents = ProactiveEvents()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var room: Room? = null
     private var speech: TextToSpeech? = null
@@ -543,8 +544,11 @@ class FleetCall : Service() {
                     if (json?.optString("type") == "started" && speech?.isSpeaking != true)
                         cue(ToneGenerator.TONE_PROP_BEEP2, 220)
                     if (json?.optString("type") == "response" && ready && OwnerSession.cookieMatches(origin) && OwnerSession.guard.valid(owner)) {
+                        val proactive = json.optBoolean("proactive")
+                        val eventId = if (!json.has("eventId")) null else json.opt("eventId") as? String ?: "invalid"
                         val text = json.optString("text").take(500)
                         if (!requireBluetooth || hasBluetoothRoute()) {
+                            if (proactive && !proactiveEvents.accept(owner, eventId)) return@collect
                             if (json.optBoolean("proactive") && speech?.isSpeaking != true && cue(ToneGenerator.TONE_PROP_ACK, 160))
                                 speech?.playSilentUtterance(300L, TextToSpeech.QUEUE_ADD, "lead-in")
                             speech?.speak(text, TextToSpeech.QUEUE_ADD, null, "reply")
