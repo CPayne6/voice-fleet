@@ -1,5 +1,7 @@
 # Hosted owner and device ingress
 
+For a read-only configuration checklist, see [operator readiness](SETUP.md#optional-operator-readiness-checklist). It does not verify real phone or provider access.
+
 The hosted control entrypoint is `node apps/control/dist/hosted-main.js`. It requires a PostgreSQL database (`PGHOST` and standard `PG*` settings), `CF_ACCESS_TEAM`, `CF_ACCESS_AUD`, `FLEET_HOSTED_OWNER_ORIGIN`, and `FLEET_HOSTED_DEVICE_ORIGIN`. The origins must be distinct HTTPS origins without paths. The process listens only on loopback: owner port 3210 and device port 3212 by default, configurable with `FLEET_HOSTED_OWNER_PORT` and `FLEET_HOSTED_DEVICE_PORT`.
 
 Set `FLEET_UI` to the absolute path of the built client directory when running a packaged installation; it must contain `index.html` and `login.html`.

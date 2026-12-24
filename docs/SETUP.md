@@ -46,6 +46,17 @@ contain credentials. [NGINX TLS server selection](https://nginx.org/en/docs/http
 
 The standalone APK signs in through its own WebView, then uses the resulting `CF_Authorization` cookie in a native HTTPS request to `POST /api/voice/token`. Its LiveKit SDK opens a separate WSS connection using the room JWT. The stock APK targets Android API 35 and uses platform certificate trust, which excludes Android **user** certificates. For the private Access trial, follow the [optional local owner build instructions](ANDROID.md#optional-private-access-build) to scope the account's Gateway CA to the exact dashboard hostname. Before voice testing, follow the [private Android guide](ANDROID-PRIVATE.md) to verify that both WebView sign-in and native token fetch succeed with the configured identity provider. Keep certificate verification and Fleet's Access JWT requirement in place. [Android platform certificate trust](https://developer.android.com/privacy-and-security/security-config) · [Cloudflare device certificate deployment](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/user-side-certificates/manual-deployment/)
 
+## Optional operator readiness checklist
+
+From an extracted bundle, inspect the private settings without displaying their values:
+
+```sh
+node infra/host/operator-ready.cjs --self-host --config .env
+# Hosted mode instead: --hosted --config /etc/voice-fleet/hosted.env
+```
+
+The default reads only the specified local configuration. PASS means the indicated local prerequisite is present and structurally valid; it does not establish authentication, connectivity, model health or phone readiness. FAIL identifies missing or invalid prerequisites; UNKNOWN and MANUAL identify checks still needed. Once the stack is running, add `--local` for fixed loopback health checks only. No service is started and no external endpoint is contacted. The self-host probe checks Control with PostgreSQL; hosted mode checks both ingress health and their basic isolation. Run the existing inventory, preflight and readiness checks separately as appropriate. The checklist returns 1 on a failure and 2 when manual or unknown checks remain; it never claims the physical phone is ready.
+
 ## Inventory the Linux host before setup
 
 After verifying and extracting the archive, run this on the intended Linux host before creating `.env`.
