@@ -9,6 +9,11 @@ const hostedReady = require('./hosted-ready.cjs');
 function secureOrigin(value, scheme) {
   try { const u = new URL(value); return u.protocol === scheme && !u.username && !u.password && u.pathname === '/' && !u.search && !u.hash && !!u.hostname; } catch { return false; }
 }
+function reachableOrigin(value, scheme) {
+  if (!secureOrigin(value, scheme)) return false;
+  const hostname = new URL(value).hostname.toLowerCase();
+  return hostname !== 'localhost' && !hostname.endsWith('.localhost') && !/^127\./.test(hostname) && hostname !== '0.0.0.0' && hostname !== '[::1]' && hostname !== '[::]';
+}
 function checklist(mode, env, { platform, arch, nodeVersion, privateFile = true } = {}) {
   const out = [];
   const add = (status, label) => out.push({ status, label });
@@ -16,16 +21,16 @@ function checklist(mode, env, { platform, arch, nodeVersion, privateFile = true 
   add(privateFile ? 'PASS' : 'FAIL', 'Configuration is a private regular file (owner-only permissions)');
   const group = (label, keys) => add(keys.every(key => typeof env[key] === 'string' && env[key].trim() && !/[<>]|\$\{|^(?:replace|change|example|dummy|your[-_]|placeholder)/i.test(env[key].trim())) ? 'PASS' : 'FAIL', label);
   if (mode === 'self-host') {
-    group('Self-host database and Access settings present; complete the private .env', ['POSTGRES_PASSWORD', 'CF_ACCESS_TEAM', 'CF_ACCESS_AUD', 'CF_ACCESS_OWNER']);
+    group('Self-host image, database and Access settings present; complete the private .env', ['FLEET_IMAGE', 'POSTGRES_PASSWORD', 'CF_ACCESS_TEAM', 'CF_ACCESS_AUD', 'CF_ACCESS_OWNER']);
     group('Self-host voice settings present; configure LiveKit and local Whisper', ['FLEET_LAN_IP', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'WHISPER_MODEL_DIR']);
-    add(secureOrigin(env.LIVEKIT_URL, 'wss:') ? 'PASS' : 'FAIL', 'LiveKit signaling uses a WSS origin');
+    add(reachableOrigin(env.LIVEKIT_URL, 'wss:') ? 'PASS' : 'FAIL', 'LiveKit signaling uses a WSS origin');
     add('MANUAL', 'Run node infra/host/preflight.cjs for model hashes and Compose configuration');
     add('MANUAL', 'Check the dedicated Linux runner and provider gateway before coding jobs (see docs/RUNNER.md)');
   } else if (mode === 'hosted') {
     group('Hosted database and Access settings present; complete hosted.env', ['PGHOST', 'PGDATABASE', 'PGUSER', 'PGPASSWORD', 'CF_ACCESS_TEAM', 'CF_ACCESS_AUD']);
-    add(secureOrigin(env.FLEET_HOSTED_OWNER_ORIGIN, 'https:') && secureOrigin(env.FLEET_HOSTED_DEVICE_ORIGIN, 'https:') && env.FLEET_HOSTED_OWNER_ORIGIN !== env.FLEET_HOSTED_DEVICE_ORIGIN ? 'PASS' : 'FAIL', 'Hosted owner and device origins are separate HTTPS origins');
+    add(reachableOrigin(env.FLEET_HOSTED_OWNER_ORIGIN, 'https:') && reachableOrigin(env.FLEET_HOSTED_DEVICE_ORIGIN, 'https:') && new URL(env.FLEET_HOSTED_OWNER_ORIGIN).origin !== new URL(env.FLEET_HOSTED_DEVICE_ORIGIN).origin ? 'PASS' : 'FAIL', 'Hosted owner and device origins are separate HTTPS origins');
     group('Hosted voice credentials and internal signaling present; configure LiveKit and local Whisper', ['LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'LIVEKIT_INTERNAL_URL']);
-    add(secureOrigin(env.LIVEKIT_URL, 'wss:') && env.FLEET_LOCAL_STT === '1' ? 'PASS' : 'FAIL', 'Hosted WSS signaling and local transcription enabled');
+    add(reachableOrigin(env.LIVEKIT_URL, 'wss:') && (secureOrigin(env.LIVEKIT_INTERNAL_URL, 'ws:') || secureOrigin(env.LIVEKIT_INTERNAL_URL, 'wss:')) && env.FLEET_LOCAL_STT === '1' ? 'PASS' : 'FAIL', 'Hosted WSS signaling and local transcription enabled');
     add('MANUAL', 'Verify the local Whisper model and hosted voice-agent health using docs/HOSTED.md');
     add('MANUAL', 'Check each paired provider login, explicit grant and local workspace on its agent computer');
   } else throw Error('Invalid mode');
