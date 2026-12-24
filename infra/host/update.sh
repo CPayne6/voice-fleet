@@ -37,10 +37,14 @@ if [[ ! -d $target ]]; then
   chmod 755 "$stage"
   mv -T "$stage" "$target"
 fi
+speech=$(node -p "require('node:util').parseEnv(require('node:fs').readFileSync('.env','utf8')).FLEET_KOKORO_ENABLED || '0'")
+services=(control whisper)
+options=()
+if [[ $speech == 1 ]]; then services+=(kokoro); options+=(--no-build); fi
 activate() {
   local ref=$1 link=$2
   docker tag "$ref" "voice-fleet-release:${ref#sha256:}" || return 1
-  "${compose[@]}" --release-image-id "$ref" up -d --force-recreate --no-deps --pull never --wait --wait-timeout 150 control whisper || return 1
+  "${compose[@]}" --release-image-id "$ref" up -d --force-recreate --no-deps --pull never --wait --wait-timeout 150 "${options[@]}" "${services[@]}" || return 1
   curl -fsS http://127.0.0.1:3210/health >/dev/null || return 1
   "${compose[@]}" exec -T control node - < infra/host/voice-ready.cjs || return 1
   ln -s "$link" ".next-runner-$$" || return 1

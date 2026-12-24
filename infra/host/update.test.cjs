@@ -40,7 +40,8 @@ compose)
   *" ps "*) echo control ;;
   *" exec -T control node "*) if [[ "$FAIL" == voice && "$(tail -n 1 revisions.log)" == "$NEW" ]]; then exit 1; fi ;;
   *" exec "*) echo "$BUSY" ;;
-  *" up "*) [[ $FLEET_IMAGE == voice-fleet-release && "$*" == *" --no-deps "* && "$*" == *" control whisper" ]]
+  *" up "*) [[ $FLEET_IMAGE == voice-fleet-release && "$*" == *" --no-deps "* ]]
+    if [[ "$SPEECH" == yes ]]; then [[ "$*" == *" -f compose.kokoro.yaml "* && "$*" == *" --no-build "* && "$*" == *" control whisper kokoro" ]]; else [[ "$*" == *" control whisper" ]]; fi
     echo "$FLEET_TAG" >> revisions.log
     if [[ "$FAIL" == yes && "$FLEET_TAG" == "$NEW" ]]; then exit 1; fi ;;
   *) exit 2 ;;
@@ -48,8 +49,9 @@ compose)
 *) exit 2 ;;
 esac`);
     const OLD='a'.repeat(64),NEW='b'.repeat(64);
-    const run=(BUSY,FAIL)=>{
-      fs.writeFileSync(path.join(root,'fixture-state'), `OLD=${OLD}\nNEW=${NEW}\nBUSY=${BUSY}\nFAIL=${FAIL}\n`);
+    const run=(BUSY,FAIL,SPEECH='no')=>{
+      fs.writeFileSync(path.join(root,'.env'), 'FLEET_IMAGE=ghcr.io/owner/fleet\nFLEET_TAG=main\n'+(SPEECH === 'yes' ? 'FLEET_KOKORO_ENABLED=1\nFLEET_KOKORO_MODEL_DIR=/fixture\n' : ''));
+      fs.writeFileSync(path.join(root,'fixture-state'), `OLD=${OLD}\nNEW=${NEW}\nBUSY=${BUSY}\nFAIL=${FAIL}\nSPEECH=${SPEECH}\n`);
       return spawnSync('bash',['infra/host/update.sh'],{
         cwd:root,encoding:'utf8',env:{
           PATH:bin+':'+process.env.PATH,
@@ -66,9 +68,11 @@ esac`);
     assert.equal(link(),'runner');
     assert.equal(run('0','voice').status,1);
     assert.equal(link(),'runner');
-    const success=run('0','no');
+    assert.equal(run('0','yes','yes').status,1);
+    assert.equal(link(),'runner');
+    const success=run('0','no','yes');
     assert.equal(success.status,0,success.stderr);
     assert.equal(link(),'runner-'+NEW);
-    assert.deepEqual(fs.readFileSync(path.join(root,'revisions.log'),'utf8').trim().split('\n'),[NEW,OLD,NEW,OLD,NEW]);
+    assert.deepEqual(fs.readFileSync(path.join(root,'revisions.log'),'utf8').trim().split('\n'),[NEW,OLD,NEW,OLD,NEW,OLD,NEW]);
   } finally {fs.rmSync(root,{recursive:true,force:true});}
 });

@@ -3,6 +3,7 @@ services:
     environment:
       FLEET_LOCAL_SPEECH: "1"
   kokoro:
+    image: voice-fleet-kokoro:local
     build: ./infra/kokoro
     network_mode: service:control
     volumes:

@@ -18,13 +18,17 @@ The official [Kokoro library](https://github.com/hexgrad/kokoro) and model decla
 
 ## Self-hosted Compose
 
-Prepare the models separately, then add the absolute `FLEET_KOKORO_MODEL_DIR` path to the private `.env`. From the extracted release, include the optional overlay with the same base files used by the installer:
+Prepare the models separately. In the protected release-directory `.env`, set `FLEET_KOKORO_ENABLED=1` and `FLEET_KOKORO_MODEL_DIR=/absolute/path/kokoro-model`. The default is off. Build the local engine image explicitly once from the extracted bundle:
 
 ```sh
-docker compose --env-file .env -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml -f compose.kokoro.yaml up -d --build
+docker build -t voice-fleet-kokoro:local infra/kokoro
+node infra/host/preflight.cjs
+bash infra/host/install.sh
 ```
 
-The engine shares the control container network namespace, binds loopback there, mounts models read-only and has no published port. The overlay sets `FLEET_LOCAL_SPEECH=1`; use it only with a Control build that supports that setting. Reapply the same overlay after an update or any operation that recreates Control; the standard installer and updater do not enable it automatically. Omit the overlay to keep native phone speech as the default.
+Preflight checks the model hashes, overlay, image and Compose configuration without printing settings. The installer, updater and rollback all select the same overlay from this file; they recreate and health-gate the engine along with Control. They do not download models or build the Kokoro image automatically. Keep the model files accessible to the unprivileged container, and rebuild the local image explicitly when upgrading the engine recipe. A missing image or model blocks an opted-in rollout. The existing stack remains unchanged when the setting is absent or zero. To disable speech, set it to zero and apply the normal installation procedure; remove the old service explicitly if it remains as a Compose orphan.
+
+The engine shares Control's network namespace, mounts models read-only and has no published port. Protect the model directory and the private `.env`; this is a local trust boundary.
 
 ## Hosted systemd
 
@@ -64,10 +68,10 @@ The fixture starts a temporary WSL Kokoro process with a 120-second upper lifeti
 
 ## First launch and checks
 
-Server speech is off by default. For a self-hosted Linux Compose installation, first run `bash infra/kokoro/prepare.sh /absolute/new/kokoro-model`, set `FLEET_KOKORO_MODEL_DIR` in the private `.env`, then start the existing stack with `compose.kokoro.yaml` as the last overlay as shown above. The overlay enables `FLEET_LOCAL_SPEECH=1` for Control and defaults to four CPU threads; no port is published. From that same Compose invocation, check the engine from the Control namespace:
+Server speech is off by default. For a self-hosted Linux Compose installation, first run `bash infra/kokoro/prepare.sh /absolute/new/kokoro-model`, set `FLEET_KOKORO_ENABLED=1` and `FLEET_KOKORO_MODEL_DIR` in the private `.env`, build the image and run the installer as shown above. The overlay enables `FLEET_LOCAL_SPEECH=1` for Control and defaults to four CPU threads; no port is published. From that same Compose invocation, check the engine from the Control namespace:
 
 ```sh
-docker compose --env-file .env -f compose.yaml -f compose.voice.yaml -f compose.runner.yaml -f compose.kokoro.yaml exec -T control node -e "fetch('http://127.0.0.1:8880/health').then(async r=>{if(!r.ok || !(await r.json()).ready)process.exitCode=1}).catch(()=>process.exitCode=1)"
+node infra/host/compose.cjs exec -T control node -e "fetch('http://127.0.0.1:8880/health').then(async r=>{if(!r.ok || !(await r.json()).ready)process.exitCode=1}).catch(()=>process.exitCode=1)"
 ```
 
 For hosted Linux, use the separate systemd instructions above and enable `FLEET_LOCAL_SPEECH=1` only after the loopback health check passes. To use the separate development USB fixture with optional local speech, first ensure its Windows process can reach the engine at `127.0.0.1:8880`, check `/health` locally, then set `FLEET_LOCAL_SPEECH=1` before starting the bridge. Follow the source checkout's [USB fixture instructions](../../infra/usb-voice-check/README.md) for its disposable secret, Whisper, and explicit manual turn; this fixture is not a production phone connection. WSL loopback forwarding varies by installation, so verify the endpoint rather than assuming it is reachable. Disable the flag to use phone-local offline speech.

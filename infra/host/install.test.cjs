@@ -51,7 +51,11 @@ require('node:child_process').spawnSync = (exe, args, options) => {
   const env = parseEnv(fs.readFileSync(args[2], 'utf8'));
   assert.equal(env.COMPOSE_PROFILES, process.env.EXPECTED_PROFILE);
   assert.equal(env.TUNNEL_TOKEN, process.env.EXPECTED_TOKEN);
-  fs.appendFileSync('docker.log', args[9] + '\\n');
+  const opted = env.FLEET_KOKORO_ENABLED === '1';
+  if (opted) assert.deepEqual(args.slice(9, 11), ['-f', 'compose.kokoro.yaml']);
+  const command = args[opted ? 11 : 9];
+  if (opted && command === 'up') assert.ok(args.includes('--no-build'));
+  fs.appendFileSync('docker.log', command + '\\n');
   return { status: 0 };
 };
 `);
@@ -88,6 +92,9 @@ require('node:child_process').spawnSync = (exe, args, options) => {
     .replace(/^TUNNEL_TOKEN=$/m, 'TUNNEL_TOKEN=fixture-token'));
   run('tunnel', 'fixture-token');
   assert.equal(fs.readFileSync(path.join(root, 'docker.log'), 'utf8'), 'up\nexec\nup\nexec\n');
+  fs.appendFileSync(settingsFile, 'FLEET_KOKORO_ENABLED=1\nFLEET_KOKORO_MODEL_DIR=/fixture\n');
+  run('tunnel', 'fixture-token');
+  assert.equal(fs.readFileSync(path.join(root, 'docker.log'), 'utf8'), 'up\nexec\nup\nexec\nup\nexec\n');
 });
 
 test('Compose renders the validated private settings despite inherited overrides', {
@@ -118,4 +125,18 @@ test('Compose renders the validated private settings despite inherited overrides
   assert.equal(services.control.ports[0].host_ip, '127.0.0.1');
   assert.ok(services.livekit.ports.length === 3 && services.livekit.ports.every(p => p.host_ip === '192.0.2.15'));
   assert.equal(services.whisper.volumes[0].source, '/opt/fixture-models');
+});
+
+
+test('Compose overlay selection comes only from the private settings file', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-overlay-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, '.env'), 'FLEET_KOKORO_ENABLED=1\nFLEET_KOKORO_MODEL_DIR=/model\n');
+  const enabled = composeInvocation(root, ['config', '--quiet'], { FLEET_KOKORO_ENABLED: '0' });
+  assert.ok(enabled.args.includes('compose.kokoro.yaml'));
+  assert.equal(enabled.options.env.FLEET_KOKORO_ENABLED, undefined);
+  fs.writeFileSync(path.join(root, '.env'), 'FLEET_KOKORO_ENABLED=0\n');
+  assert.ok(!composeInvocation(root, ['config']).args.includes('compose.kokoro.yaml'));
+  fs.writeFileSync(path.join(root, '.env'), 'FLEET_KOKORO_ENABLED=invalid\n');
+  assert.throws(() => composeInvocation(root, ['config']), /must be 0 or 1/);
 });
