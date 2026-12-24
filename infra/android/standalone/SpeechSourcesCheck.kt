@@ -32,6 +32,8 @@ fun main() {
     check(SpeechChoice.choose({true},{byteArrayOf(1)},{fallback++;wav})===wav && fallback==1)
     val voices=listOf(SpeechVoiceCandidate("low",true,false,true,100,10,"low"),SpeechVoiceCandidate("best",true,false,true,400,50,"best"),SpeechVoiceCandidate("fast",true,false,true,400,20,"fast"),SpeechVoiceCandidate("download",true,false,false,500,1,"download"),SpeechVoiceCandidate("network",true,true,true,500,1,"network"))
     check(SpeechVoiceRank.select(voices)==listOf("fast","best","low"))
+    val startup=StartupSpeech();startup.finish(false);startup.finish(true);check(startup.result()==false)
+    val started=StartupSpeech();started.finish(true);started.finish(false);check(started.result()==true)
     val queue=SpeechQueue<String>(3)
     check(queue.offer("blocked",true));check(queue.offer("finished",true));check(queue.offer("reply",false))
     check(!queue.offer("overflow",true));check(queue.next()=="reply");check(queue.next()=="blocked");check(queue.next()=="finished");check(queue.next()==null)

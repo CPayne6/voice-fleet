@@ -256,6 +256,7 @@ class FleetCall : Service() {
     private var ready = false
     private var offlineReady = false
     private var spoken: AndroidFleetSpeech? = null
+    @Volatile private var startupSpeech: StartupSpeech? = null
     private var media: MediaSession? = null
     private var tones: ToneGenerator? = null
     @Volatile private var listening = false
@@ -284,6 +285,7 @@ class FleetCall : Service() {
     }
 
     private fun stopSpeech() {
+        startupSpeech?.finish(false)
         cancelHeadsetSend()
         tones?.stopTone()
         spoken?.stop()
@@ -430,6 +432,7 @@ class FleetCall : Service() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
                 if (offlineReady && speech?.setAudioAttributes(attributes) != TextToSpeech.SUCCESS) offlineReady=false
                 spoken=AndroidFleetSpeech(this@FleetCall,speech,{offlineReady},{hasBluetoothRoute()}) {
+                    startupSpeech?.finish(false)
                     scope.launch {
                         Toast.makeText(this@FleetCall,"Speech unavailable or Bluetooth disconnected. Voice call ended.",Toast.LENGTH_LONG).show()
                         stopSelf()
@@ -526,6 +529,9 @@ class FleetCall : Service() {
         sendSequence = 0L
         val disconnected = CompletableDeferred<Unit>()
         val agentReady = CompletableDeferred<Unit>()
+        val greeting=StartupSpeech();startupSpeech=greeting
+        var starting=true
+        val earlyReplies=SpeechQueue<Pair<String,Boolean>>(32)
         val requireBluetooth = intent?.getBooleanExtra("bluetooth",true) != false
         val listener = launch(start = CoroutineStart.UNDISPATCHED) {
             session.events.collect { event ->
@@ -536,8 +542,9 @@ class FleetCall : Service() {
                     cancelHeadsetSend()
                     disconnected.complete(Unit)
                 }
-                if (event is RoomEvent.ParticipantDisconnected && event.participant.identity?.value == "voice-agent")
-                    disconnected.complete(Unit)
+                if (event is RoomEvent.ParticipantDisconnected && event.participant.identity?.value == "voice-agent") {
+                    listening=false;acceptingTurns=false;stopSpeech();disconnected.complete(Unit)
+                }
                 if (event is RoomEvent.DataReceived && event.participant?.identity?.value == "voice-agent") {
                     val json = runCatching { JSONObject(String(event.data, Charsets.UTF_8)) }.getOrNull()
                     if (json?.optString("type") == "ready") agentReady.complete(Unit)
@@ -550,6 +557,11 @@ class FleetCall : Service() {
                         val text = json.optString("text").take(500)
                         if (!requireBluetooth || hasBluetoothRoute()) {
                             if (proactive && !proactiveEvents.accept(owner, eventId)) return@collect
+                            if(starting) {
+                                if(!earlyReplies.offer(text to proactive,proactive)) { greeting.finish(false);stopSelf() }
+                                ReplyHistory.add(applicationContext,owner,text)
+                                return@collect
+                            }
                             if (proactive && (spoken?.isSpeaking() != true && speech?.isSpeaking != true)) cue(ToneGenerator.TONE_PROP_ACK, 160)
                             spoken?.speak(origin,text,proactive) { room===session && listening && OwnerSession.cookieMatches(origin) && OwnerSession.guard.valid(owner) }
                         }
@@ -594,9 +606,22 @@ class FleetCall : Service() {
                 }
                 if (confirmed != true || !agentPresent()) throw AgentUnavailable()
             } else throw AgentUnavailable()
-            val speechStarted=CompletableDeferred<Unit>()
-            spoken?.speak(origin,if (reconnect) "Voice Fleet reconnected." else "Voice Fleet connected.",onComplete={speechStarted.complete(Unit)}) { room===session && listening && OwnerSession.cookieMatches(origin) && OwnerSession.guard.valid(owner) }
-            if(withTimeoutOrNull(25000) { speechStarted.await();true }!=true) throw MediaUnavailable()
+            if(greeting.result()==false || disconnected.isCompleted) throw MediaUnavailable()
+            spoken?.speak(origin,if (reconnect) "Voice Fleet reconnected." else "Voice Fleet connected.",onComplete={greeting.finish(true)}) { room===session && listening && OwnerSession.cookieMatches(origin) && OwnerSession.guard.valid(owner) }
+            starting=false
+            while(true) {
+                val held=earlyReplies.next() ?: break
+                spoken?.speak(origin,held.first,held.second) { room===session && listening && OwnerSession.cookieMatches(origin) && OwnerSession.guard.valid(owner) }
+            }
+            val began=withTimeoutOrNull(25000) {
+                while(greeting.result()==null) {
+                    if(disconnected.isCompleted || !OwnerSession.cookieMatches(origin) || !OwnerSession.guard.valid(owner) || !hasBluetoothRoute()) return@withTimeoutOrNull false
+                    delay(100)
+                }
+                greeting.result()==true
+            }
+            if(startupSpeech===greeting)startupSpeech=null
+            if(began!=true) throw MediaUnavailable()
             if (disconnected.isCompleted || !agentPresent()) throw AgentUnavailable()
             if (requireBluetooth && !hasBluetoothRoute()) throw HeadsetLost()
             if (withTimeoutOrNull(10000) { session.localParticipant.setMicrophoneEnabled(true) } != true) throw MediaUnavailable()
@@ -615,6 +640,7 @@ class FleetCall : Service() {
         } finally {
             listening = false
             acceptingTurns = false
+            if(startupSpeech===greeting)startupSpeech=null
             cancelHeadsetSend()
             headsetTaps.reset()
             tones?.stopTone()

@@ -60,6 +60,13 @@ object SpeechVoiceRank {
         .map { it.value }
 }
 
+// Startup completion is idempotent across cancellation and late callbacks.
+class StartupSpeech {
+    @Volatile private var outcome:Boolean?=null
+    @Synchronized fun finish(success:Boolean) { if(outcome==null)outcome=success }
+    fun result():Boolean?=outcome
+}
+
 // User replies are selected before queued notifications; both queues are bounded.
 class SpeechQueue<T>(private val limit:Int=32) {
     private val replies=ArrayDeque<T>()
