@@ -152,11 +152,9 @@ class CallPermission : Activity() {
             isChecked = true
         }
         box.addView(keys)
-        val bluetooth = CheckBox(this).apply {
-            text = "Require Bluetooth call audio and end on headset loss"
-            isChecked = true
-        }
-        box.addView(bluetooth)
+        box.addView(TextView(this).apply {
+            text = "Bluetooth call audio is required. The call ends if the headset disconnects."
+        })
         val cues = CheckBox(this).apply {
             text = "Short sounds for taps, starts and incoming updates"
             isChecked = true
@@ -173,7 +171,6 @@ class CallPermission : Activity() {
             text = "Start voice while screen is locked"
             setOnClickListener {
                 intent.putExtra("headset", keys.isChecked)
-                intent.putExtra("bluetooth", bluetooth.isChecked)
                 intent.putExtra("cues", cues.isChecked)
                 val permissions = mutableListOf(RECORD_AUDIO)
                 if (Build.VERSION.SDK_INT >= 31) permissions.add(BLUETOOTH_CONNECT)
@@ -205,7 +202,6 @@ class CallPermission : Activity() {
             return
         }
         val call = Intent(this, FleetCall::class.java).putExtra("headset",intent.getBooleanExtra("headset",true))
-            .putExtra("bluetooth",intent.getBooleanExtra("bluetooth",true))
             .putExtra("cues",intent.getBooleanExtra("cues",true))
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(call) else startService(call)
         finish()
@@ -267,9 +263,8 @@ class FleetCall : Service() {
     private var tones: ToneGenerator? = null
     @Volatile private var listening = false
     @Volatile private var acceptingTurns = false
-    private var bluetoothOnly = true
     private fun cue(tone: Int, duration: Int): Boolean {
-        if (!listening || (bluetoothOnly && !hasBluetoothRoute())) return false
+        if (!listening || !hasBluetoothRoute()) return false
         return runCatching { tones?.startTone(tone, duration) == true }.getOrDefault(false)
     }
     private class SignInRequired : SecurityException()
@@ -305,7 +300,7 @@ class FleetCall : Service() {
         val gate=HeadsetCommandGate(
             active={room===session && listening},
             ownerValid={OwnerSession.cookieMatches(owner.origin) && OwnerSession.guard.valid(owner)},
-            routeValid={ !bluetoothOnly || hasBluetoothRoute() },
+            routeValid={ hasBluetoothRoute() },
             agentPresent={session.remoteParticipants.values.any { it.identity?.value=="voice-agent" }}
         )
         if(!gate.allows())return
@@ -341,14 +336,14 @@ class FleetCall : Service() {
         val session = room ?: return
         val owner = pinnedOwner ?: return
         if (!OwnerSession.cookieMatches(owner.origin) || !OwnerSession.guard.valid(owner)) { stopSpeech(); return }
-        if (!listening || !acceptingTurns || sendingRoom === session || (bluetoothOnly && !hasBluetoothRoute())) return
+        if (!listening || !acceptingTurns || sendingRoom === session || !hasBluetoothRoute()) return
         if (session.remoteParticipants.values.none { it.identity?.value == "voice-agent" }) return
         sendingRoom = session
         val command = "commit:" + (++sendSequence)
         stopSpeech()
         scope.launch {
             try {
-                if (room !== session || !listening || (bluetoothOnly && !hasBluetoothRoute())) return@launch
+                if (room !== session || !listening || !hasBluetoothRoute()) return@launch
                 val sent = session.localParticipant.publishData(command.toByteArray(),
                     identities = listOf(Participant.Identity("voice-agent")))
                 if (sent.isSuccess && room === session) cue(ToneGenerator.TONE_PROP_BEEP, 70)
@@ -373,7 +368,7 @@ class FleetCall : Service() {
         val gate = HeadsetCommandGate(
             active = { room === session && listening && acceptingTurns },
             ownerValid = { OwnerSession.cookieMatches(owner.origin) && OwnerSession.guard.valid(owner) },
-            routeValid = { !bluetoothOnly || hasBluetoothRoute() },
+            routeValid = { hasBluetoothRoute() },
             agentPresent = { session.remoteParticipants.values.any { it.identity?.value == "voice-agent" } }
         )
         if (!gate.allows()) return
@@ -441,7 +436,6 @@ class FleetCall : Service() {
             "interrupt", "tap" -> { userInterrupt.interrupt(); if (speech == null) stopSelf(); return START_NOT_STICKY }
         }
         if (room != null || speech != null) return START_NOT_STICKY
-        bluetoothOnly = intent?.getBooleanExtra("bluetooth",true) != false
         if (intent?.getBooleanExtra("cues",true) != false)
             tones = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 25) }.getOrNull()
         startForeground(42, notification("Connecting..."))
@@ -559,7 +553,6 @@ class FleetCall : Service() {
         val greeting=StartupSpeech();startupSpeech=greeting
         var starting=true
         val earlyReplies=SpeechQueue<Pair<String,Boolean>>(32)
-        val requireBluetooth = intent?.getBooleanExtra("bluetooth",true) != false
         val listener = launch(start = CoroutineStart.UNDISPATCHED) {
             session.events.collect { event ->
                 if (event is RoomEvent.Disconnected || event is RoomEvent.Reconnecting) {
@@ -582,7 +575,7 @@ class FleetCall : Service() {
                         val proactive = json.optBoolean("proactive")
                         val eventId = if (!json.has("eventId")) null else json.opt("eventId") as? String ?: "invalid"
                         val text = json.optString("text").take(500)
-                        if (!requireBluetooth || hasBluetoothRoute()) {
+                        if (hasBluetoothRoute()) {
                             if (proactive && !proactiveEvents.accept(owner, eventId)) return@collect
                             if(starting) {
                                 if(!earlyReplies.offer(text to proactive,proactive)) { greeting.finish(false);stopSelf() }
@@ -612,13 +605,11 @@ class FleetCall : Service() {
                 !disconnected.isCompleted
             }
             if (joined != true || !agentPresent()) throw AgentUnavailable()
-            if (requireBluetooth) {
-                val routed = withTimeoutOrNull(8000) {
-                    while (!hasBluetoothRoute()) delay(100)
-                    true
-                }
-                if (routed != true) throw HeadsetLost()
+            val routed = withTimeoutOrNull(8000) {
+                while (!hasBluetoothRoute()) delay(100)
+                true
             }
+            if (routed != true) throw HeadsetLost()
             if (disconnected.isCompleted || !agentPresent() || System.currentTimeMillis() >= expiresAt) throw AgentUnavailable()
             if (media == null && intent?.getBooleanExtra("headset",true) == true) activateHeadset()
             listening = true
@@ -650,14 +641,14 @@ class FleetCall : Service() {
             if(startupSpeech===greeting)startupSpeech=null
             if(began!=true) throw MediaUnavailable()
             if (disconnected.isCompleted || !agentPresent()) throw AgentUnavailable()
-            if (requireBluetooth && !hasBluetoothRoute()) throw HeadsetLost()
+            if (!hasBluetoothRoute()) throw HeadsetLost()
             if (withTimeoutOrNull(10000) { session.localParticipant.setMicrophoneEnabled(true) } != true) throw MediaUnavailable()
             if (disconnected.isCompleted || !agentPresent()) throw AgentUnavailable()
-            if (requireBluetooth && !hasBluetoothRoute()) throw HeadsetLost()
+            if (!hasBluetoothRoute()) throw HeadsetLost()
             acceptingTurns=true
             startForeground(42, notification("Speak, then tap Send"))
             while (!disconnected.isCompleted && agentPresent() && System.currentTimeMillis() < expiresAt) {
-                if (requireBluetooth && !hasBluetoothRoute()) throw HeadsetLost()
+                if (!hasBluetoothRoute()) throw HeadsetLost()
                 if (!OwnerSession.cookieMatches(origin)) {
                     stopSpeech()
                     if (OwnerSession.verify(applicationContext, origin) != owner) throw SignInRequired()
