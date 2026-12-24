@@ -92,11 +92,12 @@ run('javac',['--release','11','-d','rclasses',...sources]);
 run('jar',['cf','resources.jar','-C','rclasses','.']);
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',[platform,...jars].join(delimiter),'-jvm-target','17','-d','phone.jar',
-  join(src,'MainActivity.kt'),join(src,'OwnerGuard.kt'),join(src,'HeadsetRouting.kt'),join(src,'AndroidHeadsetRouting.kt'),join(src,'HeadsetCheck.kt'),join(src,'MicCheck.kt'),join(src,'AndroidMicInput.kt'),join(src,'../FleetCall.kt'),...(usbVoice?['UsbVoiceCapture.kt','UsbVoicePlayback.kt','UsbVoiceActivity.kt'].map(name=>join(src,'../usb-voice',name)):[])]);
+  join(src,'MainActivity.kt'),join(src,'OwnerGuard.kt'),join(src,'HeadsetRouting.kt'),join(src,'AndroidHeadsetRouting.kt'),join(src,'HeadsetCheck.kt'),join(src,'BluetoothSpeechPlayback.kt'),join(src,'SpeechSources.kt'),join(src,'AndroidFleetSpeech.kt'),join(src,'OfflineEnglishVoice.kt'),join(src,'MicCheck.kt'),join(src,'AndroidMicInput.kt'),join(src,'../FleetCall.kt'),...(usbVoice?['UsbVoiceCapture.kt','UsbVoiceActivity.kt'].map(name=>join(src,'../usb-voice',name)):[])]);
 const testClasspath=[join(work,'phone.jar'),...jars.filter(file=>file.includes('kotlin-stdlib'))];
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',testClasspath.join(delimiter),'-jvm-target','17','-d','headset-test.jar',
-  join(src,'HeadsetTapCheck.kt'),join(src,'HeadsetRoutingCheck.kt'),join(src,'MicCheckTest.kt'),join(src,'OwnerGuardCheck.kt'),...(usbVoice?[join(src,'../usb-voice/UsbVoiceCaptureCheck.kt')]:[])]);
+  join(src,'SpeechSourcesCheck.kt'),join(src,'HeadsetTapCheck.kt'),join(src,'HeadsetRoutingCheck.kt'),join(src,'MicCheckTest.kt'),join(src,'OwnerGuardCheck.kt'),...(usbVoice?[join(src,'../usb-voice/UsbVoiceCaptureCheck.kt')]:[])]);
+run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.SpeechSourcesCheckKt']);
 run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.HeadsetTapCheckKt']);
 run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.HeadsetRoutingCheckKt']);
 run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.MicCheckTestKt']);
