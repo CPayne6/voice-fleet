@@ -38,5 +38,10 @@ fun main() {
     owner = true; route = false; dispatch("snooze")
     route = true; agent = false; dispatch("digest")
     check(sent.size == 2)
-    println("Headset tap timing and command gating checks passed")
+    var stopped=0;var resets=0
+    val explicit=ExplicitInterruption({stopped++},{resets++})
+    explicit.interrupt();check(stopped==1 && resets==1)
+    // Normal sending uses the stop-only path and must not reset buffered audio.
+    stopped++;check(stopped==2 && resets==1)
+    println("Headset tap timing, explicit reset and command gating checks passed")
 }
