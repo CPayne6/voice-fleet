@@ -31,7 +31,7 @@ kotlin {
     jvmToolchain(17)
     sourceSets.main {
         kotlin.srcDir '../../'
-        kotlin.include 'FleetCall.kt', 'standalone/MainActivity.kt', 'standalone/OwnerGuard.kt', 'standalone/HeadsetCheck.kt', 'standalone/HeadsetRouting.kt', 'standalone/AndroidHeadsetRouting.kt', 'standalone/MicCheck.kt', 'standalone/AndroidMicInput.kt', 'com/voicefleet/app/usb/**'
+        kotlin.include 'FleetCall.kt', 'standalone/MainActivity.kt', 'standalone/OwnerGuard.kt', 'standalone/HeadsetCheck.kt', 'standalone/BluetoothSpeechPlayback.kt', 'standalone/SpeechSources.kt', 'standalone/AndroidFleetSpeech.kt', 'standalone/OfflineEnglishVoice.kt', 'standalone/HeadsetRouting.kt', 'standalone/AndroidHeadsetRouting.kt', 'standalone/MicCheck.kt', 'standalone/AndroidMicInput.kt', 'com/voicefleet/app/usb/**'
     }
 }
 

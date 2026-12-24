@@ -9,14 +9,17 @@ import android.media.AudioRouting
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
+import android.os.Build
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
 // Synthesized speech stays silent until the actual playback route is Bluetooth.
-object UsbVoicePlayback {
-    fun play(context: Context, file: File, active: () -> Boolean) {
+class BluetoothSpeechPlayback(private val context: Context) {
+    @Volatile private var current: AudioTrack? = null
+    fun cancel() { current?.let { runCatching { it.setVolume(0f); it.pause(); it.flush() } } }
+    fun play(file: File, active: () -> Boolean) {
         val bytes=file.readBytes(); check(bytes.size in 44..2_000_000)
         val data=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         fun tag(i:Int)=String(bytes,i,4,Charsets.US_ASCII)
@@ -33,11 +36,20 @@ object UsbVoicePlayback {
         val buffer=maxOf(AudioTrack.getMinBufferSize(rate,channel,AudioFormat.ENCODING_PCM_16BIT),rate*channels)
         val audio=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val player=AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(channel).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(buffer).build()
+        current=player
         val lost=AtomicBoolean(false);val audible=AtomicBoolean(false);var selected:Int?=null
-        fun bluetooth(device:AudioDeviceInfo?)=device!=null && HeadsetCheckRule.bluetooth(device.type)
+        fun bluetooth(device:AudioDeviceInfo?)=device!=null && device.type in listOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,AudioDeviceInfo.TYPE_BLUETOOTH_SCO,AudioDeviceInfo.TYPE_BLE_HEADSET)
+        // API 36 exposes every routed output; fail closed if any is not Bluetooth.
+        fun allBluetooth():Boolean {
+            if(Build.VERSION.SDK_INT<36)return bluetooth(player.routedDevice)
+            return runCatching {
+                val routes=AudioTrack::class.java.getMethod("getRoutedDevices").invoke(player) as List<*>
+                routes.isNotEmpty() && routes.all { it is AudioDeviceInfo && bluetooth(it) }
+            }.getOrDefault(false)
+        }
         val listener=AudioRouting.OnRoutingChangedListener {
             val route=player.routedDevice
-            if(audible.get() && (!bluetooth(route) || route?.id!=selected)) { lost.set(true);runCatching { player.setVolume(0f);player.pause();player.flush() } }
+            if(audible.get() && (!bluetooth(route) || route?.id!=selected || !allBluetooth())) { lost.set(true);runCatching { player.setVolume(0f);player.pause();player.flush() } }
         }
         try {
             check(player.state==AudioTrack.STATE_INITIALIZED)
@@ -47,7 +59,7 @@ object UsbVoicePlayback {
             for (attempt in 0 until 80) {
                 check(active() && audio.mode==AudioManager.MODE_IN_COMMUNICATION)
                 val route=player.routedDevice
-                stable=if(bluetooth(route) && route?.id==prior) stable+1 else if(bluetooth(route)) 1 else 0
+                stable=if(allBluetooth() && bluetooth(route) && route?.id==prior) stable+1 else if(allBluetooth() && bluetooth(route)) 1 else 0
                 prior=route?.id
                 if(stable>=3) { selected=route!!.id;break }
                 if(attempt==12 && !bluetooth(route)) {
@@ -57,19 +69,19 @@ object UsbVoicePlayback {
                 val n=player.write(silence,0,silence.size,AudioTrack.WRITE_BLOCKING);check(n>0);primed+=n
                 Thread.sleep(20)
             }
-            check(selected!=null && bluetooth(player.routedDevice) && player.routedDevice?.id==selected)
+            check(selected!=null && allBluetooth() && bluetooth(player.routedDevice) && player.routedDevice?.id==selected)
             audible.set(true);player.setVolume(1f)
             var written=0
             while(written<length) {
                 val route=player.routedDevice
-                check(active() && !lost.get() && bluetooth(route) && route?.id==selected)
+                check(active() && !lost.get() && allBluetooth() && bluetooth(route) && route?.id==selected)
                 val n=player.write(bytes,start+written,minOf(4096,length-written),AudioTrack.WRITE_BLOCKING);check(n>0);written+=n
             }
             val deadline=System.nanoTime()+90_000_000_000L
             val totalFrames=(primed+written)/(channels*2)
-            while(active() && !lost.get() && System.nanoTime()<deadline && player.playbackHeadPosition < totalFrames) Thread.sleep(30)
+            while(active() && !lost.get() && allBluetooth() && System.nanoTime()<deadline && player.playbackHeadPosition < totalFrames) Thread.sleep(30)
             check(player.playbackHeadPosition >= totalFrames)
-            check(active() && !lost.get())
-        } finally { audible.set(false);runCatching { player.setVolume(0f);player.stop();player.removeOnRoutingChangedListener(listener);player.release() };bytes.fill(0) }
+            check(active() && !lost.get() && allBluetooth())
+        } finally { audible.set(false);if(current===player)current=null;runCatching { player.setVolume(0f);player.stop();player.removeOnRoutingChangedListener(listener);player.release() };bytes.fill(0) }
     }
 }
