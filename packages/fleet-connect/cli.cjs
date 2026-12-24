@@ -10,7 +10,7 @@ const {store,load,mutate,acquire,defaultPath}=require('./state.cjs');
 const {execute}=require('./session.cjs');
 function browser(url){const cmd=process.platform==='win32'?['rundll32.exe',['url.dll,FileProtocolHandler',url]]:process.platform==='darwin'?['open',[url]]:['xdg-open',[url]];const child=spawn(cmd[0],cmd[1],{stdio:'ignore',detached:true,windowsHide:true});child.on('error',()=>{});child.unref();}
 async function post(base,route,body,proof,fetcher=fetch){
- if(!/^\/api\/devices\/[a-f0-9-]{36}\/bindings\/[a-f0-9-]{36}\/(?:poll-operations|result|events|authorize)$/i.test(route))throw Error('Invalid route');
+ if(!/^\/api\/devices\/[a-f0-9-]{36}\/bindings\/[a-f0-9-]{36}\/(?:poll-operations|result|events|delayed-events|authorize)$/i.test(route))throw Error('Invalid route');
  const r=await fetcher(new URL(route,origin(base)),{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+proof},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(12000)});
  if(!r.ok){const error=Error(r.status===401||r.status===403?'Device authorization denied':'Device service unavailable');error.status=r.status;throw error;}
  const text=await r.text();if(Buffer.byteLength(text)>16384)throw Error('Invalid response');return JSON.parse(text);
@@ -30,11 +30,19 @@ function retire(file,state){
 }
 function markInterrupted(file){mutate(file,state=>{if(state.revoked||!Array.isArray(state.bindings))throw Error('Device unavailable');for(const binding of state.bindings){for(const request of Object.values(binding.requests||{})){if(request.status==='running'){request.status='unknown';binding.interrupted=true;delete binding.lastAnswer;delete binding.lastEditStatus;}}}});}
 function eventFresh(event,now=Date.now()){const when=Date.parse(event?.occurredAt);return Number.isFinite(when)&&when<=now+30000&&when>=now-270000;}
+const delayedRetry=new Map();
+function delayedEligible(event,now=Date.now()){const when=Date.parse(event?.occurredAt);return ['completed','failed'].includes(event?.kind)&&Number.isFinite(when)&&when<=now+30000&&when>=now-24*60*60*1000;}
 function removeEvent(file,id,eventId){mutate(file,state=>{if(state.revoked)throw Error('Locally revoked');const binding=state.bindings.find(x=>x.id===id);if(!binding)throw Error('Binding removed');binding.outbox=(binding.outbox||[]).filter(x=>x.id!==eventId);});}
 async function runOnce(file,memberId,send=post,executeFn=execute){
  const current=load(file);if(current.revoked)throw Error('Locally revoked');const active=current.bindings.find(x=>x.id===memberId);if(!active)return;
  const base='/api/devices/'+current.id+'/bindings/'+active.id;
- for(const event of active.outbox||[]){if(!eventFresh(event)){removeEvent(file,active.id,event.id);continue;}try{const payload={sessionId:active.sessionId,generation:active.generation,...event};try{await send(current.origin,base+'/events',payload,current.proof);}catch(error){if(error.status!==400||!['edit_checked_js','edit_checked','edit_unavailable'].includes(event.result))throw error;const {result,...legacy}=payload;await send(current.origin,base+'/events',legacy,current.proof);}removeEvent(file,active.id,event.id);}catch(error){if([400,401,403,404,409,410,422].includes(error.status)){removeEvent(file,active.id,event.id);continue;}throw error;}}
+ for(const event of active.outbox||[]){
+  const fresh=eventFresh(event),delayed=!fresh&&delayedEligible(event);if(!fresh&&!delayed){removeEvent(file,active.id,event.id);continue;}
+  const retryKey=current.id+':'+active.id;if(delayed&&(delayedRetry.get(retryKey)||0)>Date.now())continue;
+  const payload={sessionId:active.sessionId,generation:active.generation,...event};
+  if(delayed){try{await send(current.origin,base+'/delayed-events',payload,current.proof);delayedRetry.delete(retryKey);removeEvent(file,active.id,event.id);}catch(error){if([400,401,403,409,410,422].includes(error.status)){removeEvent(file,active.id,event.id);}else delayedRetry.set(retryKey,Date.now()+60000);}continue;}
+  try{try{await send(current.origin,base+'/events',payload,current.proof);}catch(error){if(error.status!==400||!['edit_checked_js','edit_checked','edit_unavailable'].includes(event.result))throw error;const {result,...legacy}=payload;await send(current.origin,base+'/events',legacy,current.proof);}removeEvent(file,active.id,event.id);}catch(error){if([400,401,403,404,409,410,422].includes(error.status)){removeEvent(file,active.id,event.id);continue;}throw error;}
+ }
  let item;try{item=(await send(current.origin,base+'/poll-operations',{sessionId:active.sessionId,generation:active.generation},current.proof)).request;}catch(error){if(error.status===401||error.status===403){denyBinding(file,active.id);return;}throw error;}
  if(!item)return;
  if(typeof item.id!=='string'||item.id.length>64||item.sessionId!==active.sessionId||item.generation!==active.generation)throw Error('Stale binding');
@@ -76,4 +84,4 @@ async function main(args){
  const release=acquire(file+'.lock');try{markInterrupted(file);while(true){const root=load(file);if(root.revoked)throw Error('Locally revoked');for(const member of root.bindings){try{await runOnce(file,member.id);}catch(error){if(error instanceof TypeError||error.name==='TimeoutError'||error.status===429||error.status>=500)continue;throw error;}}await sleep(2000);}}finally{release();}
 }
 if(require.main===module)main(process.argv.slice(2)).catch(error=>{console.error(error.message);process.exitCode=1});
-module.exports={main,post,denyBinding,sameConnection,retire,markInterrupted,eventFresh,runOnce};
+module.exports={main,post,denyBinding,sameConnection,retire,markInterrupted,eventFresh,delayedEligible,runOnce};
