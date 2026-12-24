@@ -1,6 +1,7 @@
 import { Room, RoomEvent, AudioStream, RemoteAudioTrack, type RemoteParticipant } from '@livekit/rtc-node';
 import { WakeGate } from '@fleet/core';
 import { ManualTurn, transcribe } from './audio';
+import { ManualCommand } from './manual-command';
 import { handleTranscript, localControl, type ControlTransport } from './commands';
 
 export async function dataUpdate(payload: Uint8Array, identity: string | undefined, authorized: (identity: string) => boolean, control: ControlTransport): Promise<{ identity: string; text: string } | null> {
@@ -151,6 +152,7 @@ export async function joinVoice(url: string, token: string, control: ControlTran
         if (turn === previous?.turn) previous.reset();
         else previous?.turn.close();
         const gate = new WakeGate();
+        const repair = new ManualCommand();
         let pending = 0;
         let queue = Promise.resolve();
         const reset = () => { turn.reset(); gate.reset(); };
@@ -158,7 +160,12 @@ export async function joinVoice(url: string, token: string, control: ControlTran
         const submit = (sequence?: number) => {
           if (!baseCurrent() || track.muted) return;
           const segment = turn.commit(sequence);
-          if (!segment) return;
+          if (!segment) {
+            if(turn.lastResult==='empty') {gate.reset();void replyIfCurrent(identity,baseCurrent,authorized,async()=>{
+              await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text:repair.noInput().reply})),{reliable:true,destination_identities:[identity]});
+            }).catch(()=>{});}
+            return;
+          }
           if (!segment.length) {
             reset();
             const text = 'That turn exceeded one minute. Please repeat it in shorter parts, then tap Send.';
@@ -189,12 +196,15 @@ export async function joinVoice(url: string, token: string, control: ControlTran
               }
               trace('transcribed');
               if (!current()) return;
-              const command = gate.receive(text, process.env.FLEET_WAKE_PHRASE || 'Fleet');
-              if (command === null) return;
-              trace('wake phrase matched');
+              const resolved=repair.resolve(text,gate,process.env.FLEET_WAKE_PHRASE || 'Fleet');
+              if ('reply' in resolved) { await replyIfCurrent(identity,current,authorized,async()=>{
+                await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text:resolved.reply})),{reliable:true,destination_identities:[identity]});
+              });return; }
+              const command=resolved.command;
+              trace('command resolved');
               const delivery=deliveryControl(control);
               try {
-              const response = command === '' ? 'Listening.' : await handleTranscript(
+              const response = await handleTranscript(
                 new TextEncoder().encode(JSON.stringify({ type: 'transcript', text: command })), delivery.control,
                 async () => {
                   if (!current()) return;

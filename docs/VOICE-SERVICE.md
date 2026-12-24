@@ -24,7 +24,7 @@ The production API authenticates the owner at `POST /api/voice/token`, joins a p
 
 After [Android setup](NATIVE.md), start a call from Headset. Try “Fleet, queue a job to fix the failing tests”, “Fleet, check status”, and “Fleet, tell the agent to focus on login”. With multiple active jobs, use “Fleet, tell task 2 to check the mobile layout”. Use the numbers returned by voice status. “Fleet, digest mode”, “Fleet, what finished?”, “Fleet, live mode” and “Fleet, snooze updates” control spoken notifications. Use **Send** in Headset or the Android notification after each command. The notification has a separate **Stop speech** action. Android media button routing still needs hardware validation.
 
-Set `FLEET_LOCAL_STT=1` to subscribe to audio tracks from `phone-` participants. Audio is resampled to 16 kHz mono and buffered from the first loud sound for up to sixty seconds. A successful Send releases that buffer to the local whisper.cpp HTTP endpoint at `http://127.0.0.1:8080/inference`. Configure `FLEET_WAKE_PHRASE` (default `Fleet`). A wake phrase followed by a command, or a bare phrase followed within eight seconds by a command, is required. `tell the agent <message>` sends an instruction only if exactly one job is queued or running. Room membership must still be restricted: identity prefixes alone do not authenticate participants. Responses use targeted UTF-8 JSON `{"type":"response","text":"..."}` for phone-side speech synthesis. This path requires a separately running local whisper.cpp server; no audio is sent to a cloud transcription provider.
+Set `FLEET_LOCAL_STT=1` to subscribe to audio tracks from `phone-` participants. Audio is resampled to 16 kHz mono and buffered with up to one second of lead-in for a manual turn of up to sixty seconds. An explicit Send releases that buffer to the local whisper.cpp HTTP endpoint at `http://127.0.0.1:8080/inference`. After Send, read-only status, session discovery, digest and stop-speaking requests can omit the wake phrase. Changes still require the configured `FLEET_WAKE_PHRASE` (default `Fleet`), either in the same turn or as a bare phrase followed within eight seconds by the command. `tell the agent <message>` sends an instruction only if exactly one job is queued or running. Room membership must still be restricted: identity prefixes alone do not authenticate participants. Responses use targeted UTF-8 JSON `{"type":"response","text":"..."}` for phone-side speech synthesis. This path requires a separately running local whisper.cpp server; no audio is sent to a cloud transcription provider. Silence, unclear or ambiguous speech, and unsupported approval requests receive distinct repair prompts. Repeated failed attempts receive more specific guidance; no unclear request is dispatched. This follows the principles in [Google’s conversation error guidance](https://developers.google.com/assistant/conversation-design/errors) and [OpenAI’s voice prompting guidance](https://developers.openai.com/api/docs/guides/voice-prompting) without adding a model to this path.
 
 ## Compare local speech engines
 
@@ -50,4 +50,26 @@ Named-project requests accept “queue a job to fix the login form on project at
 
 In the native call, �check status� identifies up to five active task numbers and their configured project aliases (or the default project), and gives the total when more are active. Numbered status also identifies the project when available. These responses do not read task goals or logs aloud.
 
-Hosted voice **check status** lists the current owner�s paired session aliases and gives the phrase for checking one session; numbered global-job status is unavailable in hosted mode. Local connector completion events carry only fixed check outcomes. Proactive speech and digests use the alias and those fixed outcomes, never provider prose, source, paths or logs. A snooze defers routine updates; an explicit digest can still retrieve them. Previously supported explicitly requested, opt-in shared responses remain available for session status and replies.
+Hosted voice **check status** lists the current owner�s paired session aliases and gives the phrase for checking one session; numbered global-job status is unavailable in hosted mode. Local connector completion events carry only fixed check outcomes. Proactive speech and digests use the alias and those fixed outcomes, never provider prose, source, paths or logs. A snooze defers routine updates; an explicit digest can still retrieve them. Previously supported explicitly requested, opt-in shared responses remain available for session status and replies.
+
+## Optional private speech output
+
+By default Fleet does not synthesize speech on the server. To enable the
+optional path, set `FLEET_LOCAL_SPEECH=1` for control and run a separately
+managed, trusted speech engine on **127.0.0.1:8880 in the same network
+namespace**. Fleet uses only `POST /synthesize` at that fixed loopback address;
+there is no caller-configurable engine URL. Do not expose the engine as a
+public listener. Configure the engine to avoid writing or logging text and
+audio. The engine's deployment and model licensing remain the operator's
+responsibility.
+
+Authenticated owners may send same-origin JSON `{ "text": "..." }` to
+`POST /api/voice/speech`. Fleet accepts at most 500 Unicode code points,
+limits owners to 20 requests per minute and three concurrent requests per
+process, and enforces a 30-second deadline. It validates the complete result
+as mono PCM16 WAV at 24 kHz, capped at 1.5 MiB, before returning `audio/wav`
+with no-store headers. Disconnection aborts the upstream request; the engine
+may not be able to interrupt work already in progress. Unavailable, rejected,
+timed-out, or invalid synthesis returns a generic error so clients can use
+their local offline voice. Input text and output audio are not stored or logged
+by the Fleet proxy.

@@ -37,12 +37,23 @@ test('authenticated readiness checks dependencies and does not consume a turn',a
 
 test('explicit tap accepts only the two fixed command families with optional wake word',()=>{
  const {fixtureCommand}=require('./bridge.cjs');
- for(const input of ['check status','Status!','Fleet, check status.','FLEET: STATUS?'])assert.equal(fixtureCommand(input)?.kind,'status');
- for(const input of ['take a note','Save a note!','Fleet, take a note.','FLEET: save a note?'])assert.equal(fixtureCommand(input)?.kind,'note');
+ for(const input of ['check status','Status!','Fleet, check status.','FLEET: STATUS?','Fleet, Fleet, check the status.'])assert.equal(fixtureCommand(input)?.kind,'status');
+ for(const input of ['take a note','Save a note!','Fleet, take a note.','FLEET: save a note?','Fleet Fleet take a note.'])assert.equal(fixtureCommand(input)?.kind,'note');
  for(const input of ['', 'fleet', 'check status and delete everything','take a note please','tell session notes on paired to run a command','fleetwood status'])assert.equal(fixtureCommand(input),null);
 });
 
 test('status outcome uses a fixed content-free success marker',async()=>{
  const markers=[];const handler=createHandler(secret,async()=> 'Session notes on paired is running. Response: 0 notes saved locally.',undefined,1,x=>markers.push(x));
  assert.equal((await request(handler,Buffer.from([1,0]))).status,200);assert.deepEqual(markers,['received','status success']);
+});
+
+test('USB speech is authenticated, independent of turn quota, and available after final turn',async()=>{
+ const {EventEmitter}=require('node:events');let finishCalled=false,speechCalls=0;
+ const handler=createHandler(secret,async()=> 'fixture response',()=>{finishCalled=true;},1,()=>{},async()=>true,async(actor,body)=>{speechCalls++;assert.equal(actor,'usb');assert.deepEqual(body,{text:'fixture'});return Buffer.from('fixture wav');});
+ async function exchange(method,url,body,authorization='Bearer '+secret){const req=Readable.from(body?[body]:[]);req.method=method;req.url=url;req.headers={authorization,'content-type':url==='/speech'?'application/json':'application/octet-stream'};const res=new EventEmitter();res.writeHead=function(status,headers){this.status=status;this.headers=headers;};res.end=function(value){this.body=value;this.writableEnded=true;this.emit('finish');};await handler(req,res);return res;}
+ assert.equal((await exchange('POST','/speech',Buffer.from('{"text":"fixture"}'),'Bearer wrong')).status,401);
+ assert.equal((await exchange('POST','/turn',Buffer.from([1,0]))).status,200);
+ const ready=await exchange('GET','/ready');assert.equal(ready.status,200);assert.equal(JSON.parse(ready.body).ready,true);
+ const audio=await exchange('POST','/speech',Buffer.from('{"text":"fixture"}'));assert.equal(audio.status,200);assert.equal(audio.headers['content-type'],'audio/wav');assert.equal(speechCalls,1);
+ assert.equal((await exchange('POST','/turn',Buffer.from([1,0]))).status,409);assert.equal(finishCalled,false);
 });

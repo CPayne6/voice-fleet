@@ -9,7 +9,7 @@ export function speechQuietMs(value: string | undefined): number {
 }
 
 export class Segmenter {
-  private lead = new Int16Array(3200);
+  private lead: Int16Array;
   private cursor = 0;
   private samples: number[] = [];
   private silence = 0;
@@ -19,6 +19,7 @@ export class Segmenter {
 
   constructor(private readonly manual = false,
     private readonly preview?: (audio: Int16Array | null) => void, quietMs = defaultQuietMs) {
+    this.lead = new Int16Array(manual ? 16000 : 3200);
     this.endSamples = sampleRate * quietMs / 1000;
     this.limit = sampleRate * (manual ? 60 : 10) + this.lead.length;
   }
@@ -27,7 +28,7 @@ export class Segmenter {
     if (!frame.length || (this.manual && this.overflow)) return null;
     let energy = 0;
     for (const sample of frame) energy += sample * sample;
-    const loud = Math.sqrt(energy / frame.length) >= 500;
+    const loud = Math.sqrt(energy / frame.length) >= (this.manual ? 150 : 500);
     if (this.overflow) return this.discard(frame.length, loud);
 
     if (!this.samples.length && !loud) {
@@ -75,7 +76,7 @@ export class Segmenter {
       this.overflow = false;
       return new Int16Array(0);
     }
-    if (!this.samples.length) return null;
+    if (!this.samples.length) { if(this.manual){this.lead.fill(0);this.cursor=0;} return null; }
     const out = Int16Array.from(this.samples);
     this.samples = [];
     this.silence = 0;
@@ -89,6 +90,7 @@ export class ManualTurn {
   private lifetime = new AbortController();
   private closed = false;
   private lastSequence = 0;
+  lastResult: 'empty' | 'duplicate' | 'audio' = 'empty';
 
   get signal(): AbortSignal { return this.lifetime.signal; }
 
@@ -99,10 +101,10 @@ export class ManualTurn {
   commit(sequence?: number): Int16Array | null {
     if (this.closed) return null;
     if (sequence !== undefined) {
-      if (!Number.isSafeInteger(sequence) || sequence <= this.lastSequence) return null;
+      if (!Number.isSafeInteger(sequence) || sequence <= this.lastSequence) {this.lastResult='duplicate';return null;}
       this.lastSequence = sequence;
     }
-    return this.samples.commit();
+    const audio=this.samples.commit();this.lastResult=audio?'audio':'empty';return audio;
   }
 
   reset(): void {
