@@ -37,3 +37,20 @@ These are deterministic edits to only two phrases from one generated voice.
 The single-run counts cannot establish general ASR accuracy, safety rates,
 real-room noise performance, latency, or device quality. Changing the input,
 model, platform or decoding settings can change outcomes.
+
+## Post-Send tail experiment
+
+With the same generated fixtures and local Whisper, the following optional
+command compares the untrimmed input against an **experimental, unshipped**
+exact-zero-tail candidate after an initial warmup:
+
+```sh
+node --test infra/short-speech-check/latency.test.cjs
+node infra/short-speech-check/latency.cjs /absolute/path/to/generated-fixtures
+```
+
+It runs three paired warm requests per case and prints only fixed case labels,
+median timings and pass/fail comparisons. It checks the normalized recognized
+words and exact safe route, without dispatching a command or writing audio or
+transcripts. It does not test capture before Send. A recorded local run found no
+consistent benefit, so the candidate is not wired into Fleet's live path.

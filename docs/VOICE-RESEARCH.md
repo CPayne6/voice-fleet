@@ -91,3 +91,40 @@ and the clipped mutation negative. The background bed is not real-world
 noise, and one voice and two phrases are not an accuracy study. The test
 writes no audio or transcript and does not execute the parsed requests.
 These results do not establish hardware, acoustic or production performance.
+
+## Post-Send tail experiment, 2026-12-24
+
+A separate opt-in [latency experiment](../infra/short-speech-check/README.md#post-send-tail-experiment)
+compared unmodified generated PCM with a candidate that removes only exact
+zero-valued trailing samples while retaining 500 ms of tail. It was not
+connected to production and never transcribed before Send. Three paired warm
+requests per case used the same two generated phrases and local Whisper;
+the execution order alternated. Median wall times include local WAV encoding,
+loopback HTTP and inference, but exclude capture, routing, synthesis and playback.
+
+| Synthetic condition | Baseline median | Candidate median |
+| --- | ---: | ---: |
+| status, original | 474 ms | 474 ms |
+| status, added 3-second zero tail | 503 ms | 491 ms |
+| status, interior pause and added tail | 715 ms | 649 ms |
+| task-one steering, original | 670 ms | 685 ms |
+| task-one steering, added tail | 512 ms | 510 ms |
+| task-one steering, interior pause and tail | 511 ms | 514 ms |
+| clipped steering negative with tail | 493 ms | 491 ms |
+
+Every pair retained the expected exact safe route; the six positive cases
+also produced the same normalized words in both paths in all three trials.
+The clipped mutation produced no command. Unit checks verify that the
+candidate preserves even a single nonzero sample and does not remove an
+interior pause. Improvements were inconsistent and small relative to timing
+variation in this limited run, so **the candidate was not enabled in
+production**. Three repetitions and two phrases do not establish latency or
+recognition performance for real microphones, speech endings or background
+noise. Do not generalize these results to nonzero acoustic silence.
+
+A separate interruption review found that local playback interruption did not
+clear the server's buffered pre-interruption audio. The server now accepts an
+explicit `reset` data packet only from the current authorized phone participant;
+it clears the buffer and wake state and aborts in-flight transcription. A
+reset does not send a new transcription or undo work already accepted by a
+provider. The Android sender is integrated separately.

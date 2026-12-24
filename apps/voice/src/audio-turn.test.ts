@@ -158,3 +158,12 @@ test('manual overflow, reconnect and close release no old audio', () => {
   turn.push(voiced(320, 1800));
   assert.equal(turn.commit(3), null);
 });
+test('only the current authorized phone can reset buffered audio on explicit interruption',async()=>{
+ const {resetForInterruption}=await import('./index.js');const turn=new ManualTurn();turn.push(voiced(320));const signal=turn.signal;
+ assert.equal(resetForInterruption('phone-a',false,()=>true,()=>turn.reset()),false);
+ assert.equal(resetForInterruption('phone-a',true,()=>false,()=>turn.reset()),false);
+ assert.equal(resetForInterruption('agent',true,()=>true,()=>turn.reset()),false);
+ assert.equal(signal.aborted,false);
+ assert.equal(resetForInterruption('phone-a',true,()=>true,()=>turn.reset()),true);assert.equal(signal.aborted,true);
+ assert.equal(turn.commit(1),null);turn.push(voiced(320,1700));assert.deepEqual([...new Set(turn.commit(2)!)],[0,1700]);
+});
