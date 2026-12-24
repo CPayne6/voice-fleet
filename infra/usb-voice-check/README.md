@@ -23,12 +23,12 @@ node infra/usb-voice-check/bridge.cjs
 The bridge listens only on `127.0.0.1:3219` (override with
 `FLEET_USB_TEST_PORT`). The test phone must use an explicitly configured USB
 reverse tunnel. Supply the same fresh per-run secret privately to the test
-client; do not print or store it. The default permits one `POST /turn` request,
+client; do not print or store it. Authenticated `GET /ready` checks the reference worker and local Whisper without consuming a turn, returning `{ "ready": true }` only while both are available. The default permits one `POST /turn` request,
 with `Authorization: Bearer <secret>`, `Content-Type:
 application/octet-stream`, and at most 480,000 bytes (15 seconds) of little
 endian 16 kHz mono PCM16. The response is JSON `{ "text": "..." }`. Audio is
 held in memory and is never saved or logged. A second authorized request is
-rejected. Set `FLEET_USB_MAX_TURNS=3` before launching to permit up to three separate, sequential, manually submitted turns; the default remains one and the maximum is three. The bridge never retries a turn. It prints only fixed `received`, `reference note success`, or `failed` outcome markers, and no audio or transcript. The bridge stops after the final response or after 15 minutes. Stop its separately managed inference server after
+rejected. Set `FLEET_USB_MAX_TURNS=3` before launching to permit up to three separate, sequential, manually submitted turns; the default remains one and the maximum is three. The bridge never retries a turn. It prints only fixed `ready`, `not ready`, `received`, `reference note success`, or `failed` outcome markers, and no audio or transcript. The bridge stops after the final response or after 15 minutes. Stop its separately managed inference server after
 use, and remove the USB reverse tunnel.
 
 Say: **“Fleet, tell session notes on paired to remember the login form.”**

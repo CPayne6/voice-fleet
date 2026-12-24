@@ -13,13 +13,17 @@ const {WakeGate}=require('../../packages/fleet/dist/commands');
 const binding={id:'00000000-0000-4000-8000-000000000001',proof:'fixture-proof',sessionId:'notes-session',generation:'fixture-generation',grant:'followup'};
 const store={list:async()=>[{...binding,status:'claimed',displayName:'notes'}],authorize:async(id,proof,sessionId,generation)=>id===binding.id&&proof===binding.proof&&sessionId===binding.sessionId&&generation===binding.generation?binding:null};
 function linuxPath(file){const match=/^([A-Za-z]):[\\/](.*)$/.exec(file);if(!match)throw Error('Windows workspace path required');return '/mnt/'+match[1].toLowerCase()+'/'+match[2].replaceAll('\\','/');}
-function createHandler(secret,processTurn,finished,maxTurns=1,report=()=>{}){
+function createHandler(secret,processTurn,finished,maxTurns=1,report=()=>{},readyCheck=async()=>true){
  if(!Number.isInteger(maxTurns)||maxTurns<1||maxTurns>3)throw Error('Invalid turn limit');
  const secretBytes=Buffer.from(secret);let used=0,busy=false;
  return async(req,res)=>{
   const deny=(status)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end('{}');};
   const authorization=req.headers.authorization||'', supplied=Buffer.from(authorization.startsWith('Bearer ')?authorization.slice(7):'');
   if(supplied.length!==secretBytes.length||!timingSafeEqual(supplied,secretBytes))return deny(401);
+  if(req.method==='GET'&&req.url==='/ready'){
+   let ready=false;try{ready=used<maxTurns&&!busy&&await readyCheck();}catch{}
+   report(ready?'ready':'not ready');res.writeHead(ready?200:503,{'content-type':'application/json','cache-control':'no-store'});return res.end(JSON.stringify({ready}));
+  }
   if(req.method!=='POST'||req.url!=='/turn'||req.headers['content-type']!=='application/octet-stream')return deny(400);
   if(used>=maxTurns||busy)return deny(409);used++;busy=true;report('received');if(finished&&used>=maxTurns)res.once('finish',finished);
   const chunks=[];let size=0;
@@ -59,7 +63,12 @@ async function main(){
  const linuxNode=process.env.FLEET_USB_LINUX_NODE;if(!linuxNode||!linuxNode.startsWith('/'))throw Error('Set FLEET_USB_LINUX_NODE to an existing Linux Node 22 executable');
  const {broker,worker}=await startReference(linuxNode);
  const processTurn=makeProcessTurn(broker);
- const server=createServer(createHandler(secret,processTurn,()=>cleanup(),maxTurns,marker=>console.log(marker)));server.requestTimeout=35000;server.headersTimeout=5000;
+ const readyCheck=async()=>{
+  if(worker.exitCode!==null||worker.killed)return false;
+  const response=await fetch('http://127.0.0.1:8080/',{signal:AbortSignal.timeout(1500),redirect:'error'});
+  await response.body?.cancel();return response.ok;
+ };
+ const server=createServer(createHandler(secret,processTurn,()=>cleanup(),maxTurns,marker=>console.log(marker),readyCheck));server.requestTimeout=35000;server.headersTimeout=5000;
  let closed=false;const cleanup=()=>{if(closed)return;closed=true;if(server.listening)server.close();if(!worker.stdin.destroyed){worker.stdin.write(JSON.stringify({type:'stop'})+'\n');worker.stdin.end();}setTimeout(()=>worker.kill(),3000).unref();};
  process.once('SIGINT',cleanup);process.once('SIGTERM',cleanup);server.once('close',cleanup);
  try {await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});} catch(error) {cleanup();throw error;}
