@@ -108,3 +108,9 @@ The client rejects redirects, invalid response shapes, mismatched receipts and d
 Requests time out after five seconds by default and can be cancelled with an abort signal. The configured timeout must be between one millisecond and 30 seconds. The client sends no automatic retry. A caller retrying a follow-up must reuse the original ID, message and key. Connector errors carry a fixed error code and, when known, the HTTP status. Keep credentials, request content and raw error responses out of application logs.
 
 The contract tests use a disposable loopback adapter and exercise both read and follow-up behavior without calling a provider.
+
+For an offline, reusable integration check using Fleet's real HTTP client and
+voice router, see the [HTTP adapter conformance harness](../examples/http-adapter/README.md#offline-conformance-check).
+It accepts a trusted disposable loopback fixture and never requires a live
+provider. It does not certify a production provider's atomic authorization or
+receipt durability.

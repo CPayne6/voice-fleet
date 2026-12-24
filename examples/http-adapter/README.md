@@ -123,3 +123,33 @@ node --test examples/http-adapter/adapter.test.cjs
 loopback HTTP. The mock provider models atomic admission in one synchronous
 step. Its in-memory receipts disappear when the process exits. Do not use
 that fixture as a production queue or receipt store.
+
+The reusable conformance harness exercises the actual Fleet HTTP client and
+voice routing against an isolated adapter fixture. From the repository root:
+
+```sh
+pnpm exec tsc -b apps/control
+node examples/http-adapter/conformance.cjs
+node --test examples/http-adapter/conformance.test.cjs examples/http-adapter/adapter.test.cjs
+```
+
+To check your own integration, pass the path to a **trusted local fixture
+module**: `node examples/http-adapter/conformance.cjs ./path/to/fixture.cjs`.
+Export `async startFixture()` returning `{ baseUrl, token, ids, deliveries,
+close }`. The URL must use literal loopback HTTP (`127.0.0.1` or `[::1]`);
+`token` is a synthetic credential and `close()` disposes the listener.
+`ids` contains five distinct synthetic IDs: `write`, `other`, `read`,
+`ambiguous1`, and `ambiguous2`. The first two are running and accept
+follow-ups, `read` is running and read-only, and the last two are running
+with the same display name `shared`. Their other names are respectively
+`atlas`, `beta`, and `readonly`. `deliveries()` returns a fresh array of
+`{sessionId, message}` accepted by the fixture, initially empty. See
+[conformance-fixture.cjs](conformance-fixture.cjs) for a complete example.
+
+Use a disposable provider and workspace: the harness intentionally submits
+synthetic follow-ups. It checks exact routing, ambiguity, read-only denial,
+concurrent duplicate receipts, conflicting keys, denied access, and Fleet's
+rejection of malformed responses and duplicate IDs. These tests cannot prove
+that a real provider atomically enforces authorization, durable idempotency,
+or its approval policy; verify those separately in the provider integration.
+The module is executable code, so only run fixtures you trust.
