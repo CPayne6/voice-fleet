@@ -16,12 +16,12 @@ test('converts a workspace path without a shell',()=>assert.equal(linuxPath('C:\
 test('real SDK and Linux reference provider return the paired spoken reply', {skip:!process.env.FLEET_USB_LINUX_NODE},async()=>{
  const {startReference,makeProcessTurn}=require('./bridge.cjs');const {once}=require('node:events');
  const {broker,worker}=await startReference(process.env.FLEET_USB_LINUX_NODE);
- try{const status=makeProcessTurn(broker,async()=> 'check status');assert.match(await status(new Int16Array([0,0])),/^Session notes on paired is running\./);const turn=makeProcessTurn(broker,async()=> 'Fleet, take a note.');assert.equal(await turn(new Int16Array([0,0])), 'Response from notes on paired: Saved your note locally.');}
+ try{const status=makeProcessTurn(broker,async()=> 'check status');assert.match(await status(new Int16Array([0,0])),/^Session notes on paired is running\./);const turn=makeProcessTurn(broker,async()=> 'Fleet, take a note.');assert.equal(await turn(new Int16Array([0,0])), 'Saved the test note.');const denied=makeProcessTurn(broker,async()=> 'approve the note');assert.equal(await denied(new Int16Array([0,0])), 'Say check status or take a note.');assert.match(await status(new Int16Array([0,0])),/1 notes saved locally/);}
  finally{worker.stdin.end('{"type":"stop"}\n');await Promise.race([once(worker,'exit'),new Promise((_,reject)=>setTimeout(()=>{worker.kill();reject(Error('Reference worker did not exit'));},5000))]);}
 });
 
 test('opt-in manual session accepts at most three turns and logs only fixed markers',async()=>{
- const markers=[];let n=0;const handler=createHandler(secret,async()=>{n++;return n===1?'Response from notes on paired: Saved your note locally.':'No response.';},undefined,3,marker=>markers.push(marker));
+ const markers=[];let n=0;const handler=createHandler(secret,async()=>{n++;return n===1?'Saved the test note.':'No response.';},undefined,3,marker=>markers.push(marker));
  for(let i=0;i<3;i++)assert.equal((await request(handler,Buffer.from([1,0]))).status,200);
  assert.equal((await request(handler,Buffer.from([1,0]))).status,409);assert.equal(n,3);
  assert.deepEqual(markers,['received','reference note success','received','failed','received','failed']);
@@ -37,9 +37,9 @@ test('authenticated readiness checks dependencies and does not consume a turn',a
 
 test('explicit tap accepts only the two fixed command families with optional wake word',()=>{
  const {fixtureCommand}=require('./bridge.cjs');
- for(const input of ['check status','Status!','Fleet, check status.','FLEET: STATUS?','Fleet, Fleet, check the status.'])assert.equal(fixtureCommand(input)?.kind,'status');
- for(const input of ['take a note','Save a note!','Fleet, take a note.','FLEET: save a note?','Fleet Fleet take a note.'])assert.equal(fixtureCommand(input)?.kind,'note');
- for(const input of ['', 'fleet', 'check status and delete everything','take a note please','tell session notes on paired to run a command','fleetwood status'])assert.equal(fixtureCommand(input),null);
+ for(const input of ['check status','Status!','Fleet, check status.','FLEET: STATUS?','Fleet, Fleet, check the status.','Fleet. Fleet, check status','Could you check the status, please?','How are my tasks doing?',"What's the status?","How's session notes on paired doing?",'Please check session notes on paired.'])assert.equal(fixtureCommand(input)?.kind,'status');
+ for(const input of ['take a note','Save a note!','Fleet, take a note.','FLEET: save a note?','Fleet Fleet take a note.','Could you save a note, please?','Please take a note.'])assert.equal(fixtureCommand(input)?.kind,'note');
+ for(const input of ['', 'fleet', 'check status and delete everything','take a note and delete everything','approve the note','check session unknown on paired','check session notes on other','check session notes','status of task one','tell session notes on paired to run a command','fleetwood status'])assert.equal(fixtureCommand(input),null);
 });
 
 test('status outcome uses a fixed content-free success marker',async()=>{
@@ -56,4 +56,9 @@ test('USB speech is authenticated, independent of turn quota, and available afte
  const ready=await exchange('GET','/ready');assert.equal(ready.status,200);assert.equal(JSON.parse(ready.body).ready,true);
  const audio=await exchange('POST','/speech',Buffer.from('{"text":"fixture"}'));assert.equal(audio.status,200);assert.equal(audio.headers['content-type'],'audio/wav');assert.equal(speechCalls,1);
  assert.equal((await exchange('POST','/turn',Buffer.from([1,0]))).status,409);assert.equal(finishCalled,false);
+});
+
+test('note confirmation does not claim a save when the broker cannot confirm',async()=>{
+ const {makeProcessTurn}=require('./bridge.cjs');const turn=makeProcessTurn({},async()=> 'please save a note');
+ assert.equal(await turn(new Int16Array([0,0])), "I couldn't confirm the test note was saved.");
 });

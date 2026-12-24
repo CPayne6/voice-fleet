@@ -9,6 +9,8 @@ const {PairedBroker,pairedNamespace}=require('../../apps/control/dist/paired-bro
 const {VoiceRoom}=require('../../apps/control/dist/voice-room');
 const {handleTranscript}=require('../../apps/voice/dist/commands');
 const {transcribe}=require('../../apps/voice/dist/audio');
+const {ManualCommand}=require('../../apps/voice/dist/manual-command');
+const {WakeGate,parseCommand}=require('../../packages/fleet/dist/commands');
 const {createSpeechService}=require('../../apps/control/dist/speech');
 const binding={id:'00000000-0000-4000-8000-000000000001',proof:'fixture-proof',sessionId:'notes-session',generation:'fixture-generation',grant:'followup'};
 const store={list:async()=>[{...binding,status:'claimed',displayName:'notes'}],authorize:async(id,proof,sessionId,generation)=>id===binding.id&&proof===binding.proof&&sessionId===binding.sessionId&&generation===binding.generation?binding:null};
@@ -39,7 +41,7 @@ function createHandler(secret,processTurn,finished,maxTurns=1,report=()=>{},read
   try{for await(const chunk of req){size+=chunk.length;if(size>480000)throw Error('Turn too long');chunks.push(chunk);}if(!size||size%2)throw Error('Invalid PCM');
    const pcm=Buffer.concat(chunks);const samples=new Int16Array(size/2);for(let i=0;i<samples.length;i++)samples[i]=pcm.readInt16LE(i*2);
    const text=await processTurn(samples);if(typeof text!=='string'||text.length>2200)throw Error('Invalid result');
-   report(text==='Response from notes on paired: Saved your note locally.'?'reference note success':/^Session notes on paired is running\. Response: [0-9]{1,4} notes saved locally\.$/.test(text)?'status success':'failed');
+   report((text==='Saved the test note.'||text==='That test note was already saved.')?'reference note success':/^Session notes on paired is running\. Response: [0-9]{1,4} notes saved locally\.$/.test(text)?'status success':'failed');
    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({text}));
   }catch{report('failed');deny(400);}finally{busy=false;}
  };
@@ -64,9 +66,13 @@ function fixtureCommand(transcript) {
  if(typeof transcript!=='string'||transcript.length>2200)return null;
  let text=transcript.trim();
  for(let n=0;n<3;n++){const next=text.replace(/^fleet(?:[\s,.:;!?]+|$)/i,'');if(next===text)break;text=next.trim();}
- text=text.replace(/[.!?,;:]+$/,'').trim().replace(/\s+/g,' ').toLowerCase();
- if(['check status','check the status','status'].includes(text))return {kind:'status',command:'check session notes on paired'};
- if(text==='take a note'||text==='save a note')return {kind:'note',command:'tell session notes on paired to remember the login form'};
+ const result=new ManualCommand().resolve(text,new WakeGate(),'Fleet');
+ if('command'in result){const parsed=parseCommand(result.command);if((parsed.kind==='status'&&parsed.task===undefined)||(parsed.kind==='connector-session-status'&&parsed.name==='notes'&&parsed.connector==='paired'))return {kind:'status',command:'check session notes on paired'};}
+ let note=text.toLowerCase().replace(/[.!?,;:]+$/,'').trim().replace(/\s+/g,' ');
+ for(let n=0;n<2;n++){const next=note.replace(/^(?:please|could you|can you|would you)\s+/,'');if(next===note)break;note=next;}
+ note=note.replace(/[,;:]?\s+please$/,'').trim();
+ if(note==='check session notes on paired')return {kind:'status',command:'check session notes on paired'};
+ if(note==='take a note'||note==='save a note')return {kind:'note',command:'tell session notes on paired to remember the login form'};
  return null;
 }
 function makeProcessTurn(broker,infer=transcribe,report=()=>{}) {
@@ -78,7 +84,13 @@ function makeProcessTurn(broker,infer=transcribe,report=()=>{}) {
   let text;try{text=await infer(padded);}catch(error){report('transcription failed');throw error;}
   const command=fixtureCommand(text);if(!command){report('command rejected');return 'Say check status or take a note.';}
   report(command.kind==='status'?'status command':'note command');
-  return await handleTranscript(new TextEncoder().encode(JSON.stringify({type:'transcript',text:command.command})),controls)||'No response.';
+  const response=await handleTranscript(new TextEncoder().encode(JSON.stringify({type:'transcript',text:command.command})),controls);
+  if(command.kind==='note'){
+   if(response==='Response from notes on paired: Saved your note locally.')return 'Saved the test note.';
+   if(response==='Response from notes on paired: That note was already saved.')return 'That test note was already saved.';
+   return "I couldn't confirm the test note was saved.";
+  }
+  return response||'No response.';
  };
 }
 async function main(){
