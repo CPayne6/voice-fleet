@@ -22,6 +22,30 @@ export function deliveryControl(control:ControlTransport) {
     failed:async()=>{await prepared?.failed();prepared=undefined;},
   };
 }
+/** Preserve readiness only for the same still-authorized participant across a transport reconnect. */
+export class PhoneReadiness<T> {
+  private readonly ready=new Map<string,T>();
+  private generation=0;
+  private reconnecting=false;
+  constructor(private readonly current:(identity:string)=>T|undefined,private readonly authorized:(identity:string)=>boolean,private readonly notify?:(identity:string,ready:boolean)=>void) {}
+  probe(identity:string,participant:T) {
+    const generation=this.generation;
+    return ()=>{
+      if(this.reconnecting || generation!==this.generation || this.current(identity)!==participant || !this.authorized(identity)) return;
+      this.ready.set(identity,participant);this.notify?.(identity,true);
+    };
+  }
+  disconnected(identity:string) {this.ready.delete(identity);this.notify?.(identity,false);}
+  reconnectingNow() {this.reconnecting=true;this.generation++;for(const identity of this.ready.keys()) this.notify?.(identity,false);}
+  reconnected() {
+    this.reconnecting=false;
+    for(const [identity,participant] of this.ready) {
+      if(this.current(identity)===participant && this.authorized(identity)) this.notify?.(identity,true);
+      else this.disconnected(identity);
+    }
+  }
+  clear() {this.generation++;this.reconnecting=true;for(const identity of this.ready.keys()) this.disconnected(identity);}
+}
 // Share a short-lived synthetic probe across repeated ready packets. It never
 // contains microphone audio and uses the same loopback inference endpoint.
 export function readinessProbe(enabled: boolean, probe: () => Promise<unknown> = () => transcribe(new Int16Array(16000), fetch, 5000)) {
@@ -51,6 +75,7 @@ export async function joinVoice(url: string, token: string, control: ControlTran
   };
   const captures = new Map<string, Capture>();
   let reconnecting = false;
+  const phoneReadiness=new PhoneReadiness<RemoteParticipant>(identity=>room.remoteParticipants.get(identity),authorized,readiness);
   const closeCapture = (identity: string, capture: Capture) => {
     if (captures.get(identity) !== capture) return;
     captures.delete(identity);
@@ -58,16 +83,16 @@ export async function joinVoice(url: string, token: string, control: ControlTran
   };
   room.on(RoomEvent.Reconnecting, () => {
     reconnecting = true;
-    for (const participant of room.remoteParticipants.values()) readiness?.(participant.identity,false);
+    phoneReadiness.reconnectingNow();
     for (const capture of captures.values()) capture.reset();
   });
-  room.on(RoomEvent.Reconnected, () => { reconnecting = false; });
+  room.on(RoomEvent.Reconnected, () => { reconnecting = false; phoneReadiness.reconnected(); });
   room.on(RoomEvent.Disconnected, () => {
-    for (const participant of room.remoteParticipants.values()) readiness?.(participant.identity,false);
+    phoneReadiness.clear();
     for (const [identity, capture] of captures) closeCapture(identity, capture);
   });
   room.on(RoomEvent.ParticipantDisconnected, participant => {
-    readiness?.(participant.identity,false);
+    phoneReadiness.disconnected(participant.identity);
     const capture = captures.get(participant.identity);
     if (capture?.participant === participant) closeCapture(participant.identity, capture);
   });
@@ -87,14 +112,15 @@ export async function joinVoice(url: string, token: string, control: ControlTran
     trace('control packet');
     if (action === 'ready?') {
       const identity = participant.identity;
-      const current = () => room.remoteParticipants.get(identity) === participant;
+      const markReady = phoneReadiness.probe(identity,participant);
+      const current = () => !reconnecting && room.remoteParticipants.get(identity) === participant;
       void ready().then(ok => replyIfCurrent(identity, current, authorized, async () => {
         if (!ok && Date.now() - (lastReadyFailure.get(identity) ?? 0) < 5000) return;
         if (!ok) lastReadyFailure.set(identity, Date.now()); else lastReadyFailure.delete(identity);
         await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify(ok
           ? {type:'ready'} : {type:'response',text:'Local speech recognition is unavailable. Check the server and try again.'})),
           {reliable:true,destination_identities:[identity]});
-        if(ok && current() && authorized(identity) && room.localParticipant) readiness?.(identity,true);
+        if(ok && current() && authorized(identity) && room.localParticipant) markReady();
       })).catch(()=>{});
     }
     const sequence = /^commit:([1-9]\d{0,14})$/.exec(action)?.[1];
