@@ -9,7 +9,6 @@ const {PairedBroker,pairedNamespace}=require('../../apps/control/dist/paired-bro
 const {VoiceRoom}=require('../../apps/control/dist/voice-room');
 const {handleTranscript}=require('../../apps/voice/dist/commands');
 const {transcribe}=require('../../apps/voice/dist/audio');
-const {WakeGate}=require('../../packages/fleet/dist/commands');
 const binding={id:'00000000-0000-4000-8000-000000000001',proof:'fixture-proof',sessionId:'notes-session',generation:'fixture-generation',grant:'followup'};
 const store={list:async()=>[{...binding,status:'claimed',displayName:'notes'}],authorize:async(id,proof,sessionId,generation)=>id===binding.id&&proof===binding.proof&&sessionId===binding.sessionId&&generation===binding.generation?binding:null};
 function linuxPath(file){const match=/^([A-Za-z]):[\\/](.*)$/.exec(file);if(!match)throw Error('Windows workspace path required');return '/mnt/'+match[1].toLowerCase()+'/'+match[2].replaceAll('\\','/');}
@@ -30,7 +29,7 @@ function createHandler(secret,processTurn,finished,maxTurns=1,report=()=>{},read
   try{for await(const chunk of req){size+=chunk.length;if(size>480000)throw Error('Turn too long');chunks.push(chunk);}if(!size||size%2)throw Error('Invalid PCM');
    const pcm=Buffer.concat(chunks);const samples=new Int16Array(size/2);for(let i=0;i<samples.length;i++)samples[i]=pcm.readInt16LE(i*2);
    const text=await processTurn(samples);if(typeof text!=='string'||text.length>2200)throw Error('Invalid result');
-   report(text==='Response from notes on paired: Saved your note locally.'?'reference note success':'failed');
+   report(text==='Response from notes on paired: Saved your note locally.'?'reference note success':/^Session notes on paired is running\. Response: [0-9]{1,4} notes saved locally\.$/.test(text)?'status success':'failed');
    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({text}));
   }catch{report('failed');deny(400);}finally{busy=false;}
  };
@@ -50,11 +49,24 @@ async function startReference(linuxNode) {
  let timer;try {await Promise.race([ready,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Reference agent did not start')),15000);timer.unref();})]);} catch(error) {worker.stdin.end();worker.kill();throw error;} finally {clearTimeout(timer);}
  return {broker,worker};
 }
-function makeProcessTurn(broker,infer=transcribe) {
+// Explicit button tap is the authorization boundary for this local test only.
+function fixtureCommand(transcript) {
+ if(typeof transcript!=='string'||transcript.length>2200)return null;
+ const text=transcript.trim().replace(/^fleet(?:[\s,.:;!?]+|$)/i,'').trim().replace(/[.!?,;:]+$/,'').trim().replace(/\s+/g,' ').toLowerCase();
+ if(text==='check status'||text==='status')return {kind:'status',command:'check session notes on paired'};
+ if(text==='take a note'||text==='save a note')return {kind:'note',command:'tell session notes on paired to remember the login form'};
+ return null;
+}
+function makeProcessTurn(broker,infer=transcribe,report=()=>{}) {
  const voice=new VoiceRoom({list:async()=>[]},()=>{},false,undefined,new Map(),undefined,async name=>name==='paired'?pairedNamespace(store,broker):undefined);
  const connectors=voice.connectorVoiceControls();
  const controls={...connectors,status:async()=>connectors.connectorSessionStatus('paired','notes'),queue:async()=>{throw Error('Unavailable');}};
- return async samples=>{const text=await infer(samples);const command=new WakeGate().receive(text,'Fleet');if(!command)return 'Please say Fleet followed by a command.';return await handleTranscript(new TextEncoder().encode(JSON.stringify({type:'transcript',text:command})),controls)||'No response.';};
+ return async samples=>{
+  let text;try{text=await infer(samples);}catch(error){report('transcription failed');throw error;}
+  const command=fixtureCommand(text);if(!command){report('command rejected');return 'Say check status or take a note.';}
+  report(command.kind==='status'?'status command':'note command');
+  return await handleTranscript(new TextEncoder().encode(JSON.stringify({type:'transcript',text:command.command})),controls)||'No response.';
+ };
 }
 async function main(){
  const secret=process.env.FLEET_USB_TEST_SECRET;if(!/^[A-Za-z0-9_-]{43}$/.test(secret||''))throw Error('Set a fresh 32-byte base64url FLEET_USB_TEST_SECRET');
@@ -62,13 +74,14 @@ async function main(){
  const rawLimit=process.env.FLEET_USB_MAX_TURNS||'1';if(!/^[1-3]$/.test(rawLimit))throw Error('Invalid turn limit');const maxTurns=Number(rawLimit);
  const linuxNode=process.env.FLEET_USB_LINUX_NODE;if(!linuxNode||!linuxNode.startsWith('/'))throw Error('Set FLEET_USB_LINUX_NODE to an existing Linux Node 22 executable');
  const {broker,worker}=await startReference(linuxNode);
- const processTurn=makeProcessTurn(broker);
+ const report=marker=>console.log(marker);
+ const processTurn=makeProcessTurn(broker,transcribe,report);
  const readyCheck=async()=>{
   if(worker.exitCode!==null||worker.killed)return false;
   const response=await fetch('http://127.0.0.1:8080/',{signal:AbortSignal.timeout(1500),redirect:'error'});
   await response.body?.cancel();return response.ok;
  };
- const server=createServer(createHandler(secret,processTurn,()=>cleanup(),maxTurns,marker=>console.log(marker),readyCheck));server.requestTimeout=35000;server.headersTimeout=5000;
+ const server=createServer(createHandler(secret,processTurn,()=>cleanup(),maxTurns,report,readyCheck));server.requestTimeout=35000;server.headersTimeout=5000;
  let closed=false;const cleanup=()=>{if(closed)return;closed=true;if(server.listening)server.close();if(!worker.stdin.destroyed){worker.stdin.write(JSON.stringify({type:'stop'})+'\n');worker.stdin.end();}setTimeout(()=>worker.kill(),3000).unref();};
  process.once('SIGINT',cleanup);process.once('SIGTERM',cleanup);server.once('close',cleanup);
  try {await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});} catch(error) {cleanup();throw error;}
@@ -76,4 +89,4 @@ async function main(){
  console.log('USB voice fixture ready on loopback port '+port+'.');
 }
 if(require.main===module)main().catch(()=>{console.error('USB voice fixture unavailable.');process.exitCode=1;});
-module.exports={createHandler,linuxPath,startReference,makeProcessTurn};
+module.exports={createHandler,linuxPath,startReference,makeProcessTurn,fixtureCommand};
