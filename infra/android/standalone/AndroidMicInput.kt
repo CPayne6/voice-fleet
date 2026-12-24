@@ -23,7 +23,7 @@ object BluetoothMicRule {
 class AndroidMicInput(private val context: Context, private val routing: HeadsetRouting<AudioDeviceInfo> = AndroidHeadsetRouting(context)) : MicInput {
     override fun create(): MicSession = AndroidMicSession(context, routing)
 }
-private class AndroidMicSession(context: Context, private val routing: HeadsetRouting<AudioDeviceInfo>) : MicSession {
+private class AndroidMicSession(context: Context, private val routing: HeadsetRouting<AudioDeviceInfo>) : PcmMicSession {
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val closed = AtomicBoolean(false)
     @Volatile private var recorder: AudioRecord? = null
@@ -100,18 +100,23 @@ private class AndroidMicSession(context: Context, private val routing: HeadsetRo
         }
         throw IllegalStateException("Bluetooth input route did not settle. Check headset call audio.")
     }
-    override fun readLevel(): MicReading {
+    override fun readPcm(buffer: ShortArray): Int {
         val capture = recorder ?: throw IllegalStateException("Microphone unavailable.")
         fun valid(): Boolean { val route = capture.routedDevice; return !routeLost.get() && BluetoothMicRule.matches(selected?.id, route?.id, route?.type, route?.isSource == true) }
         check(!closed.get() && valid()) { "Bluetooth microphone route changed; check stopped." }
-        val count = capture.read(samples,0,samples.size,AudioRecord.READ_BLOCKING)
-        if (closed.get() || !valid()) { samples.fill(0); throw IllegalStateException("Bluetooth microphone route changed; check stopped.") }
+        val count = capture.read(buffer,0,buffer.size,AudioRecord.READ_BLOCKING)
+        if (closed.get() || !valid()) { buffer.fill(0); throw IllegalStateException("Bluetooth microphone route changed; check stopped.") }
         check(count > 0) { "Microphone input unavailable." }
+        return count
+    }
+    override fun readLevel(): MicReading {
+        val count = readPcm(samples)
         var peak = 0
         for (i in 0 until count) peak = maxOf(peak, abs(samples[i].toInt()))
         samples.fill(0)
         return MicReading(label(selected!!.type), (peak * 100 / 32768).coerceIn(0,100))
     }
+    @Synchronized override fun stopCapture() { recorder?.let { runCatching { it.stop() } } }
     @Synchronized override fun close() {
         if (!closed.compareAndSet(false,true)) return
         recorder?.let { capture -> listener?.let { runCatching { capture.removeOnRoutingChangedListener(it) } }; runCatching { capture.stop() }; runCatching { capture.release() } }

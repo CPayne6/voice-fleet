@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** The UI depends only on this boundary; platform capture is supplied by the app. */
 interface MicInput { fun create(): MicSession }
 interface MicSession { fun start(); fun readLevel(): MicReading; fun close() }
+interface PcmMicSession : MicSession { fun readPcm(buffer: ShortArray): Int; fun stopCapture() }
 data class MicReading(val route: String, val peak: Int)
 
 class MicCheck(private val input: MicInput, private val report: (String) -> Unit) {

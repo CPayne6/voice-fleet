@@ -8,6 +8,8 @@ import {hostedOrigin, appLinkFilter} from './app-links.mjs';
 const trust=ownerTrust(process.argv.slice(2));
 const hosted=hostedOrigin(process.env.FLEET_HOSTED_ORIGIN);
 const headsetTest=process.env.FLEET_HEADSET_TEST === '1';
+const usbVoice=process.env.FLEET_USB_VOICE_TEST === '1';
+if (usbVoice && (headsetTest || hosted || trust)) throw Error('USB voice test cannot contain hosted links or owner trust');
 if (headsetTest && (hosted || trust)) throw Error('Headset test builds cannot contain hosted links or owner trust');
 const src=fileURLToPath(new URL('.',import.meta.url));
 const base=resolve(src,'../../../artifacts/phone');
@@ -41,7 +43,7 @@ for (const [i,aar] of files(libs,'.aar').entries()) {
     overlays.push('-R',zip);
   }
 }
-let manifest=join(src,'AndroidManifest.xml');
+let manifest=usbVoice?join(src,'../usb-voice/AndroidManifest.xml'):join(src,'AndroidManifest.xml');
 if (headsetTest) {
   const original=readFileSync(manifest,'utf8');
   let test=original.replace('package="com.voicefleet.app"','package="com.voicefleet.app.headsettest"')
@@ -54,6 +56,7 @@ if (headsetTest) {
 }
 run(aapt,['compile','--dir',join(src,'res'),'-o','app.zip']);
 overlays.push('-R','app.zip');
+if (usbVoice) { run(aapt,['compile','--dir',join(src,'../usb-voice/res'),'-o','usb-voice.zip']); overlays.push('-R','usb-voice.zip'); }
 if (trust) {
   const ownerRes=join(work,'owner-res');
   mkdirSync(join(ownerRes,'xml'),{recursive:true});
@@ -89,15 +92,16 @@ run('javac',['--release','11','-d','rclasses',...sources]);
 run('jar',['cf','resources.jar','-C','rclasses','.']);
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',[platform,...jars].join(delimiter),'-jvm-target','17','-d','phone.jar',
-  join(src,'MainActivity.kt'),join(src,'OwnerGuard.kt'),join(src,'HeadsetRouting.kt'),join(src,'AndroidHeadsetRouting.kt'),join(src,'HeadsetCheck.kt'),join(src,'MicCheck.kt'),join(src,'AndroidMicInput.kt'),join(src,'../FleetCall.kt')]);
+  join(src,'MainActivity.kt'),join(src,'OwnerGuard.kt'),join(src,'HeadsetRouting.kt'),join(src,'AndroidHeadsetRouting.kt'),join(src,'HeadsetCheck.kt'),join(src,'MicCheck.kt'),join(src,'AndroidMicInput.kt'),join(src,'../FleetCall.kt'),...(usbVoice?['UsbVoiceCapture.kt','UsbVoicePlayback.kt','UsbVoiceActivity.kt'].map(name=>join(src,'../usb-voice',name)):[])]);
 const testClasspath=[join(work,'phone.jar'),...jars.filter(file=>file.includes('kotlin-stdlib'))];
 run('java',['-cp',join(base,'kotlinCompiler','*'),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',testClasspath.join(delimiter),'-jvm-target','17','-d','headset-test.jar',
-  join(src,'HeadsetTapCheck.kt'),join(src,'HeadsetRoutingCheck.kt'),join(src,'MicCheckTest.kt'),join(src,'OwnerGuardCheck.kt')]);
+  join(src,'HeadsetTapCheck.kt'),join(src,'HeadsetRoutingCheck.kt'),join(src,'MicCheckTest.kt'),join(src,'OwnerGuardCheck.kt'),...(usbVoice?[join(src,'../usb-voice/UsbVoiceCaptureCheck.kt')]:[])]);
 run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.HeadsetTapCheckKt']);
 run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.HeadsetRoutingCheckKt']);
 run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.MicCheckTestKt']);
 run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.OwnerGuardCheckKt']);
+if (usbVoice) run('java',['-cp',[join(work,'headset-test.jar'),...testClasspath].join(delimiter),'com.voicefleet.app.UsbVoiceCaptureCheckKt']);
 run('java',['-Xmx2g','-cp',tool('r8-'),'com.android.tools.r8.D8','--release','--min-api','28',
   '--lib',platform,'--output','dex.zip','resources.jar','phone.jar',...jars]);
 const signing=join(base,'debug.p12');
@@ -105,4 +109,4 @@ if (!existsSync(signing)) run('keytool',['-genkeypair','-storetype','PKCS12','-k
   '-storepass','android','-alias','fleet','-keyalg','RSA','-keysize','3072','-validity','3650','-dname','CN=Voice Fleet Local Debug']);
 run('java',['-cp',tool('apksig-'),join(src,'PackagePhone.java'),signing,...native,'--',...jars]);
 run(aapt,['dump','badging','signed.apk']);
-copyFileSync(join(work,'signed.apk'),join(base,headsetTest?'fleet-headset-test-arm64.apk':trust?'voice-fleet-owner-arm64.apk':'voice-fleet-arm64.apk'));
+copyFileSync(join(work,'signed.apk'),join(base,usbVoice?'fleet-usb-voice-arm64.apk':headsetTest?'fleet-headset-test-arm64.apk':trust?'voice-fleet-owner-arm64.apk':'voice-fleet-arm64.apk'));
