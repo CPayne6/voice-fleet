@@ -13,6 +13,7 @@ base = 'http://127.0.0.1:8880'
 if 'FLEET_KOKORO_MODEL_DIR' not in os.environ:
     raise SystemExit('Set FLEET_KOKORO_MODEL_DIR to verified local models')
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     probe.bind(('127.0.0.1', 8880))
 child = subprocess.Popen([sys.executable, '-I', os.path.join(os.path.dirname(__file__), 'server.py')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:

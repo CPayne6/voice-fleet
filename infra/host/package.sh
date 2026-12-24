@@ -28,7 +28,7 @@ cp infra/host/{compose.cjs,preflight.cjs,inventory.cjs,readiness.cjs,smoke.cjs,v
 cp infra/runner/{runner.env.example,voice-fleet-runner.service} "$release/infra/runner/"
 cp infra/worker/{Dockerfile,Dockerfile.browser,browser.cjs} "$release/infra/worker/"
 cp infra/gateway/{Dockerfile,README.md,server.js,server.test.js,compose.yaml,disabled.key} "$release/infra/gateway/"
-cp infra/kokoro/{Dockerfile,server.py,smoke.py,prepare.sh,README.md,voice-fleet-kokoro.service} "$release/infra/kokoro/"
+cp infra/kokoro/{Dockerfile,server.py,smoke.py,benchmark.py,prepare.sh,README.md,voice-fleet-kokoro.service} "$release/infra/kokoro/"
 ln -s runner "$release/active-runner"
 sed -i 's|apps/control/dist/worker-main.js|active-runner/dist/worker-main.js|' "$release/infra/runner/voice-fleet-runner.service"
 revision=${GITHUB_SHA:-$(git rev-parse HEAD)}
