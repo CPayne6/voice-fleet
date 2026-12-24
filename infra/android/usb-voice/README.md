@@ -18,3 +18,5 @@ The output is `artifacts/phone/fleet-usb-voice-arm64.apk`. Start the bridge usin
 Android reports a single routed device before API 36, so simultaneous outputs cannot be ruled out using that API. On API 36 and later the player checks every reported route and refuses any non-Bluetooth output. [Android AudioTrack routing](https://developer.android.com/reference/android/media/AudioTrack) documents these limits.
 
 See [Android speech playback](../standalone/SPEECH.md) for production call behavior and hardware-free timing limits.
+
+A failed or unavailable natural-speech endpoint enters a 30-second, session-local cooldown when an offline voice is available. A reply that falls back stays on that voice for its remaining segments; a later reply re-probes after the cooldown. If no offline voice is available, the client still tries the endpoint. Cancellation does not mark the endpoint failed, and a new owner call or USB bridge session starts with a fresh cooldown.
