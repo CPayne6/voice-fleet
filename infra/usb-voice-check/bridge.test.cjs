@@ -37,8 +37,8 @@ test('authenticated readiness checks dependencies and does not consume a turn',a
 
 test('explicit tap accepts only the two fixed command families with optional wake word',()=>{
  const {fixtureCommand}=require('./bridge.cjs');
- for(const input of ['check status','Status!','Fleet, check status.','FLEET: STATUS?'])assert.equal(fixtureCommand(input)?.kind,'status');
- for(const input of ['take a note','Save a note!','Fleet, take a note.','FLEET: save a note?'])assert.equal(fixtureCommand(input)?.kind,'note');
+ for(const input of ['check status','Status!','Fleet, check status.','FLEET: STATUS?','Fleet, Fleet, check the status.'])assert.equal(fixtureCommand(input)?.kind,'status');
+ for(const input of ['take a note','Save a note!','Fleet, take a note.','FLEET: save a note?','Fleet Fleet take a note.'])assert.equal(fixtureCommand(input)?.kind,'note');
  for(const input of ['', 'fleet', 'check status and delete everything','take a note please','tell session notes on paired to run a command','fleetwood status'])assert.equal(fixtureCommand(input),null);
 });
 

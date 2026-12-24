@@ -62,8 +62,10 @@ async function startReference(linuxNode) {
 // Explicit button tap is the authorization boundary for this local test only.
 function fixtureCommand(transcript) {
  if(typeof transcript!=='string'||transcript.length>2200)return null;
- const text=transcript.trim().replace(/^fleet(?:[\s,.:;!?]+|$)/i,'').trim().replace(/[.!?,;:]+$/,'').trim().replace(/\s+/g,' ').toLowerCase();
- if(text==='check status'||text==='status')return {kind:'status',command:'check session notes on paired'};
+ let text=transcript.trim();
+ for(let n=0;n<3;n++){const next=text.replace(/^fleet(?:[\s,.:;!?]+|$)/i,'');if(next===text)break;text=next.trim();}
+ text=text.replace(/[.!?,;:]+$/,'').trim().replace(/\s+/g,' ').toLowerCase();
+ if(['check status','check the status','status'].includes(text))return {kind:'status',command:'check session notes on paired'};
  if(text==='take a note'||text==='save a note')return {kind:'note',command:'tell session notes on paired to remember the login form'};
  return null;
 }
@@ -72,7 +74,8 @@ function makeProcessTurn(broker,infer=transcribe,report=()=>{}) {
  const connectors=voice.connectorVoiceControls();
  const controls={...connectors,status:async()=>connectors.connectorSessionStatus('paired','notes'),queue:async()=>{throw Error('Unavailable');}};
  return async samples=>{
-  let text;try{text=await infer(samples);}catch(error){report('transcription failed');throw error;}
+  const padded=new Int16Array(samples.length+9600);padded.set(samples,4800);
+  let text;try{text=await infer(padded);}catch(error){report('transcription failed');throw error;}
   const command=fixtureCommand(text);if(!command){report('command rejected');return 'Say check status or take a note.';}
   report(command.kind==='status'?'status command':'note command');
   return await handleTranscript(new TextEncoder().encode(JSON.stringify({type:'transcript',text:command.command})),controls)||'No response.';

@@ -1,0 +1,51 @@
+import {parseCommand,WakeGate} from '@fleet/core';
+
+const readOnly=new Set(['status','digest','stop','session-list','session-status','connector-session-list','connector-session-status','projects']);
+const alias=(text:string):string=>{
+ const normalized=text.trim().replace(/[.!?]+$/,'').trim().replace(/\s+/g,' ').toLowerCase();
+ if(['status','check the status','what is the status','what is my status',"what's the status"].includes(normalized))return 'check status';
+ if(['what has finished','anything finished'].includes(normalized))return 'what finished';
+ if(normalized==='stop')return 'stop speaking';
+ return text;
+};
+/** Applies only after an authenticated, deliberate Send; never dispatches itself. */
+export class ManualCommand {
+ private noInputs=0;
+ private noMatches=0;
+ private unsupported=0;
+ private ambiguities=0;
+ reset(){this.noInputs=0;this.noMatches=0;this.unsupported=0;this.ambiguities=0;}
+ noInput():{reply:string}{this.noInputs++;return {reply:this.noInputs===1?"I didn't hear anything. Please try again.":'Tap Send after speaking, and check your microphone.'};}
+ private denied():{reply:string}{this.unsupported++;return {reply:this.unsupported===1?'That action is not supported by voice.':'Voice cannot approve actions. Use the owner dashboard.'};}
+ private unclear(ambiguous=false):{reply:string}{
+  if(ambiguous){this.ambiguities++;return {reply:this.ambiguities===1?'Please choose one session or task and repeat.':'Say one task number, or name one session and connector.'};}
+  this.noMatches++;
+  return {reply:this.noMatches===1?"I didn't catch that. Please repeat.":'Try saying check status or what finished.'};
+ }
+ resolve(transcript:string,gate:WakeGate,wake:string):{command:string}|{reply:string}{
+  const input=transcript.trim();
+  if(!input||/^\[(?:blank_audio|silence|no_speech)\]$/i.test(input)){gate.reset();return this.noInput();}
+  if(input.length>2200){gate.reset();return this.unclear();}
+  let command=gate.receive(input,wake);
+  if(command===null){
+   const candidate=alias(input),parsed=parseCommand(candidate);
+   if(readOnly.has(parsed.kind)){this.reset();return {command:candidate};}
+   if(parsed.kind!=='unknown')return {reply:'For changes, say your wake phrase first, then repeat your request.'};
+   if(/\b(?:approv(?:e|al)|authori[sz]e)\b/i.test(input))return this.denied();
+   return this.unclear(/\b(?:task|session|project)\b.*\b(?:and|or)\b/i.test(input));
+  }
+  // A recognizer may repeat the wake phrase; consume it only at the beginning.
+  for(let n=0;n<3&&command;n++){
+   const extra=gate.receive(command,wake);
+   if(extra===null)break;
+   command=extra;
+  }
+  if(command===''){this.reset();return {reply:'Listening.'};}
+  const candidate=alias(command),parsed=parseCommand(candidate);
+  if(parsed.kind==='unknown'){
+   if(/\b(?:approv(?:e|al)|authori[sz]e)\b/i.test(candidate))return this.denied();
+   return this.unclear(/\b(?:task|session|project)\b.*\b(?:and|or)\b/i.test(candidate));
+  }
+  this.reset();return {command:candidate};
+ }
+}
