@@ -220,9 +220,15 @@ function stream(res, text) {
       brokers = new HostedBrokers(store),
       events = new HostedEvents(db),
       verify = createHostedOwnerVerifier({ issuer, audience }, keys.publicKey),
-      apps = createHostedHttp(store, verify, ownerOrigin, brokers, events);
+      apps = createHostedHttp(store, verify, ownerOrigin, brokers, events, undefined, undefined, {
+        deviceOrigin,
+      });
     ownerServer.on('request', apps.owner);
-    deviceServer.on('request', apps.device);
+    let discoveries = 0;
+    deviceServer.on('request', (req, res) => {
+      if (req.url === '/.well-known/voice-fleet') discoveries++;
+      apps.device(req, res);
+    });
     const owner = { issuer, subject: 'alice' },
       ownerRequest = (route, body) =>
         fetch(ownerOrigin + route, {
@@ -300,13 +306,15 @@ function stream(res, text) {
             guard,
           ),
       });
+    let setupCount = 0;
     const browser = async (url) => {
+      const discover = setupCount++ === 0;
       const target = new URL(url),
         origin = target.origin;
       assert.equal((await fetch(url)).status, 200);
       const form = new URLSearchParams({
         deviceOrigin,
-        ownerOrigin,
+        ownerOrigin: discover ? '' : ownerOrigin,
         workspace: repo,
         alias: 'atlas',
         shareAnswers: 'yes',
@@ -318,11 +326,26 @@ function stream(res, text) {
           headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
           body: form,
         });
-      assert.equal((await send()).status, 200);
+      const review = await send();
+      assert.equal(review.status, 200);
+      const html = await review.text();
+      assert(
+        html.includes('name="ownerOrigin" value="' + ownerOrigin + '"'),
+        'review must confirm the expected owner origin',
+      );
+      assert.equal(discoveries, 1, 'discovery runs once; restart uses manual origin');
+      form.set('ownerOrigin', ownerOrigin);
       form.set('action', 'confirm');
       assert.equal((await send()).status, 200);
     };
-    const start = () => createServer({ provider, requestSetup, runtime: runtime(), browser });
+    const start = () =>
+      createServer({
+        provider,
+        requestSetup,
+        runtime: runtime(),
+        browser,
+        preflight: async () => ({ version: '1.2.3' }),
+      });
     plugin = start();
     assert.equal((await plugin.call('connect', {})).state, 'pending');
     await until(async () => ['linked', 'online'].includes((await plugin.call('status', {})).state), 30000);
@@ -366,6 +389,14 @@ function stream(res, text) {
     plugin = start();
     assert.equal((await plugin.call('connect', {})).state, 'pending');
     await until(async () => ['linked', 'online'].includes((await plugin.call('status', {})).state), 30000);
+    const replay = await ownerRequest(route + '/instructions', {
+      ...target,
+      instruction: 'first-turn-283',
+      requestId: 'first',
+    });
+    assert.notEqual(replay.status, 200, 'replayed instruction must be rejected');
+    await wait(300);
+    assert.equal(calls, 1, 'replay must not invoke provider');
     await ask('second-turn-849', 'second');
     await summary('second reply');
     assert.equal(load(file).bindings[0].providerId, firstId);
