@@ -66,3 +66,76 @@ test('cancelled and invalid setup requests never launch a browser', async () => 
   await assert.rejects(requestSetup({provider:'other',openBrowser:()=>{opened=true;}}), /Invalid/);
   assert.equal(opened,false);
 });
+
+test('discovers only the requested device origin and freezes it for confirmation', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-discovery-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  let calls=0;
+  const setup=requestSetup({provider:'claude',fetcher:async (url,options)=>{
+    calls++;assert.equal(url.href,'https://device.invalid/.well-known/voice-fleet');
+    assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');
+    assert.equal(options.headers.authorization,undefined);
+    return Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid'});
+  },openBrowser:async url=>{
+    const root=new URL(url), headers={origin:root.origin,'content-type':'application/x-www-form-urlencoded'};
+    const body=new URLSearchParams({deviceOrigin:'https://device.invalid',ownerOrigin:'',workspace:dir,alias:'atlas',action:'review'});
+    const review=await fetch(url,{method:'POST',headers,body});assert.equal(review.status,200);
+    const html=await review.text();assert.match(html,/https:\/\/owner\.invalid/);
+    body.set('ownerOrigin','https://owner.invalid');body.set('action','confirm');
+    const confirmation=await fetch(url,{method:'POST',headers,body});assert.equal(confirmation.status,200);
+    assert.match(await confirmation.text(),/Settings confirmed/);
+  }});
+  assert.equal((await setup).ownerOrigin,'https://owner.invalid');assert.equal(calls,1);
+});
+
+test('invalid discovery fails closed and manual owner remains available', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-discovery-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const setup=requestSetup({provider:'codex',fetcher:async()=>Response.json({deviceOrigin:'https://other.invalid',ownerOrigin:'https://owner.invalid'}),openBrowser:async url=>{
+    const root=new URL(url),headers={origin:root.origin,'content-type':'application/x-www-form-urlencoded'};
+    const body=new URLSearchParams({deviceOrigin:'https://device.invalid',ownerOrigin:'',workspace:dir,alias:'atlas',action:'review'});
+    const failed=await fetch(url,{method:'POST',headers,body});assert.equal(failed.status,400);
+    assert.match(await failed.text(),/enter the owner sign-in address under Advanced/);
+    body.set('ownerOrigin','https://owner.invalid');assert.equal((await fetch(url,{method:'POST',headers,body})).status,200);
+    body.set('action','confirm');assert.equal((await fetch(url,{method:'POST',headers,body})).status,200);
+  }});
+  assert.equal((await setup).deviceOrigin,'https://device.invalid');
+});
+
+test('redirects, invalid origin metadata and oversized discovery never become a review', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-discovery-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const abort=new AbortController(), replies=[
+    Response.redirect('https://other.invalid/',302),
+    Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'http://owner.invalid'}),
+    Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://device.invalid'}),
+    new Response('x'.repeat(5000),{headers:{'content-type':'application/json'}}),
+  ];
+  const setup=requestSetup({provider:'codex',signal:abort.signal,fetcher:async()=>replies.shift(),openBrowser:async url=>{
+    const root=new URL(url),headers={origin:root.origin,'content-type':'application/x-www-form-urlencoded'};
+    for(let i=0;i<4;i++){
+      const body=new URLSearchParams({deviceOrigin:'https://device.invalid',ownerOrigin:'',workspace:dir,alias:'atlas',action:'review'});
+      const response=await fetch(url,{method:'POST',headers,body});assert.equal(response.status,400);
+      assert.doesNotMatch(await response.text(),/Confirm this connection/);
+    }
+    abort.abort();
+  }});
+  await assert.rejects(setup,/cancelled/);
+});
+
+test('Chrome completes the reviewed local setup form', {skip:process.env.FLEET_SETUP_BROWSER_CHECK!=='1'}, async t => {
+  const {chromium}=require(require.resolve('playwright-core',{paths:[path.resolve(__dirname,'../../apps/control')]}));
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-form-'));
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  t.after(async()=>{await browser.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const page=await browser.newPage({viewport:{width:390,height:844}});
+  const setup=requestSetup({provider:'codex',fetcher:async()=>Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid'}),openBrowser:async url=>{
+    await page.goto(url);
+    await page.getByLabel('Fleet device HTTPS address').fill('https://device.invalid');
+    await page.getByLabel('Absolute local project directory').fill(dir);
+    await page.getByLabel('Project alias').fill('atlas');
+    await page.getByRole('button',{name:'Review connection'}).click();
+    await page.getByRole('heading',{name:'Confirm this connection'}).waitFor();
+    assert.equal(await page.getByText('https://owner.invalid',{exact:true}).count(),1);
+    assert.equal(await page.getByText(fs.realpathSync(dir),{exact:true}).count(),1);
+    await page.getByRole('button',{name:'Confirm connection'}).click();
+  }});
+  const result=await setup;assert.equal(result.alias,'atlas');assert.equal(result.shareAnswers,false);
+});
