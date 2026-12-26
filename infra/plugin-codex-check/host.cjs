@@ -91,8 +91,8 @@ const fs = require('node:fs'),
     const fleet = result.data.find((x) => x.pluginId === 'fleet-connect@fleet');
     assert(fleet, 'Fleet server missing');
     assert.equal(fleet.toolsError, null);
-    assert.deepEqual(Object.keys(fleet.tools).sort(), ['connect', 'disconnect', 'status']);
-    console.log('PASS: isolated Codex host discovered Fleet connect, disconnect and status tools.');
+    assert.deepEqual(Object.keys(fleet.tools).sort(), ['connect', 'disconnect', 'link_this_chat', 'reply_to_phone', 'status', 'wait_for_phone']);
+    console.log('PASS: isolated Codex host discovered all six Fleet tools.');
   } finally {
     if (child) {
       child.stdin.end();
