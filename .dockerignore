@@ -55,10 +55,9 @@
 !.claude-plugin/marketplace.json
 !packages/fleet-connect/.claude-plugin/
 !packages/fleet-connect/.claude-plugin/plugin.json
-!packages/fleet-connect/.codex-plugin/
-!packages/fleet-connect/.codex-plugin/plugin.json
 !packages/fleet-connect/.mcp.json
-!packages/fleet-connect/codex-mcp.json
+!packages/fleet-connect/plugin.json
+!packages/fleet-connect/mcp.json
 !packages/fleet-connect/skills/
 !packages/fleet-connect/skills/fleet-connect/
 !packages/fleet-connect/skills/fleet-connect/SKILL.md
