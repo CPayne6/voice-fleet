@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sign in to Fleet</title>
+  <link rel="stylesheet" href="/owner.css">
+</head>
+<body>
+  <main class="card">
+    <div class="brand"><span class="mark" aria-hidden="true">F</span> VOICE FLEET</div>
+    <section id="welcome" aria-labelledby="welcome-title">
+      <p class="eyebrow">LOCAL DEVELOPMENT</p>
+      <h1 id="welcome-title">Sign in to Fleet</h1>
+      <p>This temporary development session trusts the person using this PC. It is not a verified Fleet account.</p>
+      <button id="signin" type="button">Continue on this PC</button>
+      <p class="hint">Only continue if you started this connection.</p>
+    </section>
+    <section id="review" hidden aria-labelledby="review-title">
+      <p class="eyebrow">CONNECTION REQUEST</p>
+      <h1 id="review-title" tabindex="-1">Connect this chat?</h1>
+      <p>Check the chat and choose what Fleet can do.</p>
+      <ul id="sessions" class="sessions" aria-label="Requested chats"></ul>
+      <fieldset>
+        <legend>Access</legend>
+        <label class="choice"><input type="radio" name="grant" value="read" checked><span><strong>Read only</strong><small>See the session status.</small></span></label>
+        <label class="choice"><input type="radio" name="grant" value="followup"><span><strong>Read and send instructions</strong><small>Send a request while this chat is listening.</small></span></label>
+      </fieldset>
+      <p class="hint">This chat keeps its normal tool permissions. Phone requests cannot approve actions.</p>
+      <details><summary>Connection details</summary><p>This is a temporary local development grant. The agent supplied these chat names; verify them before continuing.</p><p id="expiry"></p></details>
+      <button id="approve" type="button">Grant access</button>
+    </section>
+    <section id="complete" hidden aria-labelledby="complete-title">
+      <p class="eyebrow">ACCESS GRANTED</p><h1 id="complete-title" tabindex="-1">You're all set</h1>
+      <p>Return to your chat to continue. This is a local development session.</p>
+    </section>
+    <p id="error" class="error" role="alert" hidden></p>
+  </main>
+  <script src="/dev.js" defer></script>
+</body>
+</html>
