@@ -63,3 +63,7 @@
 !packages/fleet-connect/skills/fleet-connect/SKILL.md
 !packages/fleet-connect/vendor/
 !packages/fleet-connect/vendor/agent-sdk.cjs
+
+!packages/fleet-connect/hooks/
+!packages/fleet-connect/hooks/hooks.json
+!packages/fleet-connect/hooks/pre-tool.cjs

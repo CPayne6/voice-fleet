@@ -6,6 +6,36 @@ const path = require('node:path');
 const { createServer: makeServer, providerPreflight } = require('./plugin-server.cjs');
 const createServer = (options) => makeServer({ preflight: async () => ({ version: '1.2.3' }), ...options });
 const tick = () => new Promise((r) => setImmediate(r));
+test('cooperative calls stay bound to the verified chat and cancellation stops a waiter', async () => {
+  let state='idle', calls=0, disconnected=0;
+  const runtime={status:()=>({state}),linkExisting:async input=>{assert.equal(input.localIdentity,'codex:thread-a');state='linked';},
+    waitExisting:({signal})=>new Promise(resolve=>{calls++;if(signal.aborted)resolve(null);else signal.addEventListener('abort',()=>resolve(null),{once:true});}),
+    replyExisting:async()=>({state:'completed'}),disconnect:async()=>{disconnected++;state='revoked';},close:async()=>{}};
+  const s=createServer({provider:'codex',runtime,identify:({params})=>params._meta?.trusted ?? null,
+    requestSetup:async input=>{assert.equal(input.mode,'existing');return {provider:'codex',workspace:input.workspace};}});
+  const params=id=>({name:'link_this_chat',arguments:{},_meta:{trusted:id}});
+  assert.equal((await s.call('link_this_chat',{},params('thread-a'))).state,'pending');await tick();
+  await assert.rejects(s.call('link_this_chat',{},params('thread-b')));
+  await assert.rejects(s.call('connect',{}));
+  await assert.rejects(s.call('wait_for_phone',{},params(null)));
+  const signal=new AbortController();const wait=s.call('wait_for_phone',{},params('thread-a'),signal.signal);await tick();signal.abort();
+  assert.equal((await wait).state,'waiting');assert.equal(calls,1);
+  await assert.rejects(s.call('reply_to_phone',{receipt:'r',answer:'x'.repeat(501)},params('thread-a')));
+  await assert.rejects(s.call('disconnect',{},params('thread-b')));
+  assert.equal((await s.call('disconnect',{},params('thread-a'))).state,'revoked');assert.equal(disconnected,1);
+  await s.close();
+});
+test('MCP cancellation notification aborts only the matching in-flight request', async () => {
+  const { PassThrough }=require('node:stream'), { serve }=require('./plugin-server.cjs');
+  const input=new PassThrough(), output=new PassThrough();let seen,closed=false, text='';
+  output.setEncoding('utf8');output.on('data',chunk=>{text+=chunk;});
+  serve({call:(_name,_args,_params,signal)=>new Promise(resolve=>{seen=signal;signal.addEventListener('abort',()=>resolve({state:'waiting'}),{once:true});}),close:async()=>{closed=true;}},input,output);
+  input.write(JSON.stringify({jsonrpc:'2.0',id:17,method:'tools/call',params:{name:'wait_for_phone',arguments:{}}})+'\n');
+  await tick();assert.ok(seen);assert.equal(seen.aborted,false);
+  input.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:18}})+'\n');await tick();assert.equal(seen.aborted,false);
+  input.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:17}})+'\n');await tick();
+  assert.equal(seen.aborted,true);assert.match(text,/"id":17/);input.end();await tick();assert.equal(closed,true);
+});
 test('connect requires explicit action, passes provider, and reports linked without exposing setup', async () => {
   let setupCalls = 0,
     state = 'idle',
@@ -178,7 +208,7 @@ test('portable Codex manifest is schema-declared and cache version matches Claud
   assert.equal(mcp.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
   assert.equal(mcp.mcpServers['fleet-connect'].type, 'stdio');
   assert.equal(plugin.version, claude.version);
-  assert.equal(plugin.version, '0.1.2');
+  assert.equal(plugin.version, '0.1.3');
   assert.equal(
     require('node:fs').existsSync(require('node:path').join(__dirname, '.codex-plugin/plugin.json')),
     false,
