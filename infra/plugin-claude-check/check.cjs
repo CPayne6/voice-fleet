@@ -47,4 +47,3 @@ try {
   console.error('FAIL', e.stderr?.toString().replaceAll(root,'<temporary>') || e.message);
   process.exitCode = 1;
 } finally { fs.rmSync(root,{recursive:true,force:true,maxRetries:30,retryDelay:100}); }
-
