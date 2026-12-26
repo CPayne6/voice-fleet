@@ -139,3 +139,30 @@ test('Chrome completes the reviewed local setup form', {skip:process.env.FLEET_S
   }});
   const result=await setup;assert.equal(result.alias,'atlas');assert.equal(result.shareAnswers,false);
 });
+
+test('existing-chat consent pins the host project and explains inherited permissions', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-existing-setup-')),other=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-other-setup-'));
+  t.after(()=>{fs.rmSync(dir,{recursive:true,force:true});fs.rmSync(other,{recursive:true,force:true});});
+  const setup=requestSetup({provider:'claude',mode:'existing',workspace:dir,openBrowser:async url=>{
+    const root=new URL(url),headers={origin:root.origin,'content-type':'application/x-www-form-urlencoded'};
+    const html=await (await fetch(url)).text();assert.match(html,/links the current chat/i);assert.match(html,/normal tool permissions/i);assert.match(html,/cannot approve permissions/i);assert.match(html,/only while this chat is waiting/i);assert.match(html,/readonly/);assert.doesNotMatch(html,/new Fleet-managed session/i);
+    const form=new URLSearchParams({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid',workspace:other,alias:'atlas',action:'review'});
+    assert.equal((await fetch(url,{method:'POST',headers,body:form})).status,400);
+    form.set('workspace',dir);const review=await fetch(url,{method:'POST',headers,body:form});assert.equal(review.status,200);const reviewHtml=await review.text();assert.match(reviewHtml,/current chat/i);assert.match(reviewHtml,/Share bounded answers: <strong>Off/);
+    form.set('action','confirm');assert.equal((await fetch(url,{method:'POST',headers,body:form})).status,200);
+  }});
+  const result=await setup;assert.equal(result.workspace,fs.realpathSync(dir));assert.equal(result.shareAnswers,false);
+});
+
+test('Chrome reviews current-chat permissions and fixed project', {skip:process.env.FLEET_SETUP_BROWSER_CHECK!=='1'}, async t => {
+  const {chromium}=require(require.resolve('playwright-core',{paths:[path.resolve(__dirname,'../../apps/control')]}));
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-existing-form-')),browser=await chromium.launch({channel:'chrome',headless:true});
+  t.after(async()=>{await browser.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const page=await browser.newPage({viewport:{width:390,height:844}});
+  const setup=requestSetup({provider:'codex',mode:'existing',workspace:dir,fetcher:async()=>Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid'}),openBrowser:async url=>{
+    await page.goto(url);assert.equal(await page.getByLabel('Absolute local project directory').getAttribute('readonly'),'');assert.match(await page.locator('main').innerText(),/normal tool permissions/i);
+    await page.getByLabel('Fleet device HTTPS address').fill('https://device.invalid');await page.getByLabel('Project alias').fill('atlas');await page.getByRole('button',{name:'Review connection'}).click();
+    await page.getByRole('heading',{name:'Confirm this connection'}).waitFor();assert.match(await page.locator('main').innerText(),/current chat/i);assert.match(await page.locator('main').innerText(),/Share bounded answers: Off/i);await page.getByRole('button',{name:'Confirm connection'}).click();
+  }});
+  assert.equal((await setup).workspace,fs.realpathSync(dir));
+});
