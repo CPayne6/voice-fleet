@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { migrate } from './database';
 import { HostedDevices } from './hosted-devices';
+import { HostedBrokers } from './hosted-broker';
 import { createHostedHttp } from './hosted-http';
 import { ownerMarker } from './owner-marker';
 import type { Server } from 'node:http';
@@ -12,9 +13,10 @@ test('separate owner and device routes enforce authentication and isolate owners
   const db=new PGlite(); let a:Server|undefined,b:Server|undefined;
   try {
     await migrate(sql=>db.exec(sql));
-    const apps=createHostedHttp(new HostedDevices(db,'https://owner.example.invalid'),async token=>{
+    const store=new HostedDevices(db,'https://owner.example.invalid'),brokers=new HostedBrokers(store);
+    const apps=createHostedHttp(store,async token=>{
       if(!['alice','bob'].includes(token)) throw Error('invalid');return {issuer:'https://issuer.example',subject:token};
-    },'https://owner.example.invalid');
+    },'https://owner.example.invalid',brokers);
     a=apps.owner.listen(0,'127.0.0.1');b=apps.device.listen(0,'127.0.0.1');
     await Promise.all([new Promise<void>(r=>a!.once('listening',r)),new Promise<void>(r=>b!.once('listening',r))]);
     const base=(server:Server)=>`http://127.0.0.1:${(server.address() as {port:number}).port}`;
@@ -37,8 +39,13 @@ test('separate owner and device routes enforce authentication and isolate owners
     const result:any=await (await call(b,`/api/devices/${pending.id}/claim`,{},headers)).json();
     assert.equal(result.bindings.length,1);
     assert.deepEqual(await (await call(b,`/api/devices/${pending.id}/claim`,{},headers)).json(),result);
+    assert.equal((await (await call(a,'/api/devices',undefined,alice)).json() as any).bindings[0].connectorOnline,false);
+    const binding=result.bindings[0];
+    assert.equal((await call(b,`/api/devices/${pending.id}/bindings/${binding.id}/poll-operations`,{sessionId:binding.sessionId,generation:binding.generation},headers)).status,200);
+    assert.equal((await (await call(a,'/api/devices',undefined,alice)).json() as any).bindings[0].connectorOnline,true);
     assert.deepEqual((await (await call(a,'/api/devices',undefined,bob)).json() as any).bindings,[]);
     assert.equal((await call(a,`/api/devices/${pending.id}/revoke`,{},alice)).status,204);
+    assert.deepEqual((await (await call(a,'/api/devices',undefined,alice)).json() as any).bindings,[]);
     assert.equal((await call(b,`/api/devices/${pending.id}/claim`,{},headers)).status,409);
   } finally {await Promise.all([a,b].filter(Boolean).map(server=>new Promise<void>(resolve=>server!.close(()=>resolve()))));await db.close();}
 });

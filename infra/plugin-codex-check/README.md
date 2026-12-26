@@ -1,0 +1,5 @@
+# Isolated Codex app-server probe
+
+Run `node infra/plugin-codex-check/probe.cjs` with Node 22 and Codex on PATH. It creates a disposable Codex home and a loopback-only scripted provider, then starts a stdio app-server using fixture-only credentials. It creates two loaded threads, holds the first response while the second completes, and checks each answer against its returned thread and turn IDs. A subsequent simulated desktop message on the first thread has its own turn ID and answer; cross-thread and wrong-turn items are excluded. A fabricated active-turn steer must receive an RPC error, not a timeout. The fixture terminates the child and removes its temporary home.
+
+The second same-thread message is sequential: this does not demonstrate safe attribution for simultaneous competing inputs inside one active turn, live attachment, actual desktop clients, reconnects, or permissions. `codex queue --help` describes enqueueing and optional resume; success does not establish processing or response attribution. Existing-thread support remains disabled until consent and those guarantees are proven. No real user state or provider is used.

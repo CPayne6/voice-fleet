@@ -35,7 +35,7 @@ export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:s
   }));
   owner.post('/api/devices/preview',route(async(req,res)=>{if(!exact(req.body,['code'])) {res.sendStatus(400);return;}res.json(await store.preview(res.locals.owner,req.body.code));}));
   owner.post('/api/devices/:id/approve',route(async(req,res)=>{if(!exact(req.body,['grant'])) {res.sendStatus(400);return;}await store.approve(res.locals.owner,String(req.params.id),req.body.grant as HostedGrant);notify?.(res.locals.owner);res.sendStatus(204);}));
-  owner.get('/api/devices',route(async(_req,res)=>{res.json({bindings:await store.list(res.locals.owner)});}));
+  owner.get('/api/devices',route(async(_req,res)=>{const owner=res.locals.owner as HostedOwner;const bindings=await store.list(owner);res.json({bindings:bindings.map(binding=>({...binding,connectorOnline:brokers?brokers.online(owner,binding):null}))});}));
   owner.post('/api/devices/:id/revoke',route(async(req,res)=>{await store.revokeDevice(res.locals.owner,String(req.params.id));notify?.(res.locals.owner);res.sendStatus(204);}));
   owner.post('/api/devices/:id/bindings/:binding/revoke',route(async(req,res)=>{await store.revoke(res.locals.owner,String(req.params.id),String(req.params.binding));notify?.(res.locals.owner);res.sendStatus(204);}));
   if(brokers) {
