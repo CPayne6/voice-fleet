@@ -25,6 +25,13 @@ test('cooperative calls stay bound to the verified chat and cancellation stops a
   assert.equal((await s.call('disconnect',{},params('thread-a'))).state,'revoked');assert.equal(disconnected,1);
   await s.close();
 });
+test('interrupted status gives fixed recovery guidance without private runtime text', async () => {
+  const runtime={status:()=>({state:'interrupted',notice:'private detail'}),close:async()=>{},disconnect:async()=>{}};
+  const s=createServer({provider:'claude',runtime,requestSetup:async()=>{}});
+  const result=await s.call('status',{});
+  assert.match(result.notice,/Revoke this grant/);assert.doesNotMatch(JSON.stringify(result),/private detail/);
+  await s.close();
+});
 test('MCP cancellation notification aborts only the matching in-flight request', async () => {
   const { PassThrough }=require('node:stream'), { serve }=require('./plugin-server.cjs');
   const input=new PassThrough(), output=new PassThrough();let seen,closed=false, text='';

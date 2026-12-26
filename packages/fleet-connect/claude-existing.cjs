@@ -29,7 +29,7 @@ function tool(value) {
 }
 function issue(input, { home = os.homedir(), now = Date.now } = {}) {
   const name = tool(input?.tool_name);
-  if (!name || input.hook_event_name !== 'PreToolUse' || input.agent_id || typeof input.session_id !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.session_id) || typeof input.cwd !== 'string' || !path.isAbsolute(input.cwd) || !input.tool_input || typeof input.tool_input !== 'object' || Array.isArray(input.tool_input)) throw Error('Unavailable');
+  if (!name || input.hook_event_name !== 'PreToolUse' || input.agent_id || typeof input.session_id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(input.session_id) || typeof input.cwd !== 'string' || !path.isAbsolute(input.cwd) || !input.tool_input || typeof input.tool_input !== 'object' || Array.isArray(input.tool_input)) throw Error('Unavailable');
   const workspace = fs.realpathSync(input.cwd);
   if (!fs.statSync(workspace).isDirectory()) throw Error('Unavailable');
   const args = {...input.tool_input}; delete args._fleetProof;
@@ -40,7 +40,7 @@ function issue(input, { home = os.homedir(), now = Date.now } = {}) {
   if (!stat.isDirectory() || stat.isSymbolicLink() || (process.platform !== 'win32' && (stat.mode & 0o077))) throw Error('Unavailable');
   // Stale records contain only protected identity and a digest; prune a bounded set.
   for (const entry of fs.readdirSync(dir).slice(0,256)) {
-    if (!/^[a-f0-9]{64}\.json$/.test(entry)) continue;
+    if (!/^(?:[a-f0-9]{64}\.json|\.claim-[a-f0-9-]{36})$/i.test(entry)) continue;
     const file = path.join(dir,entry);
     try { if (now() - fs.lstatSync(file).mtimeMs > ttl) fs.unlinkSync(file); } catch {}
   }
@@ -58,7 +58,7 @@ function claudeIdentity({ params, home = os.homedir(), now = Date.now } = {}) {
     let record;
     try { record=load(claimed); } finally { try { fs.unlinkSync(claimed); } catch {} }
     const age=now()-record.created;
-    if (!Number.isFinite(age) || age<0 || age>ttl || record.name!==name || record.digest!==argsDigest(args) || typeof record.sessionId!=='string' || !/^[a-f0-9-]{36}$/i.test(record.sessionId) || typeof record.workspace!=='string' || !path.isAbsolute(record.workspace)) return null;
+    if (!Number.isFinite(age) || age<0 || age>ttl || record.name!==name || record.digest!==argsDigest(args) || typeof record.sessionId!=='string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(record.sessionId) || typeof record.workspace!=='string' || !path.isAbsolute(record.workspace)) return null;
     return { localIdentity:'claude:'+record.sessionId, workspace:record.workspace };
   } catch { return null; }
 }

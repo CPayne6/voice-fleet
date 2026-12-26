@@ -148,11 +148,11 @@ function createServer({
     if (name === 'reply_to_phone') {
       if(keys!=='answer,receipt' || typeof args.receipt!=='string' || typeof args.answer!=='string' || args.receipt.length>200 || args.answer.length>500) throw Error('Invalid arguments');
     } else if(keys) throw Error('No arguments accepted');
-    if (name === 'status')
-      return {
-        state: pending ? 'pending' : failed ? 'interrupted' : runtime.status().state,
-        ...(failed ? { notice: 'Setup or connection failed. Try Connect again.' } : {}),
-      };
+    if (name === 'status') {
+      const state=pending ? 'pending' : failed ? 'interrupted' : runtime.status().state;
+      return {state,...(failed ? {notice:'Setup or connection failed. Try Connect again.'} :
+        state==='interrupted' ? {notice:'Outcome unknown. Revoke this grant in Fleet, then disconnect and connect again.'} : {})};
+    }
     if (name === 'disconnect') {
       const setupOnly = phase === 'setup';
       cancel();
