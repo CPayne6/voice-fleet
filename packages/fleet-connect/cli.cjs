@@ -33,7 +33,8 @@ function eventFresh(event,now=Date.now()){const when=Date.parse(event?.occurredA
 const delayedRetry=new Map(),delayedInFlight=new Set();
 function delayedEligible(event,now=Date.now()){const when=Date.parse(event?.occurredAt);return ['completed','failed'].includes(event?.kind)&&Number.isFinite(when)&&when<=now+30000&&when>=now-24*60*60*1000;}
 function removeEvent(file,id,eventId){mutate(file,state=>{if(state.revoked)throw Error('Locally revoked');const binding=state.bindings.find(x=>x.id===id);if(!binding)throw Error('Binding removed');binding.outbox=(binding.outbox||[]).filter(x=>x.id!==eventId);});}
-async function runOnce(file,memberId,send=post,executeFn=execute){
+async function runOnce(file,memberId,send=post,executeFn=execute,externalGuard=()=>{}){
+ externalGuard();
  const current=load(file);if(current.revoked)throw Error('Locally revoked');const active=current.bindings.find(x=>x.id===memberId);if(!active)return;
  const base='/api/devices/'+current.id+'/bindings/'+active.id;
  for(const event of active.outbox||[]){
@@ -48,8 +49,8 @@ async function runOnce(file,memberId,send=post,executeFn=execute){
  if(typeof item.id!=='string'||item.id.length>64||item.sessionId!==active.sessionId||item.generation!==active.generation)throw Error('Stale binding');
  if(active.interrupted&&item.op!=='progress')return;
  const check=latest=>{if(latest.revoked||latest.id!==current.id||latest.origin!==current.origin||latest.proof!==current.proof)throw Error('Stale binding');const binding=latest.bindings.find(x=>x.id===active.id);if(!binding||['sessionId','generation','provider','workspace','grant','shareAnswers','allowEdits'].some(key=>binding[key]!==active[key]))throw Error('Stale binding');return binding;};
- const persist=updated=>mutate(file,latest=>{const binding=check(latest);const i=latest.bindings.indexOf(binding);latest.bindings[i]={...binding,requests:updated.requests,providerId:updated.providerId,outbox:updated.outbox,lastAnswer:updated.lastAnswer,lastEditStatus:updated.lastEditStatus,turnState:updated.turnState,interrupted:updated.interrupted};});
- const guard=()=>{check(load(file));};
+ const persist=updated=>mutate(file,latest=>{externalGuard();const binding=check(latest);const i=latest.bindings.indexOf(binding);latest.bindings[i]={...binding,requests:updated.requests,providerId:updated.providerId,outbox:updated.outbox,lastAnswer:updated.lastAnswer,lastEditStatus:updated.lastEditStatus,turnState:updated.turnState,interrupted:updated.interrupted};});
+ const guard=()=>{externalGuard();check(load(file));};
  const sameMap=(a,b)=>JSON.stringify(Object.entries(a||{}).sort())===JSON.stringify(Object.entries(b||{}).sort());
  let editCapability;
  if(item.op==='followup'&&active.allowEdits===true&&active.grant==='followup'){
