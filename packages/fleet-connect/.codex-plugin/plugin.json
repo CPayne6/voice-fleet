@@ -1,0 +1,14 @@
+{
+  "name": "fleet-connect",
+  "version": "0.1.0",
+  "description": "Connect a new Fleet-managed Codex session",
+  "skills": "./skills/",
+  "mcpServers": "./codex-mcp.json",
+  "interface": {
+    "displayName": "Fleet Connect",
+    "shortDescription": "Connect a new Fleet-managed session",
+    "longDescription": "Connect and manage a new Fleet-managed agent session with explicit local consent.",
+    "developerName": "Voice Fleet",
+    "category": "Developer tools"
+  }
+}

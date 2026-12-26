@@ -1,0 +1,13 @@
+{
+  "name": "fleet",
+  "owner": {
+    "name": "Voice Fleet"
+  },
+  "plugins": [
+    {
+      "name": "fleet-connect",
+      "source": "./packages/fleet-connect",
+      "description": "Connect a new Fleet-managed agent session"
+    }
+  ]
+}

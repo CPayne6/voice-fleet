@@ -1,0 +1,7 @@
+# Fleet Connect plugin
+
+This local beta creates a **new Fleet-managed session**. It does not attach to the current Claude Code or Codex conversation. Node.js 22 and a locally installed provider CLI are required. The plugin opens local setup only after an explicit Connect action; review both origins, workspace and alias there. Owner approval is separate. No edits are enabled. Sharing answers is opt-in. Disconnect stops the local connection; revoke the owner grant separately.
+
+For Claude Code, add the repository as a marketplace and install `fleet-connect@fleet`, then reload plugins or start a new session. For Codex, add the repository marketplace and install the same named plugin in a supported local client. Ask the assistant to connect, check status or disconnect. Setup and owner verification occur in your browser, not in the conversation. A pending or interrupted status does not mean a session was linked.
+
+The local package includes its Fleet SDK dependency and does not require `npm install` in the plugin folder. Local stdio support and a compatible Node executable are required. Plugin installation and availability differ by client; this beta does not provide channels, live attachment, automatic permissions, or public-directory distribution. Official package references: https://code.claude.com/docs/en/plugins/create-marketplace and https://developers.openai.com/plugins/build/plugins.
