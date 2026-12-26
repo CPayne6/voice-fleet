@@ -10,13 +10,13 @@ test('explicit review and confirmation return the canonical local project', asyn
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-setup-'));
   t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
   let base;
-  const setup = requestSetup({ provider:'codex', openBrowser: async url => {
+  const setup = requestSetup({ serviceOrigin:null, provider:'codex', openBrowser: async url => {
     base = new URL(url);
     const page = await fetch(url);
     assert.equal(page.status, 200);
     assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
     assert.equal(page.headers.get('cache-control'), 'no-store');
-    assert.match(await page.text(), /new Fleet-managed session/i);
+    assert.match(await page.text(), /Fleet sign-in isn.t configured/i);
     const body = new URLSearchParams({ deviceOrigin:'https://device.invalid', ownerOrigin:'https://owner.invalid', workspace:dir, alias:'atlas', action:'confirm' });
     const send = (data, extra = {}) => fetch(url, {method:'POST', headers:{origin:base.origin,'content-type':'application/x-www-form-urlencoded',...extra},body:data});
     assert.equal((await send(body)).status, 400, 'confirmation requires a review');
@@ -43,7 +43,7 @@ test('malformed input and untrusted host cannot create a session', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-setup-'));
   t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
   const abort = new AbortController();
-  const setup = requestSetup({ provider:'claude', signal:abort.signal, openBrowser: async url => {
+  const setup = requestSetup({ serviceOrigin:null, provider:'claude', signal:abort.signal, openBrowser: async url => {
     const root = new URL(url);
     const body = new URLSearchParams({deviceOrigin:'https://same.invalid',ownerOrigin:'https://SAME.invalid/',workspace:dir,alias:'bad alias',action:'review'});
     const bad = await fetch(url,{method:'POST',headers:{origin:root.origin,'content-type':'application/x-www-form-urlencoded'},body});
@@ -62,15 +62,15 @@ test('malformed input and untrusted host cannot create a session', async t => {
 test('cancelled and invalid setup requests never launch a browser', async () => {
   const abort = new AbortController(); abort.abort();
   let opened = false;
-  await assert.rejects(requestSetup({provider:'claude',signal:abort.signal,openBrowser:()=>{opened=true;}}), /cancelled/);
-  await assert.rejects(requestSetup({provider:'other',openBrowser:()=>{opened=true;}}), /Invalid/);
+  await assert.rejects(requestSetup({ serviceOrigin:null,provider:'claude',signal:abort.signal,openBrowser:()=>{opened=true;}}), /cancelled/);
+  await assert.rejects(requestSetup({ serviceOrigin:null,provider:'other',openBrowser:()=>{opened=true;}}), /Invalid/);
   assert.equal(opened,false);
 });
 
 test('discovers only the requested device origin and freezes it for confirmation', async t => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-discovery-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   let calls=0;
-  const setup=requestSetup({provider:'claude',fetcher:async (url,options)=>{
+  const setup=requestSetup({ serviceOrigin:null,provider:'claude',fetcher:async (url,options)=>{
     calls++;assert.equal(url.href,'https://device.invalid/.well-known/voice-fleet');
     assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');
     assert.equal(options.headers.authorization,undefined);
@@ -89,11 +89,11 @@ test('discovers only the requested device origin and freezes it for confirmation
 
 test('invalid discovery fails closed and manual owner remains available', async t => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-discovery-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-  const setup=requestSetup({provider:'codex',fetcher:async()=>Response.json({deviceOrigin:'https://other.invalid',ownerOrigin:'https://owner.invalid'}),openBrowser:async url=>{
+  const setup=requestSetup({ serviceOrigin:null,provider:'codex',fetcher:async()=>Response.json({deviceOrigin:'https://other.invalid',ownerOrigin:'https://owner.invalid'}),openBrowser:async url=>{
     const root=new URL(url),headers={origin:root.origin,'content-type':'application/x-www-form-urlencoded'};
     const body=new URLSearchParams({deviceOrigin:'https://device.invalid',ownerOrigin:'',workspace:dir,alias:'atlas',action:'review'});
     const failed=await fetch(url,{method:'POST',headers,body});assert.equal(failed.status,400);
-    assert.match(await failed.text(),/enter the owner sign-in address under Advanced/);
+    assert.match(await failed.text(),/Check your Fleet address and project in Advanced settings/);
     body.set('ownerOrigin','https://owner.invalid');assert.equal((await fetch(url,{method:'POST',headers,body})).status,200);
     body.set('action','confirm');assert.equal((await fetch(url,{method:'POST',headers,body})).status,200);
   }});
@@ -108,12 +108,12 @@ test('redirects, invalid origin metadata and oversized discovery never become a 
     Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://device.invalid'}),
     new Response('x'.repeat(5000),{headers:{'content-type':'application/json'}}),
   ];
-  const setup=requestSetup({provider:'codex',signal:abort.signal,fetcher:async()=>replies.shift(),openBrowser:async url=>{
+  const setup=requestSetup({ serviceOrigin:null,provider:'codex',signal:abort.signal,fetcher:async()=>replies.shift(),openBrowser:async url=>{
     const root=new URL(url),headers={origin:root.origin,'content-type':'application/x-www-form-urlencoded'};
     for(let i=0;i<4;i++){
       const body=new URLSearchParams({deviceOrigin:'https://device.invalid',ownerOrigin:'',workspace:dir,alias:'atlas',action:'review'});
       const response=await fetch(url,{method:'POST',headers,body});assert.equal(response.status,400);
-      assert.doesNotMatch(await response.text(),/Confirm this connection/);
+      assert.doesNotMatch(await response.text(),/Review connection/);
     }
     abort.abort();
   }});
@@ -126,16 +126,18 @@ test('Chrome completes the reviewed local setup form', {skip:process.env.FLEET_S
   const browser=await chromium.launch({channel:'chrome',headless:true});
   t.after(async()=>{await browser.close();fs.rmSync(dir,{recursive:true,force:true});});
   const page=await browser.newPage({viewport:{width:390,height:844}});
-  const setup=requestSetup({provider:'codex',fetcher:async()=>Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid'}),openBrowser:async url=>{
+  const setup=requestSetup({ serviceOrigin:null,provider:'codex',fetcher:async()=>Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid'}),openBrowser:async url=>{
     await page.goto(url);
-    await page.getByLabel('Fleet device HTTPS address').fill('https://device.invalid');
+    await page.getByText('Use your own Fleet server').click();
+    await page.getByText('Connection settings',{exact:true}).click();
+    await page.getByLabel('Fleet server').fill('https://device.invalid');
     await page.getByLabel('Absolute local project directory').fill(dir);
-    await page.getByLabel('Project alias').fill('atlas');
-    await page.getByRole('button',{name:'Review connection'}).click();
-    await page.getByRole('heading',{name:'Confirm this connection'}).waitFor();
+    await page.getByLabel('Chat name').fill('atlas');
+    await page.getByRole('button',{name:'Continue with your server'}).click();
+    await page.getByRole('heading',{name:'Review connection'}).waitFor();
     assert.equal(await page.getByText('https://owner.invalid',{exact:true}).count(),1);
     assert.equal(await page.getByText(fs.realpathSync(dir),{exact:true}).count(),1);
-    await page.getByRole('button',{name:'Confirm connection'}).click();
+    await page.getByRole('button',{name:'Sign in with Fleet'}).click();
   }});
   const result=await setup;assert.equal(result.alias,'atlas');assert.equal(result.shareAnswers,false);
 });
@@ -143,12 +145,12 @@ test('Chrome completes the reviewed local setup form', {skip:process.env.FLEET_S
 test('existing-chat consent pins the host project and explains inherited permissions', async t => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-existing-setup-')),other=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-other-setup-'));
   t.after(()=>{fs.rmSync(dir,{recursive:true,force:true});fs.rmSync(other,{recursive:true,force:true});});
-  const setup=requestSetup({provider:'claude',mode:'existing',workspace:dir,openBrowser:async url=>{
+  const setup=requestSetup({ serviceOrigin:null,provider:'claude',mode:'existing',workspace:dir,openBrowser:async url=>{
     const root=new URL(url),headers={origin:root.origin,'content-type':'application/x-www-form-urlencoded'};
-    const html=await (await fetch(url)).text();assert.match(html,/links the current chat/i);assert.match(html,/normal tool permissions/i);assert.match(html,/cannot approve permissions/i);assert.match(html,/only while this chat is waiting/i);assert.match(html,/readonly/);assert.doesNotMatch(html,/new Fleet-managed session/i);
+    const html=await (await fetch(url)).text();assert.match(html,/links the current chat/i);assert.match(html,/normal tool permissions/i);assert.match(html,/cannot approve permissions/i);assert.match(html,/only while this chat is waiting/i);assert.match(html,/readonly/);assert.doesNotMatch(html,/This creates a new Fleet-managed session/i);
     const form=new URLSearchParams({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid',workspace:other,alias:'atlas',action:'review'});
     assert.equal((await fetch(url,{method:'POST',headers,body:form})).status,400);
-    form.set('workspace',dir);const review=await fetch(url,{method:'POST',headers,body:form});assert.equal(review.status,200);const reviewHtml=await review.text();assert.match(reviewHtml,/current chat/i);assert.match(reviewHtml,/Share bounded answers: <strong>Off/);
+    form.set('workspace',dir);const review=await fetch(url,{method:'POST',headers,body:form});assert.equal(review.status,200);const reviewHtml=await review.text();assert.match(reviewHtml,/this chat/i);assert.match(reviewHtml,/Share bounded answers: <strong>Off/);
     form.set('action','confirm');assert.equal((await fetch(url,{method:'POST',headers,body:form})).status,200);
   }});
   const result=await setup;assert.equal(result.workspace,fs.realpathSync(dir));assert.equal(result.shareAnswers,false);
@@ -159,10 +161,41 @@ test('Chrome reviews current-chat permissions and fixed project', {skip:process.
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-existing-form-')),browser=await chromium.launch({channel:'chrome',headless:true});
   t.after(async()=>{await browser.close();fs.rmSync(dir,{recursive:true,force:true});});
   const page=await browser.newPage({viewport:{width:390,height:844}});
-  const setup=requestSetup({provider:'codex',mode:'existing',workspace:dir,fetcher:async()=>Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid'}),openBrowser:async url=>{
-    await page.goto(url);assert.equal(await page.getByLabel('Plugin working directory').getAttribute('readonly'),'');assert.match(await page.locator('main').innerText(),/normal tool permissions/i);
-    await page.getByLabel('Fleet device HTTPS address').fill('https://device.invalid');await page.getByLabel('Project alias').fill('atlas');await page.getByRole('button',{name:'Review connection'}).click();
-    await page.getByRole('heading',{name:'Confirm this connection'}).waitFor();assert.match(await page.locator('main').innerText(),/current chat/i);assert.match(await page.locator('main').innerText(),/Share bounded answers: Off/i);await page.getByRole('button',{name:'Confirm connection'}).click();
+  const setup=requestSetup({ serviceOrigin:null,provider:'codex',mode:'existing',workspace:dir,fetcher:async()=>Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid'}),openBrowser:async url=>{
+    await page.goto(url);await page.getByText('Use your own Fleet server').click();await page.getByText('Connection settings',{exact:true}).click();
+    assert.equal(await page.getByLabel('Plugin working directory').getAttribute('readonly'),'');assert.match(await page.locator('main').innerText(),/normal tool permissions/i);
+    await page.getByLabel('Fleet server').fill('https://device.invalid');await page.getByLabel('Chat name').fill('atlas');await page.getByRole('button',{name:'Continue with your server'}).click();
+    await page.getByRole('heading',{name:'Review connection'}).waitFor();assert.match(await page.locator('main').innerText(),/this chat/i);await page.getByText('Connection details').click();assert.match(await page.locator('main').innerText(),/Share bounded answers: Off/i);await page.getByRole('button',{name:'Sign in with Fleet'}).click();
   }});
   assert.equal((await setup).workspace,fs.realpathSync(dir));
+});
+
+test('configured origin is fixed, private and requires explicit reviewed approval',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-signin-config-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));let calls=0;
+ const setup=requestSetup({provider:'codex',mode:'existing',workspace:dir,serviceOrigin:'https://device.invalid',defaultAlias:'chat-123abc',fetcher:async(url,options)=>{calls++;assert.equal(url.href,'https://device.invalid/.well-known/voice-fleet');assert.equal(options.credentials,'omit');assert.equal(options.headers.authorization,undefined);return Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid'});},openBrowser:async url=>{
+   const base=new URL(url),headers={origin:base.origin,'content-type':'application/x-www-form-urlencoded'},page=await(await fetch(url)).text();assert.match(page,/Continue to Fleet/);assert.match(page,/chat-123abc/);assert.doesNotMatch(page,/type="password"|client.?secret|bearer/i);
+   const form=new URLSearchParams({deviceOrigin:'https://evil.invalid',ownerOrigin:'',workspace:dir,alias:'chat-123abc',action:'review'}),send=()=>fetch(url,{method:'POST',headers,body:form});assert.equal((await send()).status,400);assert.equal(calls,0);
+   form.set('deviceOrigin','https://device.invalid');form.set('ownerOrigin','https://evil.invalid');assert.equal((await send()).status,400);assert.equal(calls,0);
+   form.set('ownerOrigin','');const review=await send();assert.equal(review.status,200);assert.match(await review.text(),/Review connection/);assert.equal(calls,1);
+   form.set('ownerOrigin','https://owner.invalid');form.set('action','confirm');const changed=new URLSearchParams(form);changed.set('alias','other');assert.equal((await fetch(url,{method:'POST',headers,body:changed})).status,400);assert.equal((await send()).status,200);
+ }});const result=await setup;assert.equal(result.alias,'chat-123abc');assert.equal(result.shareAnswers,false);assert.equal(result.ownerOrigin,'https://owner.invalid');
+});
+
+test('configured sign-in works on phone and desktop without credential fields', {skip:process.env.FLEET_SETUP_BROWSER_CHECK!=='1'}, async t=>{
+ const {chromium}=require(require.resolve('playwright-core',{paths:[path.resolve(__dirname,'../../apps/control')]}));const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-responsive-')),browser=await chromium.launch({channel:'chrome',headless:true});t.after(async()=>{await browser.close();fs.rmSync(dir,{recursive:true,force:true});});
+ const out=process.env.FLEET_SIGNIN_SCREENSHOTS;if(out)fs.mkdirSync(out,{recursive:true});
+ for(const [name,width,height] of [['phone',390,844],['desktop',1440,900]]){
+  const page=await browser.newPage({viewport:{width,height}});
+  const setup=requestSetup({provider:'codex',mode:'existing',workspace:dir,serviceOrigin:'https://device.invalid',defaultAlias:'chat-123abc',fetcher:async()=>Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid'}),openBrowser:async url=>{
+   await page.goto(url);assert.equal(await page.getByRole('heading',{name:'Sign in to Fleet'}).count(),1);assert.equal(await page.getByRole('button',{name:'Continue to Fleet'}).isEnabled(),true);assert.equal(await page.locator('input[type=password]').count(),0);assert.equal(await page.getByLabel('Fleet server').count(),0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);if(out)await page.screenshot({path:path.join(out,name+'-signin.png'),fullPage:true});
+   await page.getByText('Connection settings',{exact:true}).click();assert.equal(await page.getByLabel('Chat name').inputValue(),'chat-123abc');assert.equal(await page.getByLabel('Share bounded provider answers with Fleet').isChecked(),false);await page.getByText('Connection settings',{exact:true}).click();
+   await page.getByRole('button',{name:'Continue to Fleet'}).click();await page.getByRole('heading',{name:'Review connection'}).waitFor();assert.match(await page.locator('main').innerText(),/this chat keeps its normal tool permissions/i);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);if(out)await page.screenshot({path:path.join(out,name+'-review.png'),fullPage:true});await page.getByRole('button',{name:'Sign in with Fleet'}).click();
+  }});const result=await setup;assert.equal(result.alias,'chat-123abc');assert.equal(result.shareAnswers,false);await page.close();
+ }
+});
+
+test('unconfigured setup offers explicit self-hosted fallback', {skip:process.env.FLEET_SETUP_BROWSER_CHECK!=='1'}, async t=>{
+ const {chromium}=require(require.resolve('playwright-core',{paths:[path.resolve(__dirname,'../../apps/control')]}));const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-unconfigured-')),browser=await chromium.launch({channel:'chrome',headless:true}),abort=new AbortController();t.after(async()=>{await browser.close();fs.rmSync(dir,{recursive:true,force:true});});const page=await browser.newPage({viewport:{width:390,height:844}});
+ const setup=requestSetup({provider:'claude',mode:'existing',workspace:dir,serviceOrigin:null,defaultAlias:'chat-xyz',signal:abort.signal,openBrowser:async url=>{await page.goto(url);assert.match(await page.locator('main').innerText(),/isn.t configured/i);assert.equal(await page.getByRole('button',{name:'Continue to Fleet'}).isDisabled(),true);assert.equal(await page.getByLabel('Fleet server').isVisible(),false);if(process.env.FLEET_SIGNIN_SCREENSHOTS)await page.screenshot({path:path.join(process.env.FLEET_SIGNIN_SCREENSHOTS,'phone-unconfigured.png'),fullPage:true});await page.getByText('Use your own Fleet server').click();assert.equal(await page.getByLabel('Fleet server').isVisible(),true);assert.equal(await page.getByRole('button',{name:'Continue with your server'}).isEnabled(),true);abort.abort();}});
+ await assert.rejects(setup,/cancelled/);
 });
