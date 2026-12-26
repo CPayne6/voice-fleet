@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "fleet-connect": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/plugin-server.cjs",
+        "codex"
+      ]
+    }
+  }
+}
