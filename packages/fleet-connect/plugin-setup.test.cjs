@@ -160,7 +160,7 @@ test('Chrome reviews current-chat permissions and fixed project', {skip:process.
   t.after(async()=>{await browser.close();fs.rmSync(dir,{recursive:true,force:true});});
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const setup=requestSetup({provider:'codex',mode:'existing',workspace:dir,fetcher:async()=>Response.json({deviceOrigin:'https://device.invalid',ownerOrigin:'https://owner.invalid'}),openBrowser:async url=>{
-    await page.goto(url);assert.equal(await page.getByLabel('Absolute local project directory').getAttribute('readonly'),'');assert.match(await page.locator('main').innerText(),/normal tool permissions/i);
+    await page.goto(url);assert.equal(await page.getByLabel('Plugin working directory').getAttribute('readonly'),'');assert.match(await page.locator('main').innerText(),/normal tool permissions/i);
     await page.getByLabel('Fleet device HTTPS address').fill('https://device.invalid');await page.getByLabel('Project alias').fill('atlas');await page.getByRole('button',{name:'Review connection'}).click();
     await page.getByRole('heading',{name:'Confirm this connection'}).waitFor();assert.match(await page.locator('main').innerText(),/current chat/i);assert.match(await page.locator('main').innerText(),/Share bounded answers: Off/i);await page.getByRole('button',{name:'Confirm connection'}).click();
   }});
