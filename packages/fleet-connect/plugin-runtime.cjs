@@ -18,8 +18,7 @@ function createRuntime(options = {}) {
     task,
     connecting,
     closed = false,
-    existing,
-    linkingHash;
+    existing;
   const status = () =>
     existing?.interrupted()
       ? {
@@ -41,7 +40,7 @@ function createRuntime(options = {}) {
     release = undefined;
     controller = undefined;
   }
-  async function connect(input) {
+  async function connect(input, linkingHash) {
     if (closed) throw Error('Runtime is closed');
     if (controller && state === 'revoked') await stop();
     if (controller) throw Error('Runtime is already active');
@@ -230,23 +229,15 @@ function createRuntime(options = {}) {
       });
     await stop();
     state = 'revoked';
-    linkingHash = undefined;
   }
   async function close() {
     await stop();
     closed = true;
-    linkingHash = undefined;
     if (state !== 'revoked') state = 'idle';
   }
   async function linkExisting(input) {
-    if (controller) throw Error('Runtime is already active');
-    linkingHash = identity(input?.localIdentity);
-    try {
-      return await connect(input);
-    } catch (error) {
-      linkingHash = undefined;
-      throw error;
-    }
+    if (controller && state !== 'revoked') throw Error('Runtime is already active');
+    return connect(input, identity(input?.localIdentity));
   }
   function waitExisting(input) {
     if (!existing) throw Error('Session unavailable');
@@ -256,6 +247,14 @@ function createRuntime(options = {}) {
     if (!existing) throw Error('Session unavailable');
     return existing.replyExisting(input);
   }
-  return { connect, linkExisting, waitExisting, replyExisting, status, disconnect, close };
+  return {
+    connect: (input) => connect(input, undefined),
+    linkExisting,
+    waitExisting,
+    replyExisting,
+    status,
+    disconnect,
+    close,
+  };
 }
 module.exports = { createRuntime };
