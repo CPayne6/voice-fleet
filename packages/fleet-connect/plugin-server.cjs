@@ -209,7 +209,7 @@ function createServer({
       return { state: 'idle', notice: 'Setup cancelled.' };
     void (async () => {
       try {
-        const defaultAlias=caller ? 'chat-'+createHash('sha256').update(caller.localIdentity).digest('hex').slice(0,8) : 'new-chat';
+        const defaultAlias=caller ? 'chat-'+createHash('sha256').update(caller.localIdentity).digest('hex').slice(0,16) : 'new-chat';
         const setup = await requestSetup({ provider, openBrowser: browser, signal: controller.signal,defaultAlias,...(caller?{mode:'existing',workspace:caller.workspace}:{}) });
         if (closed || current !== epoch || controller.signal.aborted) return;
         phase = 'runtime';
