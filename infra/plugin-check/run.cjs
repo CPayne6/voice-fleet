@@ -314,7 +314,8 @@ function stream(res, text) {
             guard,
           ),
       });
-    let setupCount = 0;
+    let setupCount = 0, setupInvocations = 0;
+    const fixtureSetup = options => requestSetup({...options,serviceOrigin:setupInvocations++===0?deviceOrigin:null});
     const browser = async (url, alias = 'atlas') => {
       const discover = setupCount++ === 0;
       const target = new URL(url),
@@ -349,7 +350,7 @@ function stream(res, text) {
     const start = () =>
       createServer({
         provider,
-        requestSetup,
+        requestSetup: fixtureSetup,
         runtime: runtime(),
         browser,
         preflight: async () => ({ version: '1.2.3' }),
@@ -447,7 +448,7 @@ function stream(res, text) {
       bRuntime = optionsForExisting();
     const identify = async ({ params }) => ({ localIdentity: params?._meta?.threadId, workspace: repo });
     const existingServer = (runtime, alias) =>
-      createServer({ provider, requestSetup, runtime, identify, browser: (url) => browser(url, alias) });
+      createServer({ provider, requestSetup: fixtureSetup, runtime, identify, browser: (url) => browser(url, alias) });
     const a = existingServer(aRuntime, 'chat-a'),
       b = existingServer(bRuntime, 'chat-b');
     existingRuntimes.push(a, b);
