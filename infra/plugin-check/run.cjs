@@ -75,6 +75,7 @@ const installed = path.join(work, 'installed-plugin'),
 fs.mkdirSync(path.join(installed, 'vendor'), { recursive: true });
 for (const name of [
   'plugin-runtime.cjs',
+  'existing-relay.cjs',
   'plugin-server.cjs',
   'plugin-setup.cjs',
   'cli.cjs',
@@ -181,6 +182,7 @@ function stream(res, text) {
     .sign(keys.privateKey);
   const db = new PGlite();
   let ownerServer, deviceServer, providerServer, plugin;
+  const existingRuntimes = [];
   const repo = path.join(work, 'repo'),
     home = path.join(work, 'home'),
     stateDir = path.join(work, 'state');
@@ -422,9 +424,85 @@ function stream(res, text) {
     assert.notEqual(denied.status, 200);
     await wait(500);
     assert.equal(calls, 2);
+    const optionsForExisting = () =>
+      createRuntime({
+        stateDirectory: stateDir,
+        pollIntervalMs: 100,
+        openBrowser: async (url) => {
+          const code = new URL(url).searchParams.get('code');
+          const preview = await (await ownerRequest('/api/devices/preview', { code })).json();
+          assert.equal(
+            (await ownerRequest('/api/devices/' + preview.id + '/approve', { grant: 'followup' })).status,
+            204,
+          );
+        },
+      });
+    const a = optionsForExisting(),
+      b = optionsForExisting();
+    existingRuntimes.push(a, b);
+    const base = { deviceOrigin, ownerOrigin, provider, workspace: repo, shareAnswers: true };
+    await Promise.all([
+      a.linkExisting({ ...base, alias: 'chat-a', localIdentity: 'local-chat-a' }),
+      b.linkExisting({ ...base, alias: 'chat-b', localIdentity: 'local-chat-b' }),
+    ]);
+    const chats = await store.list(owner),
+      chatA = chats.find((x) => x.displayName === 'chat-a'),
+      chatB = chats.find((x) => x.displayName === 'chat-b');
+    assert(chatA && chatB);
+    const routeA = `/api/devices/${chatA.deviceId}/bindings/${chatA.id}`,
+      bodyA = { sessionId: chatA.sessionId, generation: chatA.generation };
+    const cancel = new AbortController(),
+      waitA = a.waitExisting({ localIdentity: 'local-chat-a' }),
+      waitB = b.waitExisting({ localIdentity: 'local-chat-b', signal: cancel.signal });
+    const sendA = ownerRequest(routeA + '/instructions', {
+      ...bodyA,
+      instruction: 'Please check the current task',
+      requestId: 'chat-first',
+    });
+    const receipt = await waitA;
+    assert.equal(receipt.instruction, 'Please check the current task');
+    assert.equal((await sendA).status, 200);
+    assert.throws(() => b.waitExisting({ localIdentity: 'local-chat-a' }));
+    assert.deepEqual(
+      await a.replyExisting({
+        localIdentity: 'local-chat-a',
+        receipt: receipt.receipt,
+        answer: 'The current task is ready.',
+      }),
+      { state: 'completed' },
+    );
+    await assert.rejects(
+      a.replyExisting({ localIdentity: 'local-chat-a', receipt: receipt.receipt, answer: 'again' }),
+    );
+    const chatStatus = await until(async () => {
+      const r = await ownerRequest(routeA + '/status?' + new URLSearchParams(bodyA));
+      if (!r.ok) return false;
+      const v = await r.json();
+      return v.summary === 'The current task is ready.';
+    });
+    assert(chatStatus);
+    const duplicate = await ownerRequest(routeA + '/instructions', {
+      ...bodyA,
+      instruction: 'Please check the current task',
+      requestId: 'chat-first',
+    });
+    assert.notEqual(duplicate.status, 200);
+    await ownerRequest('/api/devices/' + chatB.deviceId + '/revoke', {});
+    const deniedB = await ownerRequest(`/api/devices/${chatB.deviceId}/bindings/${chatB.id}/instructions`, {
+      sessionId: chatB.sessionId,
+      generation: chatB.generation,
+      instruction: 'wrong target',
+      requestId: 'denied',
+    });
+    assert.notEqual(deniedB.status, 200);
+    cancel.abort();
+    assert.equal(await waitB, null);
+    assert.equal(calls, 2);
+    console.log('PASS: ' + provider + ' existing chat targeted receipt, answer, replay and revocation');
     console.log('PASS: ' + provider + ' plugin setup, hosted consent, scripted continuity and revocation');
   } finally {
     await plugin?.close();
+    for (const runtime of existingRuntimes) await runtime.close();
     for (const server of [ownerServer, deviceServer, providerServer])
       if (server) await new Promise((r) => server.close(r));
     await db.close();

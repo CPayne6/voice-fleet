@@ -42,12 +42,16 @@ async function discover(value, fetcher, signal) {
   if(advertised!==device || owner===device) throw Error('Discovery unavailable');
   return owner;
 }
-function setupForm(provider, route, form, message = '') {
+function setupForm(provider, route, form, message = '', mode='managed', trustedWorkspace) {
   const value = key => escape(form?.get(key) ?? '');
-  return `${message ? `<p role="alert">${escape(message)}</p>` : ''}<p>Provider: <strong>${provider === 'claude' ? 'Claude Code' : 'Codex'}</strong>. This creates a new Fleet-managed session. Existing matching settings may reconnect a previous grant; revoke it to switch accounts. Edits are disabled.</p><form method="post" action="${route}"><label for="device">Fleet device HTTPS address</label><input id="device" name="deviceOrigin" type="url" required autocomplete="off" value="${value('deviceOrigin')}"><p>Enter the device address supplied by your Fleet operator. The sign-in address is discovered from it.</p><details${message ? ' open' : ''}><summary>Advanced: enter the sign-in address manually</summary><label for="owner">Fleet owner HTTPS address</label><input id="owner" name="ownerOrigin" type="url" autocomplete="off" value="${value('ownerOrigin')}"><p>Use this if automatic discovery is unavailable.</p></details><label for="workspace">Absolute local project directory</label><input id="workspace" name="workspace" required autocomplete="off" value="${value('workspace')}"><label for="alias">Project alias (lowercase letters, digits and hyphens)</label><input id="alias" name="alias" pattern="[a-z][a-z0-9]*(?:-[a-z0-9]+)*" maxlength="32" required autocomplete="off" value="${value('alias')}"><label><input type="checkbox" name="shareAnswers" value="yes"${form?.get('shareAnswers') === 'yes' ? ' checked' : ''}> Share bounded provider answers with Fleet</label><p>Answer sharing is off unless selected. Review the details before continuing.</p><button name="action" value="review">Review connection</button></form>`;
+  const intro=mode==='existing' ? 'This links the current chat. No new agent is started. Phone follow-ups are received only while this chat is waiting. This chat keeps its normal tool permissions; a phone cannot approve permissions or bypass them. The chat decides how to respond.' : 'This creates a new Fleet-managed session. Existing matching settings may reconnect a previous grant; revoke it to switch accounts. Edits are disabled.';
+  return `${message ? `<p role="alert">${escape(message)}</p>` : ''}<p>Provider: <strong>${provider === 'claude' ? 'Claude Code' : 'Codex'}</strong>. ${intro}</p><form method="post" action="${route}"><label for="device">Fleet device HTTPS address</label><input id="device" name="deviceOrigin" type="url" required autocomplete="off" value="${value('deviceOrigin')}"><p>Enter the device address supplied by your Fleet operator. The sign-in address is discovered from it.</p><details${message ? ' open' : ''}><summary>Advanced: enter the sign-in address manually</summary><label for="owner">Fleet owner HTTPS address</label><input id="owner" name="ownerOrigin" type="url" autocomplete="off" value="${value('ownerOrigin')}"><p>Use this if automatic discovery is unavailable.</p></details><label for="workspace">Absolute local project directory</label><input id="workspace" name="workspace" required autocomplete="off" value="${escape(mode==='existing' ? trustedWorkspace : (form?.get('workspace') ?? ''))}"${mode==='existing' ? ' readonly' : ''}><label for="alias">Project alias (lowercase letters, digits and hyphens)</label><input id="alias" name="alias" pattern="[a-z][a-z0-9]*(?:-[a-z0-9]+)*" maxlength="32" required autocomplete="off" value="${value('alias')}"><label><input type="checkbox" name="shareAnswers" value="yes"${form?.get('shareAnswers') === 'yes' ? ' checked' : ''}> Share bounded provider answers with Fleet</label><p>Answer sharing is off unless selected. Review the details before continuing.</p><button name="action" value="review">Review connection</button></form>`;
 }
 
-async function requestSetup({ provider, openBrowser, signal, fetcher = fetch }) {
+async function requestSetup({ provider, openBrowser, signal, fetcher = fetch, mode='managed', workspace }) {
+  if(!['managed','existing'].includes(mode))throw Error('Invalid setup');
+  let trustedWorkspace;
+  if(mode==='existing'){if(typeof workspace!=='string'||!path.isAbsolute(workspace)||/[\0\r\n]/.test(workspace))throw Error('Invalid workspace');trustedWorkspace=fs.realpathSync(workspace);if(!fs.statSync(trustedWorkspace).isDirectory())throw Error('Invalid workspace');}
   if (!['claude', 'codex'].includes(provider) || typeof openBrowser !== 'function') throw Error('Invalid setup');
   if (signal?.aborted) throw Error('Setup cancelled');
   const token = randomBytes(32).toString('base64url'), nonce = randomBytes(16).toString('base64');
@@ -70,7 +74,7 @@ async function requestSetup({ provider, openBrowser, signal, fetcher = fetch }) 
       const expected = `127.0.0.1:${port}`, localOrigin = `http://${expected}`;
       if (settled || confirming || req.headers.host !== expected || req.url !== route || (req.headers.origin && req.headers.origin !== localOrigin)) return response(res, 403, 'Unavailable');
       if (req.method === 'GET') {
-        return response(res, 200, render('Connect a Fleet session', setupForm(provider,route), nonce));
+        return response(res, 200, render('Connect a Fleet session', setupForm(provider,route,undefined,'',mode,trustedWorkspace), nonce));
       }
       if (req.method !== 'POST' || req.headers.origin !== localOrigin || req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded' || req.headers['transfer-encoding']) return response(res, 403, 'Unavailable');
       let size = 0, chunks = [], failed = false;
@@ -91,10 +95,11 @@ async function requestSetup({ provider, openBrowser, signal, fetcher = fetch }) 
             form.set('ownerOrigin',owner);
           }
           const result = fields(form);
+          if(mode==='existing' && result.workspace!==trustedWorkspace)throw Error('Invalid workspace');
           if (action === 'review') {
             reviewed = JSON.stringify(result);
             const hidden = Object.entries(result).filter(([k]) => k !== 'shareAnswers').map(([k,v]) => `<input type="hidden" name="${k}" value="${escape(v)}">`).join('') + (result.shareAnswers ? '<input type="hidden" name="shareAnswers" value="yes">' : '');
-            return response(res, 200, render('Confirm this connection', `<p>New Fleet-managed ${provider === 'claude' ? 'Claude Code' : 'Codex'} session. Edits are disabled.</p><p>Device origin: <strong class="value">${escape(result.deviceOrigin)}</strong><br>Owner origin: <strong class="value">${escape(result.ownerOrigin)}</strong><br>Local project: <strong class="value">${escape(result.workspace)}</strong><br>Alias: <strong>${escape(result.alias)}</strong><br>Share bounded answers: <strong>${result.shareAnswers ? 'On' : 'Off'}</strong></p><form method="post" action="${route}">${hidden}<button name="action" value="confirm">Confirm connection</button></form><p><a href="${route}">Change details</a></p>`, nonce));
+            return response(res, 200, render('Confirm this connection', `<p>${mode==='existing' ? 'Link the current chat. No new agent is started. It keeps its normal tool permissions. Phone requests cannot approve permissions; only this chat can decide how to respond while waiting.' : `New Fleet-managed ${provider === 'claude' ? 'Claude Code' : 'Codex'} session. Edits are disabled.`}</p><p>Device origin: <strong class="value">${escape(result.deviceOrigin)}</strong><br>Owner origin: <strong class="value">${escape(result.ownerOrigin)}</strong><br>Local project: <strong class="value">${escape(result.workspace)}</strong><br>Alias: <strong>${escape(result.alias)}</strong><br>Share bounded answers: <strong>${result.shareAnswers ? 'On' : 'Off'}</strong></p><form method="post" action="${route}">${hidden}<button name="action" value="confirm">Confirm connection</button></form><p><a href="${route}">Change details</a></p>`, nonce));
           }
           if (action !== 'confirm' || !reviewed || reviewed !== JSON.stringify(result)) throw Error('Invalid request');
           confirming = true;
@@ -103,7 +108,7 @@ async function requestSetup({ provider, openBrowser, signal, fetcher = fetch }) 
         } catch {
           if(settled || res.destroyed) return;
           if(ticket && ticket!==revision) return response(res,409,'Unavailable');
-          response(res,400,render('Check your details',setupForm(provider,route,form,'Check the device address and project. If discovery is unavailable, enter the owner sign-in address under Advanced.'),nonce));
+          response(res,400,render('Check your details',setupForm(provider,route,form,'Check the device address and project. If discovery is unavailable, enter the owner sign-in address under Advanced.',mode,trustedWorkspace),nonce));
         }
       });
     });
