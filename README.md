@@ -10,7 +10,7 @@ Developers integrating an external agent can start with the [third-party integra
 
 ## Native agent plugins
 
-The local [Fleet Connect plugin](packages/fleet-connect/PLUGIN.md) lets you explicitly set up a new Fleet-managed Claude Code or Codex session. With owner approval, Fleet can check its status and send permitted follow-ups; sharing agent answers is optional. It does not attach to the conversation where you installed it. Node.js 22, the chosen local agent CLI, a Fleet server and owner sign-in are required.
+The local [Fleet Connect plugin](packages/fleet-connect/PLUGIN.md) can create a new Fleet-managed session or, with explicit local and owner consent, cooperatively link the current Claude Code or Codex chat. The existing chat receives a phone instruction only while it is explicitly waiting, keeps its normal tool permissions, and never treats a phone request as permission approval. Sharing answers is optional. Node.js 22, a compatible local agent CLI, a Fleet server and owner sign-in are required.
 
 The repository catalogs are for local installation and testing; they are not a public plugin listing. See the [offline Codex checks](infra/plugin-codex-check/README.md) for verified behavior and limits.
 

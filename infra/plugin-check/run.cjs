@@ -68,6 +68,8 @@ const { PGlite } = req('@electric-sql/pglite'),
   { HostedDevices } = req('./hosted-devices'),
   { HostedBrokers } = req('./hosted-broker'),
   { HostedEvents } = req('./hosted-events'),
+  { HostedVoices } = req('./hosted-voice'),
+  { handleTranscript } = req('@fleet/voice/dist/commands'),
   { createHostedHttp } = req('./hosted-http'),
   { createHostedOwnerVerifier } = req('./hosted-auth');
 const installed = path.join(work, 'installed-plugin'),
@@ -75,6 +77,9 @@ const installed = path.join(work, 'installed-plugin'),
 fs.mkdirSync(path.join(installed, 'vendor'), { recursive: true });
 for (const name of [
   'plugin-runtime.cjs',
+  'existing-relay.cjs',
+  'claude-existing.cjs',
+  'codex-existing.cjs',
   'plugin-server.cjs',
   'plugin-setup.cjs',
   'cli.cjs',
@@ -181,6 +186,8 @@ function stream(res, text) {
     .sign(keys.privateKey);
   const db = new PGlite();
   let ownerServer, deviceServer, providerServer, plugin;
+  const existingRuntimes = [];
+  let voices;
   const repo = path.join(work, 'repo'),
     home = path.join(work, 'home'),
     stateDir = path.join(work, 'state');
@@ -223,6 +230,7 @@ function stream(res, text) {
       apps = createHostedHttp(store, verify, ownerOrigin, brokers, events, undefined, undefined, {
         deviceOrigin,
       });
+    voices = new HostedVoices(brokers, events);
     ownerServer.on('request', apps.owner);
     let discoveries = 0;
     deviceServer.on('request', (req, res) => {
@@ -307,7 +315,7 @@ function stream(res, text) {
           ),
       });
     let setupCount = 0;
-    const browser = async (url) => {
+    const browser = async (url, alias = 'atlas') => {
       const discover = setupCount++ === 0;
       const target = new URL(url),
         origin = target.origin;
@@ -316,7 +324,7 @@ function stream(res, text) {
         deviceOrigin,
         ownerOrigin: discover ? '' : ownerOrigin,
         workspace: repo,
-        alias: 'atlas',
+        alias,
         shareAnswers: 'yes',
         action: 'review',
       });
@@ -422,9 +430,108 @@ function stream(res, text) {
     assert.notEqual(denied.status, 200);
     await wait(500);
     assert.equal(calls, 2);
+    const optionsForExisting = () =>
+      createRuntime({
+        stateDirectory: stateDir,
+        pollIntervalMs: 100,
+        openBrowser: async (url) => {
+          const code = new URL(url).searchParams.get('code');
+          const preview = await (await ownerRequest('/api/devices/preview', { code })).json();
+          assert.equal(
+            (await ownerRequest('/api/devices/' + preview.id + '/approve', { grant: 'followup' })).status,
+            204,
+          );
+        },
+      });
+    const aRuntime = optionsForExisting(),
+      bRuntime = optionsForExisting();
+    const identify = async ({ params }) => ({ localIdentity: params?._meta?.threadId, workspace: repo });
+    const existingServer = (runtime, alias) =>
+      createServer({ provider, requestSetup, runtime, identify, browser: (url) => browser(url, alias) });
+    const a = existingServer(aRuntime, 'chat-a'),
+      b = existingServer(bRuntime, 'chat-b');
+    existingRuntimes.push(a, b);
+    const params = (id) => ({ _meta: { threadId: id } }),
+      pa = params('local-chat-a'),
+      pb = params('local-chat-b');
+    assert.equal((await a.call('link_this_chat', {}, pa)).state, 'pending');
+    assert.equal((await b.call('link_this_chat', {}, pb)).state, 'pending');
+    await until(
+      async () =>
+        ['linked', 'online'].includes((await a.call('status', {})).state) &&
+        ['linked', 'online'].includes((await b.call('status', {})).state),
+      30000,
+    );
+    const chats = await store.list(owner),
+      chatA = chats.find((x) => x.displayName === 'chat-a'),
+      chatB = chats.find((x) => x.displayName === 'chat-b');
+    assert(chatA && chatB);
+    const routeA = `/api/devices/${chatA.deviceId}/bindings/${chatA.id}`,
+      bodyA = { sessionId: chatA.sessionId, generation: chatA.generation };
+    const cancel = new AbortController(),
+      waitA = a.call('wait_for_phone', {}, pa),
+      waitB = b.call('wait_for_phone', {}, pb, cancel.signal);
+    const sendA = ownerRequest(routeA + '/instructions', {
+      ...bodyA,
+      instruction: 'Please check the current task',
+      requestId: 'chat-first',
+    });
+    const receipt = await waitA;
+    assert.equal(receipt.instruction, 'Please check the current task');
+    assert.equal((await sendA).status, 200);
+    await assert.rejects(b.call('wait_for_phone', {}, pa));
+    assert.deepEqual(
+      await a.call('reply_to_phone', { receipt: receipt.receipt, answer: 'The current task is ready.' }, pa),
+      { state: 'completed' },
+    );
+    await assert.rejects(a.call('reply_to_phone', { receipt: receipt.receipt, answer: 'again' }, pa));
+    const chatStatus = await until(async () => {
+      const r = await ownerRequest(routeA + '/status?' + new URLSearchParams(bodyA));
+      if (!r.ok) return false;
+      const v = await r.json();
+      return v.summary === 'The current task is ready.';
+    });
+    assert(chatStatus);
+    const duplicate = await ownerRequest(routeA + '/instructions', {
+      ...bodyA,
+      instruction: 'Please check the current task',
+      requestId: 'chat-first',
+    });
+    assert.notEqual(duplicate.status, 200);
+    const voiceRoom = voices.room(owner),
+      controls = {
+        queue: async () => {},
+        ...voiceRoom.statusVoiceControls(),
+        ...voiceRoom.connectorVoiceControls(),
+        ...voiceRoom.sessionVoiceControls(),
+      };
+    const say = (text) =>
+      handleTranscript(new TextEncoder().encode(JSON.stringify({ type: 'transcript', text })), controls);
+    const voiceWait = a.call('wait_for_phone', {}, pa),
+      voiceSend = say('tell session chat-a on paired to review the follow up');
+    const voiceReceipt = await voiceWait;
+    assert.equal(voiceReceipt.instruction, 'review the follow up');
+    assert.match(await voiceSend, /accepted/i);
+    await a.call('reply_to_phone', { receipt: voiceReceipt.receipt, answer: 'The follow up is ready.' }, pa);
+    const voiceStatus = await say('check session chat-a on paired');
+    assert.match(voiceStatus, /The follow up is ready/i);
+    await ownerRequest('/api/devices/' + chatB.deviceId + '/revoke', {});
+    const deniedB = await ownerRequest(`/api/devices/${chatB.deviceId}/bindings/${chatB.id}/instructions`, {
+      sessionId: chatB.sessionId,
+      generation: chatB.generation,
+      instruction: 'wrong target',
+      requestId: 'denied',
+    });
+    assert.notEqual(deniedB.status, 200);
+    cancel.abort();
+    assert.equal((await waitB).state, 'waiting');
+    assert.equal(calls, 2);
+    console.log('PASS: ' + provider + ' existing chat targeted receipt, answer, replay and revocation');
     console.log('PASS: ' + provider + ' plugin setup, hosted consent, scripted continuity and revocation');
   } finally {
     await plugin?.close();
+    for (const runtime of existingRuntimes) await runtime.close();
+    await voices?.close();
     for (const server of [ownerServer, deviceServer, providerServer])
       if (server) await new Promise((r) => server.close(r));
     await db.close();

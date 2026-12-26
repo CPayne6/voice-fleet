@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "fleet-connect",
-  "version": "0.1.2",
-  "description": "Connect a new Fleet-managed agent session",
+  "version": "0.1.3",
+  "description": "Connect a Fleet-managed session or explicitly link this chat",
   "extensions": {
     "com.openai": {
       "requires_local_executor": true

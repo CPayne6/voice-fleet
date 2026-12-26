@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__plugin_fleet-connect_fleet-connect__(link_this_chat|wait_for_phone|reply_to_phone|disconnect)",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool.cjs\"", "timeout": 5 }]
+      }
+    ]
+  }
+}

@@ -7,6 +7,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const { enroll, origin, client } = require('./enroll.cjs');
 const { store, load, mutate, acquire } = require('./state.cjs');
 const { runOnce, markInterrupted, sameConnection } = require('./cli.cjs');
+const { createExisting, identity } = require('./existing-relay.cjs');
 
 // Each exact group has separate protected state and a process-wide filesystem lock.
 function createRuntime(options = {}) {
@@ -16,13 +17,22 @@ function createRuntime(options = {}) {
     controller,
     task,
     connecting,
-    closed = false;
-  const status = () => ({ state });
+    closed = false,
+    existing;
+  const status = () =>
+    existing?.interrupted()
+      ? {
+          state: 'interrupted',
+          notice: 'Outcome unknown. Revoke this grant in Fleet, then disconnect and connect again.',
+        }
+      : { state };
   const wait = async (ms) => {
     await sleep(ms, undefined, { signal: controller.signal });
   };
   async function stop() {
     controller?.abort();
+    existing?.stop();
+    existing = undefined;
     if (connecting) await connecting.catch(() => {});
     if (task) await task.catch(() => {});
     task = undefined;
@@ -30,7 +40,7 @@ function createRuntime(options = {}) {
     release = undefined;
     controller = undefined;
   }
-  async function connect(input) {
+  async function connect(input, linkingHash) {
     if (closed) throw Error('Runtime is closed');
     if (controller && state === 'revoked') await stop();
     if (controller) throw Error('Runtime is already active');
@@ -53,7 +63,16 @@ function createRuntime(options = {}) {
     const agents = [{ provider: input.provider, workspace, displayName: input.alias, allowEdits: false }],
       shareAnswers = input.shareAnswers === true;
     const key = createHash('sha256')
-      .update(JSON.stringify([base, ownerOrigin, input.provider, workspace, input.alias]))
+      .update(
+        JSON.stringify([
+          base,
+          ownerOrigin,
+          input.provider,
+          workspace,
+          input.alias,
+          ...(linkingHash ? ['existing', linkingHash] : []),
+        ]),
+      )
       .digest('hex');
     const dir = options.stateDirectory || path.join(os.homedir(), '.fleet-connect', 'plugin-groups');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -77,6 +96,8 @@ function createRuntime(options = {}) {
         fs.renameSync(file, path.join(dir, '.retired-' + randomUUID() + '.json'));
         previous = undefined;
       }
+      if (previous && (previous.hostHash || undefined) !== linkingHash)
+        throw Error('Connection details changed');
       if (previous && !sameConnection(previous, base, ownerOrigin, agents, shareAnswers))
         throw Error('Connection details changed');
       if (!previous || previous.pending) {
@@ -102,7 +123,15 @@ function createRuntime(options = {}) {
             if (!previous)
               store(
                 file,
-                { origin: base, ownerOrigin, agents, shareAnswers, pending, revoked: false },
+                {
+                  origin: base,
+                  ownerOrigin,
+                  agents,
+                  shareAnswers,
+                  pending,
+                  revoked: false,
+                  ...(linkingHash ? { hostHash: linkingHash } : {}),
+                },
                 { create: true },
               );
           },
@@ -115,9 +144,18 @@ function createRuntime(options = {}) {
           workspace,
           allowEdits: false,
         }));
-        store(file, { ...binding, revoked: false });
+        store(file, { ...binding, revoked: false, ...(linkingHash ? { hostHash: linkingHash } : {}) });
       }
       markInterrupted(file);
+      if (linkingHash)
+        existing = createExisting({
+          file,
+          hostHash: linkingHash,
+          guard: () => {
+            if (signal.aborted) throw Error('Stopped');
+          },
+          send: options.send,
+        });
       state = load(file).bindings.some((x) => x.interrupted) ? 'interrupted' : 'linked';
       task = (async () => {
         while (!controller.signal.aborted) {
@@ -127,10 +165,12 @@ function createRuntime(options = {}) {
               state = 'revoked';
               break;
             }
-            for (const member of root.bindings)
-              await (options.runOnce || runOnce)(file, member.id, undefined, undefined, () => {
-                if (signal.aborted) throw Error('Stopped');
-              });
+            if (existing) await existing.cycle();
+            else
+              for (const member of root.bindings)
+                await (options.runOnce || runOnce)(file, member.id, undefined, undefined, () => {
+                  if (signal.aborted) throw Error('Stopped');
+                });
             const current = load(file);
             state =
               current.revoked || !current.bindings.length
@@ -195,6 +235,26 @@ function createRuntime(options = {}) {
     closed = true;
     if (state !== 'revoked') state = 'idle';
   }
-  return { connect, status, disconnect, close };
+  async function linkExisting(input) {
+    if (controller && state !== 'revoked') throw Error('Runtime is already active');
+    return connect(input, identity(input?.localIdentity));
+  }
+  function waitExisting(input) {
+    if (!existing) throw Error('Session unavailable');
+    return existing.waitExisting(input);
+  }
+  function replyExisting(input) {
+    if (!existing) throw Error('Session unavailable');
+    return existing.replyExisting(input);
+  }
+  return {
+    connect: (input) => connect(input, undefined),
+    linkExisting,
+    waitExisting,
+    replyExisting,
+    status,
+    disconnect,
+    close,
+  };
 }
 module.exports = { createRuntime };

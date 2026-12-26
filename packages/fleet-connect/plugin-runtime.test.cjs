@@ -164,3 +164,110 @@ test('disconnect during pending enrollment prevents late claim', async () => {
   await r.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('explicit reconnect after remote revocation requires fresh existing-chat approval', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-existing-reapprove-'));
+  let starts = 0,
+    descriptor,
+    currentId,
+    denied = true;
+  const request = async (route, body) => {
+    if (route.endsWith('/start')) {
+      starts++;
+      descriptor = body.bindings[0];
+      currentId = randomUUID();
+      return {
+        id: currentId,
+        code: 'abcd-efgh',
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+        verificationUri: 'https://owner.example/device?code=abcd-efgh',
+        intervalSeconds: 1,
+      };
+    }
+    if (route.endsWith('/poll')) return { status: 'approved' };
+    return { id: currentId, bindings: [{ ...descriptor, id: randomUUID(), grant: 'followup' }] };
+  };
+  const send = async (_base, route) => {
+    if (denied) throw Object.assign(Error('denied'), { status: 401 });
+    if (route.endsWith('/poll-operations')) return { request: null };
+    return { ok: true };
+  };
+  const runtime = createRuntime({
+    stateDirectory: path.join(dir, 'state'),
+    openBrowser: () => {},
+    request,
+    send,
+    pollIntervalMs: 10,
+  });
+  const input = {
+    deviceOrigin: 'https://device.example',
+    ownerOrigin: 'https://owner.example',
+    provider: 'codex',
+    workspace: dir,
+    alias: 'atlas',
+    localIdentity: 'host-chat',
+  };
+  try {
+    await runtime.linkExisting(input);
+    for (let i = 0; i < 100 && runtime.status().state !== 'revoked'; i++) await delay(20);
+    assert.equal(runtime.status().state, 'revoked');
+    denied = false;
+    await runtime.linkExisting(input);
+    assert.equal(starts, 2);
+  } finally {
+    await runtime.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('managed connect after a remotely revoked existing chat uses a separate group', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-mode-switch-'));
+  let starts = 0,
+    descriptor,
+    currentId;
+  const request = async (route, body) => {
+    if (route.endsWith('/start')) {
+      starts++;
+      descriptor = body.bindings[0];
+      currentId = randomUUID();
+      return {
+        id: currentId,
+        code: 'abcd-efgh',
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+        verificationUri: 'https://owner.example/device?code=abcd-efgh',
+        intervalSeconds: 1,
+      };
+    }
+    if (route.endsWith('/poll')) return { status: 'approved' };
+    return { id: currentId, bindings: [{ ...descriptor, id: randomUUID(), grant: 'followup' }] };
+  };
+  const runtime = createRuntime({
+    stateDirectory: path.join(dir, 'state'),
+    openBrowser: () => {},
+    request,
+    send: async () => {
+      throw Object.assign(Error('denied'), { status: 401 });
+    },
+    runOnce: async () => {},
+    pollIntervalMs: 10,
+  });
+  const input = {
+    deviceOrigin: 'https://device.example',
+    ownerOrigin: 'https://owner.example',
+    provider: 'codex',
+    workspace: dir,
+    alias: 'atlas',
+    localIdentity: 'host-chat',
+  };
+  try {
+    await runtime.linkExisting(input);
+    for (let i = 0; i < 100 && runtime.status().state !== 'revoked'; i++) await delay(20);
+    assert.equal(runtime.status().state, 'revoked');
+    await runtime.connect(input);
+    assert.equal(starts, 2);
+    assert.equal(fs.readdirSync(path.join(dir, 'state')).filter((x) => x.endsWith('.json')).length, 2);
+  } finally {
+    await runtime.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
