@@ -1,11 +1,14 @@
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   "mcpServers": {
     "fleet-connect": {
+      "type": "stdio",
       "command": "node",
       "args": [
         "${PLUGIN_ROOT}/plugin-server.cjs",
         "codex"
-      ]
+      ],
+      "cwd": "${PLUGIN_ROOT}"
     }
   }
 }
