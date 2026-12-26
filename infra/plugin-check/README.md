@@ -11,9 +11,11 @@ continuation with the same provider ID and prior context after restart, rejects
 a replayed instruction without another provider call, leaves a decoy binding
 untouched, and blocks further instructions after revocation. It uses no existing
 agent conversation, paid provider, phone, or real account credentials. The check
-also uses two simulated cooperative chat identities against the real hosted
-API to verify targeted receipt, explicitly shared answer, duplicate rejection,
-and revoked-target denial; these are not real host conversations.
+also uses two simulated cooperative chat identities through the real MCP server
+and hosted API to verify targeted receipt, explicitly shared answer, duplicate
+rejection, and revoked-target denial. Hosted voice transcript routing targets
+the exact chat alias and reads its shared status. These are not real host
+conversations.
 
 Prerequisites: Node 22, pnpm with repository dependencies installed, Git,
 installed Codex and Claude Code CLIs on PATH, and OpenSSL. Windows and Linux
