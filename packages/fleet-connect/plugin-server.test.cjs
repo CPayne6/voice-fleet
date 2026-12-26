@@ -3,7 +3,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createServer } = require('./plugin-server.cjs');
+const { createServer: makeServer, providerPreflight } = require('./plugin-server.cjs');
+const createServer = (options) => makeServer({ preflight: async () => ({ version: '1.2.3' }), ...options });
 const tick = () => new Promise((r) => setImmediate(r));
 test('connect requires explicit action, passes provider, and reports linked without exposing setup', async () => {
   let setupCalls = 0,
@@ -177,9 +178,114 @@ test('portable Codex manifest is schema-declared and cache version matches Claud
   assert.equal(mcp.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
   assert.equal(mcp.mcpServers['fleet-connect'].type, 'stdio');
   assert.equal(plugin.version, claude.version);
-  assert.equal(plugin.version, '0.1.1');
+  assert.equal(plugin.version, '0.1.2');
   assert.equal(
     require('node:fs').existsSync(require('node:path').join(__dirname, '.codex-plugin/plugin.json')),
     false,
   );
+});
+test('missing provider returns safe actionable result before setup', async () => {
+  let opened = false;
+  const runtime = {
+    status: () => ({ state: 'idle' }),
+    connect: async () => {},
+    disconnect: async () => {},
+    close: async () => {},
+  };
+  const server = makeServer({
+    provider: 'codex',
+    runtime,
+    requestSetup: async () => {
+      opened = true;
+    },
+    preflight: async () => {
+      throw Error('private path');
+    },
+  });
+  const result = await server.call('connect', {});
+  assert.equal(result.state, 'interrupted');
+  assert.match(result.notice, /Codex CLI unavailable/);
+  assert.doesNotMatch(JSON.stringify(result), /private path/);
+  assert.equal(opened, false);
+  await server.close();
+});
+test('preflight uses resolved executable and isolated environment with bounded output', async () => {
+  let captured;
+  const result = await providerPreflight('claude', {
+    resolver: () => ({ bin: 'fixture', prefix: ['cli.js'] }),
+    execute: (bin, args, options, callback) => {
+      captured = { bin, args, options };
+      callback(null, '2.4.6 (Claude Code)\n');
+    },
+  });
+  assert.equal(result.version, '2.4.6');
+  assert.equal(captured.bin, 'fixture');
+  assert.deepEqual(captured.args, ['cli.js', '--version']);
+  assert.equal(captured.options.timeout, 5000);
+  assert.equal(captured.options.maxBuffer, 1024);
+  assert.equal(captured.options.windowsHide, true);
+  assert.equal(captured.options.env.HOME, captured.options.env.CLAUDE_CONFIG_DIR);
+  assert.notEqual(captured.options.env.HOME, process.env.HOME);
+  assert.equal(captured.options.env.HTTPS_PROXY, 'http://127.0.0.1:1');
+  assert.equal(fs.existsSync(captured.options.cwd), false);
+});
+test('preflight cancellation does not run setup or revoke another runtime', async () => {
+  let resolve,
+    setup = 0,
+    disconnect = 0;
+  const runtime = {
+    status: () => ({ state: 'idle' }),
+    connect: async () => {},
+    disconnect: async () => {
+      disconnect++;
+    },
+    close: async () => {},
+  };
+  const server = makeServer({
+    provider: 'claude',
+    runtime,
+    requestSetup: async () => setup++,
+    preflight: () => new Promise((r) => (resolve = r)),
+  });
+  const connecting = server.call('connect', {});
+  assert.equal((await server.call('disconnect', {})).state, 'idle');
+  resolve({ version: '1.2.3' });
+  assert.equal((await connecting).state, 'idle');
+  assert.equal(setup, 0);
+  assert.equal(disconnect, 0);
+  await server.close();
+});
+test('MCP server version matches both plugin manifests', async () => {
+  const { spawn } = require('node:child_process');
+  const child = spawn(process.execPath, [path.join(__dirname, 'plugin-server.cjs'), 'codex'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const result = new Promise((resolve, reject) => {
+    let output = '';
+    child.stdout.on('data', (chunk) => {
+      output += chunk;
+      if (output.includes('\n')) {
+        try {
+          resolve(JSON.parse(output.split('\n')[0]));
+        } catch (e) {
+          reject(e);
+        }
+      }
+    });
+    child.on('error', reject);
+  });
+  child.stdin.write(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2024-11-05' },
+    }) + '\n',
+  );
+  try {
+    assert.equal((await result).result.serverInfo.version, require('./plugin.json').version);
+  } finally {
+    child.stdin.end();
+    child.kill();
+  }
 });

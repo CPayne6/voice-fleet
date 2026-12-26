@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "fleet-connect",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Connect a new Fleet-managed agent session",
   "extensions": {
     "com.openai": {

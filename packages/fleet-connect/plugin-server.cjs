@@ -1,6 +1,48 @@
 'use strict';
 const readline = require('node:readline');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { resolveProvider } = require('./session.cjs');
+
+async function providerPreflight(provider, { signal, resolver = resolveProvider, execute = execFile } = {}) {
+  const target = resolver(provider);
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'fleet-provider-check-'));
+  const env = {};
+  for (const key of ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT'])
+    if (process.env[key]) env[key] = process.env[key];
+  Object.assign(env, {
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: home,
+    LOCALAPPDATA: home,
+    CODEX_HOME: home,
+    CLAUDE_CONFIG_DIR: home,
+    CI: '1',
+    HTTP_PROXY: 'http://127.0.0.1:1',
+    HTTPS_PROXY: 'http://127.0.0.1:1',
+    NO_PROXY: '127.0.0.1,localhost',
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    DISABLE_TELEMETRY: '1',
+    DISABLE_AUTOUPDATER: '1',
+  });
+  try {
+    const stdout = await new Promise((resolve, reject) =>
+      execute(
+        target.bin,
+        [...target.prefix, '--version'],
+        { env, cwd: home, timeout: 5000, maxBuffer: 1024, windowsHide: true, signal },
+        (error, output) => (error ? reject(error) : resolve(output)),
+      ),
+    );
+    const match = String(stdout).match(/(?:^|\s)(\d{1,4}\.\d{1,4}\.\d{1,4})(?:\s|$)/);
+    if (!match) throw Error('Invalid version');
+    return { version: match[1] };
+  } finally {
+    await fs.rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}
 function validateBrowser(url, kind = 'setup') {
   const parsed = new URL(url);
   if (
@@ -29,7 +71,13 @@ function openBrowser(url, kind = 'setup', launch = spawn) {
     child.once('exit', (code) => (code === 0 ? resolve() : reject(Error('Browser unavailable'))));
   });
 }
-function createServer({ provider, requestSetup, runtime, browser = openBrowser }) {
+function createServer({
+  provider,
+  requestSetup,
+  runtime,
+  browser = openBrowser,
+  preflight = providerPreflight,
+}) {
   if (!['claude', 'codex'].includes(provider)) throw Error('Invalid provider');
   let pending,
     epoch = 0,
@@ -88,6 +136,21 @@ function createServer({ provider, requestSetup, runtime, browser = openBrowser }
     pending = controller;
     failed = false;
     phase = 'setup';
+    try {
+      await preflight(provider, { signal: controller.signal });
+    } catch (_) {
+      if (current !== epoch || closed || controller.signal.aborted)
+        return { state: 'idle', notice: 'Setup cancelled.' };
+      pending = undefined;
+      phase = 'idle';
+      failed = true;
+      return {
+        state: 'interrupted',
+        notice: `${provider === 'claude' ? 'Claude Code' : 'Codex'} CLI unavailable. Install it locally and try Connect again.`,
+      };
+    }
+    if (current !== epoch || closed || controller.signal.aborted)
+      return { state: 'idle', notice: 'Setup cancelled.' };
     void (async () => {
       try {
         const setup = await requestSetup({ provider, openBrowser: browser, signal: controller.signal });
@@ -150,7 +213,7 @@ async function main() {
           result = {
             protocolVersion: request.params?.protocolVersion || '2024-11-05',
             capabilities: { tools: {} },
-            serverInfo: { name: 'fleet-connect', version: '0.1.1' },
+            serverInfo: { name: 'fleet-connect', version: '0.1.2' },
           };
         else if (request.method === 'ping') result = {};
         else if (request.method === 'tools/list') result = { tools: server.tools };
@@ -191,4 +254,4 @@ if (require.main === module)
   main().catch(() => {
     process.exitCode = 1;
   });
-module.exports = { createServer, openBrowser, validateBrowser };
+module.exports = { createServer, openBrowser, validateBrowser, providerPreflight };
