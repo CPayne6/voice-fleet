@@ -4,6 +4,7 @@ const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { resolveProvider } = require('./session.cjs');
 const { claudeIdentity } = require('./claude-existing.cjs');
 
@@ -208,7 +209,8 @@ function createServer({
       return { state: 'idle', notice: 'Setup cancelled.' };
     void (async () => {
       try {
-        const setup = await requestSetup({ provider, openBrowser: browser, signal: controller.signal,...(caller?{mode:'existing',workspace:caller.workspace}:{}) });
+        const defaultAlias=caller ? 'chat-'+createHash('sha256').update(caller.localIdentity).digest('hex').slice(0,8) : 'new-chat';
+        const setup = await requestSetup({ provider, openBrowser: browser, signal: controller.signal,defaultAlias,...(caller?{mode:'existing',workspace:caller.workspace}:{}) });
         if (closed || current !== epoch || controller.signal.aborted) return;
         phase = 'runtime';
         if(caller) {existingOwner=caller.localIdentity;await runtime.linkExisting({...setup,localIdentity:caller.localIdentity});}
@@ -265,7 +267,7 @@ function serve(server, input = process.stdin, output = process.stdout) {
           result = {
             protocolVersion: request.params?.protocolVersion || '2024-11-05',
             capabilities: { tools: {} },
-            serverInfo: { name: 'fleet-connect', version: '0.1.3' },
+            serverInfo: { name: 'fleet-connect', version: '0.1.4' },
           };
         else if (request.method === 'ping') result = {};
         else if (request.method === 'tools/list') result = { tools: server.tools };
