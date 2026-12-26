@@ -9,6 +9,21 @@ import { createHostedHttp } from './hosted-http';
 import { ownerMarker } from './owner-marker';
 import type { Server } from 'node:http';
 
+test('optional device discovery exposes only configured origins without CORS or Host inference',async()=>{
+ const store={} as HostedDevices,owner='https://owner.example.invalid',device='https://device.example.invalid';
+ assert.throws(()=>createHostedHttp(store,async()=>({issuer:'i',subject:'s'}),owner,undefined,undefined,undefined,undefined,{deviceOrigin:owner}));
+ const apps=createHostedHttp(store,async()=>({issuer:'i',subject:'s'}),owner,undefined,undefined,undefined,undefined,{deviceOrigin:device});
+ const a=apps.owner.listen(0,'127.0.0.1'),b=apps.device.listen(0,'127.0.0.1');
+ try {
+  await Promise.all([new Promise<void>(r=>a.once('listening',r)),new Promise<void>(r=>b.once('listening',r))]);
+  const url=(server:Server)=>`http://127.0.0.1:${(server.address() as {port:number}).port}/.well-known/voice-fleet`;
+  const response=await fetch(url(b),{headers:{origin:'https://attacker.invalid',host:'other.invalid'}});
+  assert.equal(response.status,200);assert.equal(response.headers.get('access-control-allow-origin'),null);
+  assert.deepEqual(await response.json(),{deviceOrigin:device,ownerOrigin:owner});
+  assert.equal((await fetch(url(a))).status,401);
+ }finally{await Promise.all([a,b].map(server=>new Promise<void>(resolve=>server.close(()=>resolve()))));}
+});
+
 test('separate owner and device routes enforce authentication and isolate owners',async()=>{
   const db=new PGlite(); let a:Server|undefined,b:Server|undefined;
   try {

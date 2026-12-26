@@ -8,6 +8,12 @@ The shared web and Tauri design system is documented in [Fleet theme](packages/t
 
 Developers integrating an external agent can start with the [third-party integration guide](docs/THIRD-PARTY.md).
 
+## Native agent plugins
+
+The local [Fleet Connect plugin](packages/fleet-connect/PLUGIN.md) lets you explicitly set up a new Fleet-managed Claude Code or Codex session. With owner approval, Fleet can check its status and send permitted follow-ups; sharing agent answers is optional. It does not attach to the conversation where you installed it. Node.js 22, the chosen local agent CLI, a Fleet server and owner sign-in are required.
+
+The repository catalogs are for local installation and testing; they are not a public plugin listing. See the [offline Codex checks](infra/plugin-codex-check/README.md) for verified behavior and limits.
+
 ## Connect other platforms
 
 Open the private account portal at `/login.html`. Under **More tools → Connected apps**, connect the [voice plugins](docs/PLUGINS.md) you want to use. Try “list connected apps”, “describe app work”, then “ask work for status of atlas”. For session lists and permission-controlled follow-ups, see [session connectors](docs/CONNECTORS.md).

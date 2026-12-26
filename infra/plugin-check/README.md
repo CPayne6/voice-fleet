@@ -1,0 +1,38 @@
+# Native plugin local integration rehearsal
+
+This opt-in local check drives the real plugin setup page through review and
+confirmation. The first connection discovers and confirms the owner origin
+from a disposable hosted TLS device endpoint; reconnect uses manual entry.
+It uses PGlite, a synthetic signed identity, and a copied plugin installation.
+
+Two typed instructions each pass through installed Codex and Claude Code
+CLIs configured with scripted loopback-only responses. The check verifies
+continuation with the same provider ID and prior context after restart, rejects
+a replayed instruction without another provider call, leaves a decoy binding
+untouched, and blocks further instructions after revocation. It uses no existing
+agent conversation, paid provider, phone, or real account credentials.
+
+Prerequisites: Node 22, pnpm with repository dependencies installed, Git,
+installed Codex and Claude Code CLIs on PATH, and OpenSSL. Windows and Linux
+are supported; the observed end-to-end run was on Windows. From the checkout
+root:
+
+```powershell
+pnpm exec tsc -b apps/control
+node infra/plugin-check/run.cjs
+```
+
+On Windows, if OpenSSL is not at `C:\Program Files\Git\usr\bin\openssl.exe`,
+set `FLEET_FIXTURE_OPENSSL` to the local executable. On Linux it defaults to
+`openssl` on PATH. The check creates a temporary self-signed certificate,
+explicitly trusts it in its child process, creates temporary homes and a
+disposable Git workspace, and deletes its temporary directory after exit.
+Each CLI uses a synthetic key and a scripted local endpoint, with proxies
+rejecting other network traffic. Neither uses the user's provider home or
+account. A failed check exits nonzero.
+
+This tests new Fleet-managed Codex and Claude Code sessions, not attachment to
+the user's active desktop sessions, live providers, marketplace installation,
+real Cloudflare Access, mobile hardware, or production deployment. The file
+copy tests standalone module resolution with generated SDK vendor content; it
+is not an end-to-end marketplace packaging test.

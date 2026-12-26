@@ -1,0 +1,5 @@
+# Claude Code local plugin check
+
+Run `node infra/plugin-claude-check/check.cjs` with Node 22, Git and Claude Code on PATH. The check copies tracked plugin sources to a disposable directory, uses a separate Claude configuration and home, adds the local marketplace, installs Fleet, verifies the Claude provider argument and asks `claude mcp list` to perform its local health check. It supplies no account or model credentials, disables nonessential traffic and points HTTP proxies at an unavailable loopback address. No browser or model session is started.
+
+Verified with the native Windows Claude Code 2.1.104: local install succeeded and MCP reported `Connected`. This confirms local discovery and handshake only; it does not verify tool invocation in a signed-in session, Claude Desktop, remote channel delivery, or a real provider. Existing-thread attachment remains disabled. The proxy settings are not an operating-system firewall; use a network-isolated environment when strict outbound blocking is required.

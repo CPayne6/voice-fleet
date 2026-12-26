@@ -6,6 +6,7 @@ const { randomBytes } = require('node:crypto');
 const { origin } = require('./enroll.cjs');
 
 const MAX_BODY = 8192;
+const MAX_DISCOVERY = 4096;
 const TIMEOUT = 5 * 60 * 1000;
 const escape = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -28,40 +29,67 @@ function fields(form) {
   return { deviceOrigin: device, ownerOrigin: owner, workspace, alias, shareAnswers: form.has('shareAnswers') };
 }
 
-async function requestSetup({ provider, openBrowser, signal }) {
+async function discover(value, fetcher, signal) {
+  const device = origin(value).origin;
+  const response = await fetcher(new URL('/.well-known/voice-fleet', device), { method:'GET', headers:{accept:'application/json'}, credentials:'omit', redirect:'error', cache:'no-store', signal:AbortSignal.any([signal,AbortSignal.timeout(5000)]) });
+  if (!response.ok || !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') || '') || Number(response.headers.get('content-length') || 0) > MAX_DISCOVERY || !response.body) { void response.body?.cancel().catch(()=>{}); throw Error('Discovery unavailable'); }
+  const reader=response.body.getReader();let size=0;const chunks=[];
+  try { for (;;) {const item=await reader.read();if(item.done)break;size+=item.value.byteLength;if(size>MAX_DISCOVERY)throw Error('Discovery unavailable');chunks.push(item.value);} }
+  catch(error) {void reader.cancel().catch(()=>{});throw error;}
+  const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+  if(!data || typeof data!=='object' || Array.isArray(data) || Object.keys(data).sort().join(',')!=='deviceOrigin,ownerOrigin' || typeof data.deviceOrigin!=='string' || typeof data.ownerOrigin!=='string') throw Error('Discovery unavailable');
+  const advertised=origin(data.deviceOrigin).origin,owner=origin(data.ownerOrigin).origin;
+  if(advertised!==device || owner===device) throw Error('Discovery unavailable');
+  return owner;
+}
+function setupForm(provider, route, form, message = '') {
+  const value = key => escape(form?.get(key) ?? '');
+  return `${message ? `<p role="alert">${escape(message)}</p>` : ''}<p>Provider: <strong>${provider === 'claude' ? 'Claude Code' : 'Codex'}</strong>. This creates a new Fleet-managed session. Existing matching settings may reconnect a previous grant; revoke it to switch accounts. Edits are disabled.</p><form method="post" action="${route}"><label for="device">Fleet device HTTPS address</label><input id="device" name="deviceOrigin" type="url" required autocomplete="off" value="${value('deviceOrigin')}"><p>Enter the device address supplied by your Fleet operator. The sign-in address is discovered from it.</p><details${message ? ' open' : ''}><summary>Advanced: enter the sign-in address manually</summary><label for="owner">Fleet owner HTTPS address</label><input id="owner" name="ownerOrigin" type="url" autocomplete="off" value="${value('ownerOrigin')}"><p>Use this if automatic discovery is unavailable.</p></details><label for="workspace">Absolute local project directory</label><input id="workspace" name="workspace" required autocomplete="off" value="${value('workspace')}"><label for="alias">Project alias (lowercase letters, digits and hyphens)</label><input id="alias" name="alias" pattern="[a-z][a-z0-9]*(?:-[a-z0-9]+)*" maxlength="32" required autocomplete="off" value="${value('alias')}"><label><input type="checkbox" name="shareAnswers" value="yes"${form?.get('shareAnswers') === 'yes' ? ' checked' : ''}> Share bounded provider answers with Fleet</label><p>Answer sharing is off unless selected. Review the details before continuing.</p><button name="action" value="review">Review connection</button></form>`;
+}
+
+async function requestSetup({ provider, openBrowser, signal, fetcher = fetch }) {
   if (!['claude', 'codex'].includes(provider) || typeof openBrowser !== 'function') throw Error('Invalid setup');
   if (signal?.aborted) throw Error('Setup cancelled');
   const token = randomBytes(32).toString('base64url'), nonce = randomBytes(16).toString('base64');
   const route = '/setup/' + token;
-  let settled = false, confirming = false, reviewed, port, timer, server;
+  let settled = false, confirming = false, reviewed, revision = 0, port, timer, server;
+  const scope = new AbortController();
   return new Promise((resolve, reject) => {
     function finish(error, result) {
       if (settled) return;
-      settled = true; clearTimeout(timer); signal?.removeEventListener('abort', abort);
+      settled = true; scope.abort(); clearTimeout(timer); signal?.removeEventListener('abort', abort);
       server?.close(); server?.closeAllConnections?.();
       error ? reject(error) : resolve(result);
     }
     const abort = () => finish(Error('Setup cancelled'));
     const response = (res, status, body) => {
-      res.writeHead(status, { 'content-type':'text/html; charset=utf-8', 'cache-control':'no-store', 'x-content-type-options':'nosniff', 'x-frame-options':'DENY', 'referrer-policy':'no-referrer', 'content-security-policy':`default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'` });
+      res.writeHead(status, { 'content-type':'text/html; charset=utf-8', 'cache-control':'no-store', 'x-content-type-options':'nosniff', 'x-frame-options':'DENY', 'referrer-policy':'strict-origin', 'content-security-policy':`default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'` });
       res.end(body);
     };
     server = http.createServer((req, res) => {
       const expected = `127.0.0.1:${port}`, localOrigin = `http://${expected}`;
       if (settled || confirming || req.headers.host !== expected || req.url !== route || (req.headers.origin && req.headers.origin !== localOrigin)) return response(res, 403, 'Unavailable');
       if (req.method === 'GET') {
-        return response(res, 200, render('Connect a Fleet session', `<p>Provider: <strong>${provider === 'claude' ? 'Claude Code' : 'Codex'}</strong>. This creates a new Fleet-managed session. It does not attach an existing session or enable edits.</p><form method="post" action="${route}"><label for="device">Fleet device HTTPS origin</label><input id="device" name="deviceOrigin" type="url" required autocomplete="off"><label for="owner">Fleet owner HTTPS origin</label><input id="owner" name="ownerOrigin" type="url" required autocomplete="off"><label for="workspace">Absolute local project directory</label><input id="workspace" name="workspace" required autocomplete="off"><label for="alias">Project alias (lowercase letters, digits and hyphens)</label><input id="alias" name="alias" pattern="[a-z][a-z0-9]*(?:-[a-z0-9]+)*" maxlength="32" required autocomplete="off"><label><input type="checkbox" name="shareAnswers" value="yes"> Share bounded provider answers with Fleet</label><p>Answer sharing is off unless selected. Review the details before connecting.</p><button name="action" value="review">Review connection</button></form>`, nonce));
+        return response(res, 200, render('Connect a Fleet session', setupForm(provider,route), nonce));
       }
       if (req.method !== 'POST' || req.headers.origin !== localOrigin || req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded' || req.headers['transfer-encoding']) return response(res, 403, 'Unavailable');
       let size = 0, chunks = [], failed = false;
       req.on('data', chunk => { size += chunk.length; if (size > MAX_BODY) { failed = true; req.destroy(); } else chunks.push(chunk); });
       req.on('error', () => {});
-      req.on('end', () => {
+      req.on('end', async () => {
         if (failed || settled) return;
+        let form, action, ticket;
         try {
-          const form = new URLSearchParams(new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(chunks)));
-          const action = form.get('action');
-          if (action === 'review') reviewed = undefined;
+          form = new URLSearchParams(new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(chunks)));
+          action = form.get('action');
+          if (action === 'review') { reviewed = undefined; ticket = ++revision; }
+          else ++revision; // Invalidate any discovery still in flight.
+          for(const key of form.keys()) if(!['deviceOrigin','ownerOrigin','workspace','alias','shareAnswers','action'].includes(key) || form.getAll(key).length!==1) throw Error('Invalid request');
+          if(action === 'review' && form.has('ownerOrigin') && !form.get('ownerOrigin')) {
+            const owner=await discover(form.get('deviceOrigin'),fetcher,scope.signal);
+            if(settled || ticket!==revision) { if(!res.destroyed)response(res,409,'Unavailable'); return; }
+            form.set('ownerOrigin',owner);
+          }
           const result = fields(form);
           if (action === 'review') {
             reviewed = JSON.stringify(result);
@@ -70,9 +98,13 @@ async function requestSetup({ provider, openBrowser, signal }) {
           }
           if (action !== 'confirm' || !reviewed || reviewed !== JSON.stringify(result)) throw Error('Invalid request');
           confirming = true;
-          response(res, 200, render('Connection confirmed', '<p>You can close this page and return to your agent.</p>', nonce));
+          response(res, 200, render('Settings confirmed', '<p>Continue in your browser to review owner approval. A connection is not active until approval succeeds.</p>', nonce));
           res.once('finish', () => finish(null, { ...result, provider }));
-        } catch { response(res, 400, render('Check your details', `<p>Enter two different HTTPS origins, an existing absolute project directory, and a valid alias.</p><p><a href="${route}">Try again</a></p>`, nonce)); }
+        } catch {
+          if(settled || res.destroyed) return;
+          if(ticket && ticket!==revision) return response(res,409,'Unavailable');
+          response(res,400,render('Check your details',setupForm(provider,route,form,'Check the device address and project. If discovery is unavailable, enter the owner sign-in address under Advanced.'),nonce));
+        }
       });
     });
     server.headersTimeout = 10000; server.requestTimeout = 15000;
