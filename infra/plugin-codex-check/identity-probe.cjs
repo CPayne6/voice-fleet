@@ -12,6 +12,7 @@ const timeout = (promise, ms = 20000) =>
     promise,
     new Promise((_, reject) => setTimeout(() => reject(Error('Timed out')), ms).unref()),
   ]);
+const codeMode = process.argv.includes('--code-mode');
 function respond(res, tool, final) {
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   let n = 0;
@@ -28,6 +29,15 @@ function respond(res, tool, final) {
   };
   const item = final
     ? { id: 'msg_fixture', type: 'message', role: 'assistant', status: 'in_progress', content: [] }
+    : codeMode
+    ? {
+        id: 'fc_fixture',
+        type: 'custom_tool_call',
+        call_id: 'call_fixture',
+        name: 'exec',
+        input: 'text(await tools.mcp__fleet__listen({}))',
+        status: 'in_progress',
+      }
     : {
         id: 'fc_fixture',
         type: 'function_call',
@@ -68,7 +78,7 @@ function respond(res, tool, final) {
     let body = '';
     for await (const c of req) body += c;
     const json = JSON.parse(body);
-    const tool = (json.tools || []).find((x) => typeof x.name === 'string' && x.name === 'mcp__fleet');
+    const tool = (json.tools || []).find((x) => typeof x.name === 'string' && x.name === (codeMode ? 'exec' : 'mcp__fleet'));
     if (!tool) {
       res.writeHead(400).end();
       return;
@@ -117,6 +127,7 @@ function respond(res, tool, final) {
     '-c',
     'mcp_servers.fleet.args=' + JSON.stringify([path.join(__dirname, 'identity-server.cjs'), record]),
   );
+  if (codeMode) args.push('-c', 'features.code_mode=true', '-c', 'features.code_mode_only=true');
   if (process.platform === 'win32') args.push('-c', 'windows.sandbox="unelevated"');
   const child = spawn('codex', args, { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   let seq = 0;
