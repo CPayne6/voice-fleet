@@ -117,40 +117,37 @@ function scoped(connector: SessionConnector, byId: ReadonlyMap<string, SessionSc
   };
 }
 
-/** Both environment providers pass the same control-side intent safeguards. */
+/** A manager can provision an empty session only. The paired plugin handles all conversation access. */
 function managed(connector: SessionConnector): SessionConnector {
   const capabilities = connector.capabilities;
-  if (!capabilities || !connector.startSession) invalidConfig();
+  if (!capabilities || !connector.provisionSession) invalidConfig();
   return {
     capabilities,
-    listSessions: options => connector.listSessions(options),
-    inspectProgress: (id, options) => connector.inspectProgress(id, options),
-    async startSession(request, options) {
-      const { project, name, message, idempotencyKey } = request;
-      if (!capabilities.canStart || !capabilities.projects.includes(project) || !slug(name) ||
-          typeof message !== 'string' || approvalSensitive(message)) throw new SessionConnectorError('denied');
-      return connector.startSession!({ project, name, message, idempotencyKey }, options);
-    },
-    async sendFollowUp(id, request, options) {
-      const { expectedGeneration, message, idempotencyKey } = request;
-      if (!capabilities.canFollowUp || !expectedGeneration ||
-          typeof message !== 'string' || approvalSensitive(message)) throw new SessionConnectorError('denied');
-      return connector.sendFollowUp(id, { expectedGeneration, message, idempotencyKey }, options);
+    listSessions: async () => [],
+    inspectProgress: async () => { throw new SessionConnectorError('denied'); },
+    sendFollowUp: async () => { throw new SessionConnectorError('denied'); },
+    async provisionSession(request, options) {
+      const { project, name, idempotencyKey } = request;
+      if (!capabilities.canProvision || !capabilities.projects.includes(project) || !slug(name) ||
+          Object.keys(request).some(key=>!['project','name','idempotencyKey'].includes(key))) {
+        throw new SessionConnectorError('denied');
+      }
+      return connector.provisionSession!({ project, name, idempotencyKey }, options);
     },
   };
 }
 
 function environment(entry: Record<string, unknown>): SessionConnector {
-  const fields = ['name', 'driver', 'timeoutMs', 'allowStart', 'allowFollowUp', 'projects'];
-  const { allowStart = false, allowFollowUp = false, projects, timeoutMs } = entry;
-  if (typeof allowStart !== 'boolean' || typeof allowFollowUp !== 'boolean' ||
+  const fields = ['name', 'driver', 'timeoutMs', 'allowProvision', 'projects'];
+  const { allowProvision = false, projects, timeoutMs } = entry;
+  if (typeof allowProvision !== 'boolean' ||
       !Array.isArray(projects) || !projects.length || projects.length > 1000 ||
       (timeoutMs !== undefined && typeof timeoutMs !== 'number')) invalidConfig();
   if (entry.driver === 'http-environment') {
     const { baseUrl, token } = settings(entry, [...fields, 'baseUrl', 'token']);
     if (typeof baseUrl !== 'string' || typeof token !== 'string' || !projects.every(slug)) invalidConfig();
     return managed(new HttpSessionConnector({ baseUrl, token, timeoutMs,
-      environment: { projects, canStart: allowStart, canFollowUp: allowFollowUp } }));
+      environment: { projects, canProvision: allowProvision, canStart: false, canFollowUp: false } }));
   }
   const { socketPath, profile, stateDirectory } = settings(entry, [...fields, 'socketPath', 'profile', 'stateDirectory']);
   if (typeof socketPath !== 'string' || typeof profile !== 'string' || typeof stateDirectory !== 'string') invalidConfig();
@@ -160,7 +157,7 @@ function environment(entry: Record<string, unknown>): SessionConnector {
     return { name, path, tool };
   });
   return managed(new AoeEnvironment({
-    socketPath, profile, stateDirectory, projects: targets, timeoutMs, allowStart, allowFollowUp,
+    socketPath, profile, stateDirectory, projects: targets, timeoutMs, allowProvision,
   }));
 }
 

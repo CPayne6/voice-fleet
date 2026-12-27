@@ -6,9 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { SessionConnectorError } from '@fleet/core/dist/session-connector';
-import { handleTranscript, type ControlTransport } from '@fleet/voice/dist/commands';
-import { VoiceRoom } from './voice-room';
-import type { JobStore } from './jobs';
 import { connectorsFromSettings, loadConnectors } from './connectors';
 
 const ENV = 'FLEET_CONNECTORS_FILE';
@@ -221,51 +218,41 @@ test('exposes only exact configured IDs and aliases and allows opt-in follow-up 
   assert.deepEqual(posts, [{ sessionId: writableId, message, key: 'request-key' }]);
 });
 
-test('management is explicit, project-scoped and read-only unless granted', async t => {
+test('management permits only explicitly enabled provisioning and never sends instructions', async t => {
   let writes = 0;
   const baseUrl = await serve(t, (req, res) => {
-    res.setHeader('Content-Type','application/json');
-    if (req.method === 'GET') {
-      res.end(JSON.stringify({sessions:[{
-        id:'id', name:'build', generation:'g', project:'atlas', state:'running', canFollowUp:true,
-      }]}));
-      return;
-    }
+    assert.equal(req.url,'/v1/environments/provision');
+    assert.equal(req.method,'POST');
     writes++;
-    res.writeHead(202);
+    res.writeHead(202,{'Content-Type':'application/json'});
     res.end(JSON.stringify({project:'atlas',name:'build',sessionId:'one',idempotencyKey:'k',requestId:'r'}));
   });
-  const entry = {name:'lab', driver:'http-environment', projects:['atlas'], token, baseUrl};
-  const aoe = {name:'local', driver:'aoe-environment', socketPath:'/private/aoe/api.sock',
-    profile:'default', stateDirectory:'/private/state', projects:[{name:'demo',path:'/work/demo',tool:'codex'}]};
-  const connectors = connectorsFromSettings({connectors:[entry, aoe, setting()]});
-  assert.equal(connectors.get('external-work')!.capabilities, undefined);
-  assert.equal(connectors.get('external-work')!.startSession, undefined);
-  const start = {project:'atlas',name:'build',message:'inspect changes',idempotencyKey:'k'};
-  for (const config of [entry, aoe]) {
+  const entry = {name:'lab',driver:'http-environment',projects:['atlas'],token,baseUrl};
+  const aoe = {name:'local',driver:'aoe-environment',socketPath:'/private/aoe/api.sock',
+    profile:'default',stateDirectory:'/private/state',projects:[{name:'demo',path:'/work/demo',tool:'codex'}]};
+  const connectors = connectorsFromSettings({connectors:[entry,aoe,setting()]});
+  assert.equal(connectors.get('external-work')!.provisionSession,undefined);
+  const start = {project:'atlas',name:'build',idempotencyKey:'k'};
+  for (const config of [entry,aoe]) {
     const connector = connectors.get(config.name)!;
-    assert.equal(connector.capabilities!.canStart, false);
-    assert.equal(connector.capabilities!.canFollowUp, false);
-    await assert.rejects(connector.startSession!({...start,project:connector.capabilities!.projects[0]}), denied);
-    await assert.rejects(connector.sendFollowUp('id',{...start,expectedGeneration:'g'}), denied);
+    assert.equal(connector.capabilities!.canProvision,false);
+    await assert.rejects(connector.provisionSession!({...start,project:connector.capabilities!.projects[0]}),denied);
   }
-  assert.equal((await connectors.get('lab')!.listSessions())[0].canFollowUp,false);
-  const writer = connectorsFromSettings({connectors:[{...entry,allowStart:true,allowFollowUp:true}]}).get('lab')!;
-  for (const message of ['approve this request','drop the database','force push to main']) {
-    await assert.rejects(writer.startSession!({...start,message}),denied);
-    await assert.rejects(writer.sendFollowUp('id',{...start,message,expectedGeneration:'g'}),denied);
-  }
-  await assert.rejects(writer.startSession!({...start,project:'other'}),denied);
-  await assert.rejects(writer.sendFollowUp('id',start),denied);
+  const writer = connectorsFromSettings({connectors:[{...entry,allowProvision:true}]}).get('lab')!;
+  assert.deepEqual(await writer.listSessions(),[]);
+  await assert.rejects(writer.inspectProgress('id'),denied);
+  await assert.rejects(writer.sendFollowUp('id',{message:'hello',idempotencyKey:'k'}),denied);
+  await assert.rejects(writer.provisionSession!({...start,project:'other'}),denied);
+  await assert.rejects(writer.provisionSession!(Object.assign({message:'hello'},start)),denied);
   assert.equal(writes,0);
-  assert.equal((await writer.startSession!(start)).sessionId,'one');
+  assert.equal((await writer.provisionSession!(start)).sessionId,'one');
   assert.equal(writes,1);
   for (const invalid of [
     {...entry,driver:'http'}, {...entry,name:'paired'}, {...entry,sessions:[]},
     {...entry,projects:[]}, {...entry,projects:['demo','demo']}, {...entry,projects:['../secret']},
-    {...entry,allowStart:'yes'}, {...entry,allowFollowUp:1}, {...entry,socketPath:aoe.socketPath},
+    {...entry,allowStart:true}, {...entry,allowFollowUp:true}, {...entry,socketPath:aoe.socketPath},
     {...aoe,driver:'aoe'}, {...aoe,token}, {...aoe,profile:undefined}, {...aoe,projects:['demo']},
-    {...aoe,projects:[{...aoe.projects[0],command:'arbitrary'}]},
+    {...aoe,projects:[{...aoe.projects[0],command:'arbitrary'}]}, {...aoe,allowFollowUp:true}, {...aoe,allowStart:true},
   ]) {
     assert.throws(()=>connectorsFromSettings({connectors:[invalid]}),{code:'invalid-config'});
   }
@@ -301,47 +288,4 @@ test('private environments require an authenticated pinned owner before serving 
     await io.close();
     await app.close();
   }
-});
-
-test('phone transcripts route a confirmed start and guarded follow-up through the HTTP environment', async t => {
-  const row = {id:'s1',name:'build',project:'atlas',generation:'g1',state:'running',canFollowUp:true};
-  const writes: unknown[] = [];
-  const baseUrl = await serve(t, (req,res) => {
-    assert.equal(req.headers.authorization,'Bearer '+token);
-    res.setHeader('Content-Type','application/json');
-    if (req.method === 'GET') {
-      if (req.url === '/v1/sessions') return void res.end(JSON.stringify({sessions:writes.length ? [row] : []}));
-      assert.equal(req.url,'/v1/sessions/progress?sessionId=s1');
-      return void res.end(JSON.stringify({...row,sessionId:row.id}));
-    }
-    const idempotencyKey = req.headers['idempotency-key'];
-    assert.match(String(idempotencyKey),/^[a-f0-9-]{36}$/);
-    let body = '';
-    req.setEncoding('utf8').on('data', part => { body += part; });
-    req.on('end', () => {
-      writes.push([req.url, JSON.parse(body)]);
-      res.writeHead(202);
-      res.end(JSON.stringify({...row,sessionId:row.id,idempotencyKey,requestId:'r'+writes.length}));
-    });
-  });
-  const connectors = connectorsFromSettings({ connectors: [{
-    name:'lab',driver:'http-environment',token,baseUrl,projects:['atlas'],allowStart:true,allowFollowUp:true,
-  }] });
-  const room = new VoiceRoom({} as JobStore, () => {}, false, undefined, connectors);
-  room['sessions'].set('phone', Date.now()+60000);
-  const unexpected = async () => { throw Error('Unexpected local command'); };
-  const control: ControlTransport = {status:unexpected,queue:unexpected,...room['connectorVoiceControls']()};
-  const ask = async (text:string) => (await handleTranscript(
-    Buffer.from(JSON.stringify({type:'transcript',text})), control, undefined, 'phone'))!;
-  assert.match(await ask('describe environment lab'), /atlas/);
-  assert.match(await ask('start agent build on lab for project atlas to check the tests'), /confirm start/);
-  assert.equal(writes.length,0);
-  assert.match(await ask('confirm start build on lab'), /accepted/);
-  assert.match(await ask('confirm start build on lab'), /No matching/);
-  assert.match(await ask('check session build on lab'), /running/);
-  assert.match(await ask('tell session build on lab to check the layout'), /accepted/);
-  assert.deepEqual(writes,[
-    ['/v1/sessions',{project:'atlas',name:'build',message:'check the tests'}],
-    ['/v1/sessions/guarded-follow-ups',{sessionId:'s1',message:'check the layout',expectedGeneration:'g1'}],
-  ]);
 });

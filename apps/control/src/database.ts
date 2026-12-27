@@ -195,6 +195,12 @@ const migrations = [`
     permissions jsonb, changed_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (issuer,subject,name)
   );
+`, `
+  CREATE TABLE identity.hosted_provision_requests (
+    issuer text NOT NULL, subject text NOT NULL, name text NOT NULL, request_key text NOT NULL,
+    version uuid NOT NULL, request_hash text NOT NULL, accepted boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (issuer,subject,name,request_key)
+  );
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */

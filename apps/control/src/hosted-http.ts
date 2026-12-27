@@ -4,6 +4,7 @@ import { HostedDevices, type HostedOwner, type HostedGrant, type HostedDescripto
 import { ownerMarker } from './owner-marker';
 import { HostedBrokers } from './hosted-broker';
 import { HostedEvents } from './hosted-events';
+import type { HostedEnvironments } from './hosted-environments';
 import { HostedVoices } from './hosted-voice';
 import {CopilotService} from './copilot-service';
 import {createHostedCopilotRouter} from './copilot-router';
@@ -17,7 +18,7 @@ function exact(body:unknown,keys:string[]):body is Record<string,any> {
   return !!body && typeof body==='object' && !Array.isArray(body) && Object.keys(body).sort().join(',')===keys.sort().join(',');
 }
 /** Separate ingress applications: only owner routes accept browser assertions. */
-export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:string,brokers?:HostedBrokers,events?:HostedEvents,notify?:(owner:HostedOwner)=>void,voices?:HostedVoices,capability?:{deviceOrigin:string;connectArchive?:{url:string;sha256:string;supportsEdits?:boolean}},ready?:()=>Promise<void>,copilot?:CopilotService,speech:SpeechService=createSpeechService(process.env.FLEET_LOCAL_SPEECH==='1')):{owner:Application;device:Application} {
+export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:string,brokers?:HostedBrokers,events?:HostedEvents,notify?:(owner:HostedOwner)=>void,voices?:HostedVoices,capability?:{deviceOrigin:string;connectArchive?:{url:string;sha256:string;supportsEdits?:boolean}},ready?:()=>Promise<void>,copilot?:CopilotService,speech:SpeechService=createSpeechService(process.env.FLEET_LOCAL_SPEECH==='1'),environments?:HostedEnvironments):{owner:Application;device:Application} {
   const url=new URL(ownerOrigin); if(url.protocol!=='https:' || url.origin!==ownerOrigin || url.username || url.password) throw Error('Invalid owner origin');
   if(capability) {const deviceUrl=new URL(capability.deviceOrigin);if(deviceUrl.protocol!=='https:' || deviceUrl.origin!==capability.deviceOrigin || deviceUrl.username || deviceUrl.password || deviceUrl.origin===ownerOrigin) throw Error('Invalid device origin');}
   const owner=express(), device=express();
@@ -27,7 +28,23 @@ export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:s
   owner.use((req,res,next)=>{if (!['GET','HEAD'].includes(req.method) && (req.get('Origin')!==ownerOrigin || !req.is('application/json'))) {res.sendStatus(403);return;}next();});
   if(copilot)owner.use('/api/copilot',createHostedCopilotRouter(copilot,res=>res.locals.owner));
   owner.get('/api/account',route(async(_req,res)=>{ const value=res.locals.owner as HostedOwner;res.json({authenticated:true,ownerMarker:ownerMarker(value.issuer,value.subject)}); }));
-  if(capability) owner.get('/api/capabilities',route(async(_req,res)=>{res.json({hosted:{enabled:true,...capability,...(copilot?{copilot:true}:{})}});}));
+  if(capability) owner.get('/api/capabilities',route(async(_req,res)=>{res.json({hosted:{enabled:true,...capability,...(copilot?{copilot:true}:{}),...(environments?.available(res.locals.owner)?{environments:true}:{})}});}));
+  if(environments) {
+    owner.get('/api/environments', route(async(_req,res)=>{
+      res.json({environments:await environments.list(res.locals.owner)});
+    }));
+    for(const action of ['approve','revoke'] as const) {
+      owner.post('/api/environments/:name/'+action, route(async(req,res)=>{
+        await environments.change(res.locals.owner,String(req.params.name),req.body,action);
+        notify?.(res.locals.owner);
+        res.sendStatus(204);
+      }));
+    }
+    owner.post('/api/environments/:name/provision', route(async(req,res)=>{
+      await environments.provision(res.locals.owner,String(req.params.name),req.body);
+      res.status(202).json({accepted:true});
+    }));
+  }
   if(capability) device.get('/.well-known/voice-fleet',(_req,res)=>{res.json({deviceOrigin:capability.deviceOrigin,ownerOrigin});});
   owner.post('/api/voice/speech',route(async(req,res)=>{const value=res.locals.owner as HostedOwner;await sendSpeech(req,res,JSON.stringify([value.issuer,value.subject]),speech);}));
   if(voices) owner.post('/api/voice/token',route(async(req,res)=>{

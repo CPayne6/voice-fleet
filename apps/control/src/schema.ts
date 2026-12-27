@@ -138,4 +138,9 @@ export const hostedEnvironmentGrants = identity.table('hosted_environment_grants
   catalogHash:text('catalog_hash').notNull(), version:uuid('version').notNull().defaultRandom(),
   permissions:jsonb('permissions'), changedAt:timestamp('changed_at',{withTimezone:true}).notNull().defaultNow(),
 },table=>[primaryKey({columns:[table.issuer,table.subject,table.name]})]);
-export const schema = { hostedEnvironmentGrants, hostedInstructionRequests, pairedInstructionRequests, hostedEvents, hostedEventLimits, hostedDevices, hostedPreviews, hostedBindings, hostedThrottle, pairedEvents, pairedEventLimits, pairings, pairingAttempts, jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };
+export const hostedProvisionRequests = identity.table('hosted_provision_requests', {
+  issuer:text('issuer').notNull(),subject:text('subject').notNull(),name:text('name').notNull(),
+  requestKey:text('request_key').notNull(),version:uuid('version').notNull(),requestHash:text('request_hash').notNull(),
+  accepted:boolean('accepted').notNull().default(false),createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),
+},table=>[primaryKey({columns:[table.issuer,table.subject,table.name,table.requestKey]})]);
+export const schema = { hostedProvisionRequests, hostedEnvironmentGrants, hostedInstructionRequests, pairedInstructionRequests, hostedEvents, hostedEventLimits, hostedDevices, hostedPreviews, hostedBindings, hostedThrottle, pairedEvents, pairedEventLimits, pairings, pairingAttempts, jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };
