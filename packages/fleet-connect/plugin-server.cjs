@@ -73,6 +73,36 @@ function openBrowser(url, kind = 'setup', launch = spawn) {
     child.once('exit', (code) => (code === 0 ? resolve() : reject(Error('Browser unavailable'))));
   });
 }
+// Only these fixed explanations may cross the MCP boundary. Host metadata,
+// filesystem errors and private paths are never reflected to the caller.
+const identityNotices = Object.freeze({
+  metadata: 'Codex did not send tool metadata. Reload Fleet Connect in a client that supplies chat identity.',
+  absent: 'Codex tool metadata did not include a thread ID. Use a client that supplies per-chat identity.',
+  invalid: 'Codex supplied an unsupported thread ID. Check your Codex and Fleet Connect versions.',
+  provider: 'Fleet could not load Codex chat verification. Reinstall Fleet Connect and reload the client.',
+  directory: 'Fleet cannot access the plugin working directory. Reinstall Fleet Connect and reload the client.',
+  different: 'This connection belongs to another chat. Return to the originally linked conversation.',
+});
+class IdentityFailure extends Error {
+  constructor(reason) {
+    super(identityNotices[reason]);
+    this.reason = reason;
+  }
+}
+function codexCaller({ params }) {
+  const meta = params?._meta;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) throw new IdentityFailure('metadata');
+  if (!Object.hasOwn(meta, 'threadId')) throw new IdentityFailure('absent');
+  let identity;
+  try {
+    identity = require('./codex-existing.cjs').codexIdentity({ params });
+  } catch {
+    throw new IdentityFailure('provider');
+  }
+  if (!identity) throw new IdentityFailure('invalid');
+  return identity;
+}
+
 function createServer({
   provider,
   requestSetup,
@@ -136,14 +166,17 @@ function createServer({
     const existingCall = ['link_this_chat','wait_for_phone','reply_to_phone'].includes(name) || (name === 'disconnect' && existingOwner);
     let caller;
     if (existingCall) {
-      const resolve = identify || (provider === 'claude' ? claudeIdentity : (input) => {
-        try { return require('./codex-existing.cjs').codexIdentity(input); } catch { return null; }
-      });
+      const resolve = identify || (provider === 'claude' ? claudeIdentity : codexCaller);
       const value = await resolve({params,env:process.env});
-      if (typeof value === 'string') caller = {localIdentity:'codex:'+value,workspace:await fs.realpath(process.cwd())};
-      else caller = value;
+      if (typeof value === 'string') {
+        try {
+          caller = { localIdentity: 'codex:' + value, workspace: await fs.realpath(process.cwd()) };
+        } catch {
+          throw new IdentityFailure('directory');
+        }
+      } else caller = value;
       if (!caller || typeof caller.localIdentity !== 'string' || typeof caller.workspace !== 'string') throw Error('Current session unavailable');
-      if (existingOwner && existingOwner !== caller.localIdentity) throw Error('Current session unavailable');
+      if (existingOwner && existingOwner !== caller.localIdentity) throw new IdentityFailure('different');
     }
     const keys=Object.keys(args).filter(key=>key!=='_fleetProof').sort().join(',');
     if (name === 'reply_to_phone') {
@@ -274,7 +307,7 @@ function serve(server, input = process.stdin, output = process.stdout) {
           result = {
             protocolVersion: request.params?.protocolVersion || '2024-11-05',
             capabilities: { tools: {} },
-            serverInfo: { name: 'fleet-connect', version: '0.1.5' },
+            serverInfo: { name: 'fleet-connect', version: '0.1.6' },
           };
         else if (request.method === 'ping') result = {};
         else if (request.method === 'tools/list') result = { tools: server.tools };
@@ -285,8 +318,10 @@ function serve(server, input = process.stdin, output = process.stdout) {
           try {
             const value = await server.call(request.params?.name, request.params?.arguments ?? {}, request.params,controller.signal);
             result = { content: [{ type: 'text', text: JSON.stringify(value) }] };
-          } catch (_) {
-            result = { isError: true, content: [{ type: 'text', text: 'Fleet request failed.' }] };
+          } catch (error) {
+            const text = error instanceof IdentityFailure && Object.hasOwn(identityNotices, error.reason)
+              ? identityNotices[error.reason] : 'Fleet request failed.';
+            result = { isError: true, content: [{ type: 'text', text }] };
           } finally { requests.delete(request.id); }
         } else {
           output.write(
