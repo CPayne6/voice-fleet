@@ -11,9 +11,11 @@ import {HostedBrokers} from './hosted-broker';
 import {HostedDevices} from './hosted-devices';
 import {HostedLaunchers} from './hosted-launchers';
 import {HostedEvents} from './hosted-events';
+import {HostedEnvironments} from './hosted-environments';
 import {createHostedHttp} from './hosted-http';
 import {HostedDelegation} from './hosted-delegation';
 const {bootstrap}=require('../../../packages/fleet-connect/agent-launcher.cjs');
+const {serve}=require('../../../packages/fleet-connect/launcher-server.cjs');
 const {load}=require('../../../packages/fleet-connect/state.cjs');
 const {runOnce,post}=require('../../../packages/fleet-connect/cli.cjs');
 const sha=(text:string)=>createHash('sha256').update(text).digest('hex');
@@ -96,6 +98,51 @@ test('one trusted launcher grant enrolls exact managed agents, survives restart 
   });
   assert.equal((await assignmentPromise as any).status,'accepted');
   assert.equal(calls,1);
+  // A local launcher consumes the existing HTTP provisioning contract. It never receives a task.
+  const token=key();
+  let automaticCalls=0;
+  const start=()=>serve(config,token,0,{fetcher:local,interval:50,execute:async(member:any,request:any)=>{
+    assert.equal(member.allowEdits,false);
+    assert.equal(member.workspace,workspace);
+    assert.equal(request.message,'Review the new workspace');
+    automaticCalls++;
+    return {sessionId:member.sessionId,generation:member.generation,idempotencyKey:request.idempotencyKey,requestId:randomUUID()};
+  }});
+  let listener=await start();
+  try {
+    const baseUrl='http://127.0.0.1:'+listener.port;
+    const anonymous=await fetch(baseUrl+'/v1/environments/provision',{method:'POST'});
+    assert.equal(anonymous.status,403);
+    const environments=new HostedEnvironments(db,{connectors:[{...owner,name:'workstation',driver:'http-environment',
+      projects:['atlas'],token,baseUrl,allowProvision:true,timeoutMs:20000}]},owner.issuer);
+    const [entry]=await environments.list(owner);
+    const args={revision:entry.revision,version:entry.version,project:'atlas',name:'beta',idempotencyKey:randomUUID()};
+    await assert.rejects(environments.provision(owner,entry.name,args));
+    await environments.change(owner,entry.name,{version:entry.version,revision:entry.revision,projects:['atlas'],canProvision:true},'approve');
+    args.version=(await environments.list(owner))[0].version;
+    await assert.rejects(environments.provision(other,entry.name,args));
+    const bad=await fetch(baseUrl+'/v1/environments/provision',{method:'POST',headers:{Authorization:'Bearer '+token,
+      'Content-Type':'application/json','Idempotency-Key':args.idempotencyKey},body:JSON.stringify({project:'atlas',name:'beta',task:'Do work'})});
+    assert.equal(bad.status,409);
+    await environments.provision(owner,entry.name,args);
+    await environments.provision(owner,entry.name,args);
+    assert.equal(automaticCalls,0);
+    const rows=(await devices.list(owner)).filter(row=>row.displayName.startsWith('beta-'));
+    assert.equal(rows.length,1);
+    const [created]=rows;
+    await listener.close();
+    listener=await start();
+    const repeated=await fetch('http://127.0.0.1:'+listener.port+'/v1/environments/provision',{method:'POST',
+      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','Idempotency-Key':args.idempotencyKey},
+      body:JSON.stringify({project:'atlas',name:'beta'})});
+    assert.equal(repeated.status,202);
+    assert.equal((await repeated.json()).sessionId,created.sessionId);
+    const accepted=await delegate.run('delegate',{deviceId:pairing.id,bindingId:id,proof:managerProof},{
+      receipt,version:managerVersion,sessionId,generation,targetBindingId:created.id,expectedSessionId:created.sessionId,
+      expectedGeneration:created.generation,requestId:randomUUID(),instruction:'Review the new workspace'});
+    assert.equal((accepted as any).status,'accepted');
+    assert.equal(automaticCalls,1);
+  } finally {await listener.close();}
   const event={sessionId:child.sessionId,generation:child.generation,id:randomUUID(),kind:'completed' as const,occurredAt:new Date().toISOString()};
   await events.record(state.id,child.id,state.proof,event);
   const pending=key(),pendingTicket=await grants.issue(config.proof,{...request,childHash:sha(pending)});

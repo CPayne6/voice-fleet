@@ -71,7 +71,8 @@ export class HostedLaunchers {
     return {ticket};
   }
   async redeem(child:string,input:any) {
-    if(!proof(child) || !exact(input,'ticket') || !proof(input.ticket)) denied();
+    if(!proof(child) || !proof(input?.ticket) || (!exact(input,'ticket') && !(exact(input,'name,ticket') &&
+      typeof input.name==='string' && input.name.length<=32 && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(input.name)))) denied();
     const sessionId=randomUUID(),generation=randomUUID();
     const {rows}=await this.db.query(`WITH ticket AS (
         DELETE FROM identity.launcher_tickets WHERE ticket_hash=$1 AND proof_hash=$2 AND expires_at>now() RETURNING grant_version
@@ -88,9 +89,10 @@ export class HostedLaunchers {
         RETURNING id
       ), binding AS (
         INSERT INTO identity.hosted_bindings(device_id,provider,display_name,session_id,generation)
-        SELECT device.id,provider,project||'-'||left($6::text,7),$6,$7 FROM device CROSS JOIN scope RETURNING *
+        SELECT device.id,provider,coalesce($8::text,project)||'-'||left($6::text,7),$6,$7 FROM device CROSS JOIN scope RETURNING *
       ) SELECT b.*,s.issuer,s.subject,s.share_answers FROM binding b CROSS JOIN scope s`,
-      [sha(input.ticket),sha(child),this.revisions,sha('proof\0'+child),sha('ticket\0'+input.ticket),sessionId,generation]);
+      [sha(input.ticket),sha(child),this.revisions,sha('proof\0'+child),sha('ticket\0'+input.ticket),sessionId,generation,
+        input.name?.slice(0,24).replace(/-$/,'')??null]);
     if(!rows.length) denied();
     const row=rows[0];
     return {owner:{issuer:row.issuer,subject:row.subject},device:{id:row.device_id,bindings:[{id:row.id,sessionId,generation,

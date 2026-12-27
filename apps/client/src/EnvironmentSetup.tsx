@@ -50,7 +50,7 @@ function Manager({ item, refresh }: { item: Environment; refresh: () => void }) 
         attempts.current.set(key, idempotencyKey)
         const receipt = await request<{accepted: boolean}>(base + action, { ...binding, project, name, idempotencyKey })
         if (receipt.accepted !== true) throw Error()
-        setNotice('Creation requested for ' + name + '. Open Fleet Connect in that session to pair it.')
+        setNotice('Creation requested for ' + name + '. Check Paired agents for automatic enrollment. Otherwise open Fleet Connect in the new session.')
         setName('')
       } else {
         await request(base + action, action === 'approve' ? { ...binding, projects: selected, canProvision: true } : binding)
@@ -116,7 +116,7 @@ export function EnvironmentSetup({ revision }: {revision: number}) {
   if (!items.length && !error) return null
   return <section className="pairing" aria-labelledby="managers-title">
     <h2 id="managers-title">Session managers</h2>
-    <p className="pairing-copy">Managers can create empty sessions only. Pair each session separately to read replies or send instructions.</p>
+    <p className="pairing-copy">Managers can create empty sessions only. To send instructions, pair each session or approve a trusted project launcher under Future agents.</p>
     {error && <p role="alert" className="pairing-error">Could not refresh managers.</p>}
     {items.map(item => <Manager key={item.name + '/' + item.revision + '/' + item.version} item={item} refresh={refresh} />)}
     <div className="pairing-actions"><button type="button" className="secondary-button" onClick={refresh}>Refresh managers</button></div>

@@ -24,11 +24,11 @@ function outside(workspace,file) {
   return relative==='..' || relative.startsWith('..'+path.sep) || path.isAbsolute(relative);
 }
 // Only a local operator can write this helper profile. It is never read from a project or supplied by a manager.
-async function bootstrap(config,fetcher=fetch) {
+async function bootstrap(config,fetcher=fetch,name) {
   check(config);
   const {origin:base,workspace,project,provider,proof,stateDirectory}=config;
   const file=path.join(stateDirectory,project+'-'+provider+'.json');
-  const scope=sha(JSON.stringify([base,workspace,project,provider,sha(proof)]));
+  const scope=sha(JSON.stringify([base,workspace,project,provider,sha(proof),name]));
   if(fs.existsSync(file)){
     const existing=load(file),binding=existing.bindings?.[0];
     if(existing.scope!==scope || existing.revoked || existing.origin!==base || existing.bindings.length!==1 ||
@@ -45,11 +45,11 @@ async function bootstrap(config,fetcher=fetch) {
   const child=randomBytes(32).toString('base64url');
   const {ticket}=await call('issue',proof,{project,provider,workspaceHash:sha(workspace),childHash:sha(child)});
   if(typeof ticket!=='string'||!/^[a-zA-Z0-9_-]{43}$/.test(ticket))refuse();
-  const result=await call('redeem',child,{ticket});
+  const result=await call('redeem',child,{ticket,name});
   if(!uuid(result.id)||!Array.isArray(result.bindings)||result.bindings.length!==1)refuse();
   const {id,sessionId,generation,displayName,grant,shareAnswers}=result.bindings[0];
   if(!uuid(id)||!uuid(sessionId)||!uuid(generation)||grant!=='followup'||typeof shareAnswers!=='boolean'||
-    result.bindings[0].provider!==provider || displayName!==project+'-'+sessionId.slice(0,7)) refuse();
+    result.bindings[0].provider!==provider || displayName!==(name??project).slice(0,24).replace(/-$/,'')+'-'+sessionId.slice(0,7)) refuse();
   check(config);
   store(file,{id:result.id,scope,origin:base,proof:child,revoked:false,bindings:[
     {id,provider,sessionId,generation,displayName,grant,shareAnswers,workspace,allowEdits:false}
@@ -92,4 +92,4 @@ if(require.main===module)void (async()=>{
   else if(args.length===1)await main(args[0]);
   else refuse();
 })().catch(()=>{console.error('Agent launcher stopped. Check project approval and the private profile.');process.exitCode=1;});
-module.exports={bootstrap,init};
+module.exports={bootstrap,init,check,outside};
