@@ -102,7 +102,12 @@ const fs = require('node:fs'),
     assert(fleet, 'Fleet server missing');
     assert.equal(fleet.toolsError, null);
     assert.deepEqual(Object.keys(fleet.tools).sort(), ['check_delegation', 'connect', 'delegate_to_agent', 'disconnect', 'link_this_chat', 'list_delegates', 'reply_to_phone', 'status', 'wait_for_phone']);
-    console.log('PASS: isolated Codex host discovered all nine Fleet tools.');
+    const listen = fleet.tools.wait_for_phone.inputSchema.properties;
+    assert.equal(listen.listenMinutes.maximum,60);
+    assert.equal(listen.continueListening.type,'boolean');
+    assert.equal(listen.stop.type,'boolean');
+    assert.equal(fleet.tools.connect.inputSchema.properties.manager.type,'boolean');
+    console.log('PASS: isolated Codex host discovered all nine Fleet tools including continuous listening and manager mode.');
   } finally {
     if (child) {
       child.stdin.end();

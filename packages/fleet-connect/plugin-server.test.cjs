@@ -248,7 +248,7 @@ test('portable Codex manifest is schema-declared and cache version matches Claud
   assert.equal(mcp.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
   assert.equal(mcp.mcpServers['fleet-connect'].type, 'stdio');
   assert.equal(plugin.version, claude.version);
-  assert.equal(plugin.version, '0.1.8');
+  assert.equal(plugin.version, '0.1.9');
   assert.equal(
     require('node:fs').existsSync(require('node:path').join(__dirname, '.codex-plugin/plugin.json')),
     false,

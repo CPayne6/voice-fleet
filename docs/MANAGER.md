@@ -46,6 +46,8 @@ The [profile](../packages/fleet-connect/skills/fleet-manager/SKILL.md) keeps one
 
 ## Verify a local install offline
 
+Run the [PC manager rehearsal](../infra/manager-check/README.md) to exercise the simulated phone, manager and workers together.
+
 From the repository root, run `node infra/plugin-codex-check/host.cjs` and `node infra/plugin-claude-check/check.cjs --profile` with the respective clients installed. Both use disposable profiles and Git-tracked marketplace files. The Codex check inspects actual skill and tool discovery. Claude uses a scripted loopback response to verify that the instructions load on explicit invocation and stay absent from an ordinary prompt. These checks measure packaging and activation, not live model decisions, account approval or phone playback.
 
 The invocation policies follow [Claude Code skills](https://code.claude.com/docs/en/skills) and [OpenAI’s skill guidance](https://developers.openai.com/codex/skills/).

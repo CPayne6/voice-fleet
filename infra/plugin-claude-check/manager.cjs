@@ -15,6 +15,7 @@ assert.equal(process.env.CLAUDE_CONFIG_DIR, path.join(home, '.claude'));
 const skill = fs.readFileSync('packages/fleet-connect/skills/fleet-manager/SKILL.md','utf8')
   .replace(/\r\n/g,'\n').split('---')[2].trim();
 let requests = [];
+const discovered = new Map();
 const upstream = http.createServer(async (req, res) => {
   let body = '';
   for await (const chunk of req) {
@@ -28,6 +29,10 @@ const upstream = http.createServer(async (req, res) => {
   let input;
   try { input = JSON.parse(body); } catch { return res.writeHead(400).end(); }
   requests.push(JSON.stringify([input.system, input.messages]));
+  const prefix='mcp__plugin_fleet-connect_fleet-connect__';
+  for (const tool of input.tools || []) {
+    if (tool.name?.startsWith(prefix)) discovered.set(tool.name.slice(prefix.length),tool.input_schema?.properties);
+  }
   const event = (type, fields) => 'event: ' + type + '\ndata: ' + JSON.stringify({type,...fields}) + '\n\n';
   res.writeHead(200, {'content-type':'text/event-stream'}).end(
     event('message_start',{message:{id:'msg_test',type:'message',role:'assistant',model:input.model,
@@ -43,7 +48,7 @@ const upstream = http.createServer(async (req, res) => {
     upstream.listen(0, '127.0.0.1');
     await once(upstream,'listening');
     const env = { ...process.env, ANTHROPIC_BASE_URL:'http://127.0.0.1:' + upstream.address().port,
-      ANTHROPIC_AUTH_TOKEN:'fixture-only' };
+      ANTHROPIC_AUTH_TOKEN:'fixture-only', ENABLE_TOOL_SEARCH:'false' };
     for (const explicit of [false,true]) {
       requests = [];
       const child = spawn(process.platform === 'win32' ? 'claude.exe' : 'claude', ['-p','--no-session-persistence'],
@@ -55,7 +60,13 @@ const upstream = http.createServer(async (req, res) => {
       const loaded = requests.some(body => body.includes(JSON.stringify(skill).slice(1,-1)));
       assert.equal(loaded, explicit, 'Manager profile should load only for an explicit invocation');
     }
-    console.log('PASS: Claude loaded the packaged profile only for the explicit manager command.');
+    assert.deepEqual([...discovered.keys()].sort(), ['check_delegation', 'connect', 'delegate_to_agent', 'disconnect', 'link_this_chat', 'list_delegates', 'reply_to_phone', 'status', 'wait_for_phone']);
+    const listen=discovered.get('wait_for_phone');
+    assert.equal(listen.listenMinutes.maximum,60);
+    assert.equal(listen.continueListening.type,'boolean');
+    assert.equal(listen.stop.type,'boolean');
+    assert.equal(discovered.get('connect').manager.type,'boolean');
+    console.log('PASS: Claude discovered all nine tools with continuous listening and manager mode, and loaded the profile only on request.');
   } finally {
     upstream.closeAllConnections();
     upstream.close();

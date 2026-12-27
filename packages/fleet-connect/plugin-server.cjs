@@ -374,7 +374,7 @@ function serve(server, input = process.stdin, output = process.stdout) {
           result = {
             protocolVersion: request.params?.protocolVersion || '2024-11-05',
             capabilities: { tools: {} },
-            serverInfo: { name: 'fleet-connect', version: '0.1.8' },
+            serverInfo: { name: 'fleet-connect', version: '0.1.9' },
           };
         else if (request.method === 'ping') result = {};
         else if (request.method === 'tools/list') result = { tools: server.tools };
