@@ -2,9 +2,7 @@
 
 ## Current goal
 
-Deliver the deployable Voice Fleet foundation first. Package the Android app and connect it to the home server. Wire the NestJS API, PostgreSQL, LiveKit voice service, isolated coding runner, Cloudflare Tunnel and GitHub Actions. Keep the shared Tauri shell ready for desktop and iOS. Defer dashboard polish and additional features until these components can be installed and started together.
-
-The first delivery is an Android APK build workflow, the server deployment configuration, and one short setup guide. Keep development and production databases separate. Record live deployment and hardware checks as outstanding until performed.
+Connect an Android owner to a reachable Fleet service and an approved manager. Deliver two spoken requests to the intended agent, hear its answers on the locked phone, then reconnect without repeating work. Support hosted accounts and private installation. Keep the operator's coding provider credentials and projects on the agent computer.
 
 ## Voice response time
 
@@ -22,7 +20,7 @@ With the Android phone locked and earbuds connected, give an agent a goal in pla
 
 Prove this with one real task and one spoken correction on the same workspace, then two concurrent tasks. Confirm the intended change and its tests from the server. A browser simulation alone does not meet this milestone.
 
-**Current state** — The Android build workflow, native microphone service, authenticated LiveKit room, local transcription, job queue, Linux runner, credential gateway and patch storage are implemented. Local tests cover parallel fixture jobs, targeted follow-ups, approval waiting, and patch validation. A standalone Android APK has been built and signature-verified. Device installation, background Bluetooth audio, Cloudflare, container execution, real provider runs and response latency remain unverified. Physical earbud validation, automatic PR publication and installed device caching remain outstanding.
+**Current state** — Separate offline tests cover parallel fixture jobs, targeted follow-ups, approval waiting and patch validation. Docker checks on GitHub Actions exercised both installed coding clients and the runner with scripted model responses. Both produced corrected patches that passed a repository check. See [current readiness](#current-readiness) for the outstanding live checks.
 
 **Spoken updates** — Let the notification policy choose when to interrupt. Give the local voice model the task name, verified outcome, evidence, remaining uncertainty and last spoken update. Ask for one natural sentence and an optional decision question. Speak only new information. For a fixture pass, say “The dashboard showed the test job finishing in both views.” For an expired lease, say “The worker stopped responding. The job failed and will not retry automatically.” Keep raw output out of speech. Test examples aloud during gameplay before considering fine-tuning.
 
@@ -38,13 +36,38 @@ Installed devices will use SQLite; browsers will use IndexedDB. There is no stag
 
 ## Deployment
 
-GitHub Actions tests PRs and publishes successful main builds to GHCR. Compose polls every five minutes. [Setup and rollback](../README.md#deployment).
+GitHub Actions tests PRs and publishes successful main server builds to GHCR. Android and the isolated worker image require separate, manually dispatched builds. Use [setup and rollback](SETUP.md) for the private Compose stack. Hosted plugin accounts use the [hosted service](HOSTED.md).
 
 ## Current readiness
 
 The repository contains the dashboard and authenticated API, PostgreSQL job queue and migrations, LiveKit voice service with local transcription, isolated Linux runner and credential gateway, patch storage, Compose deployment, and Android standalone client. The Android debug APK has been built and signature-verified. Local tests cover fixture workflows and selected queue, voice and runner behavior. These results do not establish a successful production deployment or real provider run.
 
-The Android app has a native foreground voice service, headset controls, reconnect handling and a local SQLite cache of recent replies. The browser and Tauri shell are available; iOS remains scaffolding. Development and production use separate PostgreSQL stores; there is no staging database.
+The Android app has a native foreground voice service, headset controls, reconnect handling and a local SQLite cache of recent replies. Separate Bluetooth input and playback checks succeeded on a Galaxy. The iOS headset test app has passed an unsigned simulator build. Development and production use separate PostgreSQL stores.
+
+The [PC rehearsal](https://github.com/CPayne6/voice-fleet/blob/main/infra/manager-check/README.md) uses disposable sessions. Two consecutive manager requests and replies have passed with scripted agents. Existing linked chats need ongoing host cooperation. A persistent local manager can run independently with explicit opt-in. See [manager modes](MANAGER.md#continuous-manager-mode).
+
+## Operator checklist for a phone release
+
+1. Choose a successful **Test and publish** push on main. Match the commit to the **Standalone Android phone** run. If needed, run `gh workflow run phone.yml --ref main` to build the generic ARM64 test APK. For managed plugin sessions, the worker image is optional. For isolated jobs, use [Build worker image](RUNNER.md) with pinned CLI versions and download the artifact before its three-day expiry.
+2. On Linux x86-64 with Node 22.17+ and GitHub CLI access, set `SERVER_RUN` and `PHONE_RUN` to those run numbers. In an empty directory verify the release before starting any service. Run the smoke test on a free loopback port 3210.
+
+   ```bash
+   set -eu
+   gh run download "$SERVER_RUN" -R CPayne6/voice-fleet -n fleet-linux-amd64 -D linux
+   gh run download "$SERVER_RUN" -R CPayne6/voice-fleet -n fleet-connect-prototype -D connector
+   gh run download "$PHONE_RUN" -R CPayne6/voice-fleet -n voice-fleet-android-arm64 -D phone
+   (cd connector && sha256sum -c SHA256SUMS)
+   (cd phone && sha256sum -c voice-fleet-arm64.apk.sha256)
+   (cd linux && sha256sum -c fleet-linux-amd64.tar.gz.sha256 && tar -xzf fleet-linux-amd64.tar.gz)
+   for run in "$SERVER_RUN" "$PHONE_RUN"; do
+     test "$(cat linux/REVISION)" = "$(gh run view "$run" -R CPayne6/voice-fleet --json headSha --jq .headSha)"
+   done
+   (cd linux && node infra/host/smoke.cjs)
+   ```
+
+3. For the plugin path, provision the [hosted service](HOSTED.md) with PostgreSQL, distinct owner and device HTTPS origins, Access, [voice infrastructure](VOICE-DEPLOY.md) and private media routing. From the extracted directory run `node infra/host/operator-ready.cjs --hosted --config /etc/voice-fleet/hosted.env --local` with permission to read the protected settings. Exit 1 indicates a failure. Exit 2 leaves manual or unknown items to verify. The loopback development login cannot serve a phone.
+4. Verify the [APK signing key](NATIVE.md) before updating. A different debug key cannot update an existing installation. Preserve the old app and data. Follow [Android setup](ANDROID.md), sign in to the owner origin, then install [Fleet Connect](https://github.com/CPayne6/voice-fleet/blob/main/packages/fleet-connect/PLUGIN.md) on the computer and approve the exact sessions under that account. The connector archive is for CLI mode. Select the [voice manager](MANAGER.md) and enable answer sharing only where needed.
+5. Test two spoken instructions on a disposable project and verify the second targets the same session. Interrupt, reconnect and revoke. Confirm the requested reply reaches only that phone and no work repeats. Record the revision, tested phone, network, result and remaining gaps without logging credentials or audio.
 
 ## Remaining deployment checks
 

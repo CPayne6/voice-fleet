@@ -33,15 +33,21 @@ function request(method, url) {
 async function mainCheck() {
   if (process.platform !== 'linux') throw new Error('This smoke check requires Linux');
   await access(main, constants.R_OK);
-  const html = await readFile(path.join(publicDir, 'index.html'), 'utf8');
-  if (!/<(?:script|link)\b/i.test(html)) throw new Error('UI index has no asset references');
-  const assetMatches = [...html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+)["']/g)];
-  if (!assetMatches.length) throw new Error('UI index has no bundled assets');
-  for (const match of assetMatches) {
-    const relative = match[1].slice(1);
-    if (relative.split('/').some(part => part === '..' || part === '.')) throw new Error('Invalid UI asset path');
-    await access(path.join(publicDir, relative), constants.R_OK);
+  for (const entry of ['index.html','login.html']) {
+    const html = await readFile(path.join(publicDir, entry), 'utf8');
+    const assetMatches = [...html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+)["']/g)];
+    if (!assetMatches.length) throw new Error(entry+' has no bundled assets');
+    for (const match of assetMatches) {
+      const relative = match[1].slice(1);
+      if (relative.split('/').some(part => part === '..' || part === '.')) throw new Error('Invalid UI asset path');
+      await access(path.join(publicDir, relative), constants.R_OK);
+    }
   }
+  // Load the hosted entry point from the extracted production dependency tree. Do not open a database connection.
+  const hosted = require(path.join(runner,'dist','hosted-main.js'));
+  const settings = hosted.hostedConfig({PGHOST:'127.0.0.1',CF_ACCESS_TEAM:'smoke-test',CF_ACCESS_AUD:'smoke-audience',
+    FLEET_HOSTED_OWNER_ORIGIN:'https://owner.invalid',FLEET_HOSTED_DEVICE_ORIGIN:'https://device.invalid'});
+  if (typeof hosted.startHosted!=='function' || settings.ownerPort===settings.devicePort) throw new Error('Invalid hosted service');
   const probe = `const {createRequire}=require('node:module'); const {pathToFileURL}=require('node:url'); (async()=>{const r=createRequire(process.argv[1]); const v=createRequire(r.resolve('@fleet/voice')); const sdk=await import(pathToFileURL(v.resolve('@livekit/rtc-node')).href); if(typeof sdk.Room!=='function'||typeof sdk.dispose!=='function')throw Error('RTC exports missing'); await sdk.dispose();})().catch(e=>{console.error(e);process.exitCode=1});`;
   const result = spawnSync(process.execPath, ['-e', probe, main], { cwd: runner, encoding: 'utf8', timeout: 30000 });
   if (result.error || result.status !== 0) throw new Error(`LiveKit RTC probe failed: ${result.error?.message || result.stderr}`);
