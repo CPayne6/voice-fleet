@@ -7,7 +7,7 @@ export interface ControlTransport {
   confirmCopilotTask?(identity:string):Promise<string>;
   listEnvironments?(): Promise<string>;
   describeEnvironment?(connector: string): Promise<string>;
-  prepareAgent?(identity: string, connector: string, name: string, project: string, message: string): Promise<string>;
+  prepareAgent?(identity: string, connector: string, name: string, project: string): Promise<string>;
   confirmAgent?(identity: string, connector: string, name: string): Promise<string>;
   status(task?: number): Promise<string>;
   projects?(): Promise<string>;
@@ -43,7 +43,7 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
     if (command.kind === 'environment-describe') return control.describeEnvironment ? await control.describeEnvironment(command.connector) : connectorUnavailable;
     if (command.kind === 'environment-prepare') {
       return identity && control.prepareAgent
-        ? await control.prepareAgent(identity, command.connector, command.name, command.project, command.message)
+        ? await control.prepareAgent(identity, command.connector, command.name, command.project)
         : connectorUnavailable;
     }
     if (command.kind === 'environment-confirm') {

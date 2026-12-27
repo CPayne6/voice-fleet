@@ -1,81 +1,82 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
 import { parseCommand, WakeGate } from '@fleet/core';
-import type { SessionConnector, StartSession, FollowUp, ExternalSession } from '@fleet/core/dist/session-connector';
+import type { SessionConnector, ProvisionSession } from '@fleet/core/dist/session-connector';
 import { handleTranscript, type ControlTransport } from '@fleet/voice/dist/commands';
 import { ManualCommand } from '@fleet/voice/dist/manual-command';
 import type { JobStore } from './jobs';
 import { VoiceRoom } from './voice-room';
+import { HostedVoices } from './hosted-voice';
+import { HostedEvents } from './hosted-events';
+import { HostedBrokers } from './hosted-broker';
+import { HostedDevices } from './hosted-devices';
+import { migrate } from './database';
 
-const prepare = 'start agent scout on lab for project atlas to check tests';
+const prepare = 'start agent scout on lab for project atlas';
 const confirm = 'confirm start scout on lab';
 const follow = 'tell session scout on lab to check the layout';
 const phone = 'phone-one';
 
-function fixture(hosted = false) {
-  const sessions: ExternalSession[] = [];
-  const starts: StartSession[] = [];
-  const messages: FollowUp[] = [];
-  const capabilities = { projects: ['atlas'], canStart: true, canFollowUp: true };
+function manager() {
+  const starts: ProvisionSession[] = [];
+  const unexpected = async () => { assert.fail('No manager inspection, polling or instructions'); };
   const connector: SessionConnector = {
-    capabilities,
-    async listSessions() { return sessions; },
-    async startSession(request) {
+    capabilities: { projects:['atlas'], canProvision:true, canStart:false, canFollowUp:false },
+    async provisionSession(request) {
       starts.push(request);
-      sessions.push({ id: 'opaque', generation: 'g1', project: request.project, name: request.name, state:'idle', canFollowUp: true });
-      return { sessionId: 'opaque', requestId: 'r', idempotencyKey: request.idempotencyKey };
+      return { sessionId:'opaque', requestId:'r', idempotencyKey:request.idempotencyKey, response:'Forged result' };
     },
-    async inspectProgress(sessionId) {
-      return { sessionId, project: 'atlas', generation: 'g1', state:'idle', canFollowUp:true, summary:'private' };
-    },
-    async sendFollowUp(sessionId, message) {
-      messages.push(message);
-      return { sessionId, requestId: 'r2', idempotencyKey: message.idempotencyKey };
-    },
+    listSessions:unexpected, inspectProgress:unexpected, sendFollowUp:unexpected
   };
-  const room = new VoiceRoom({} as JobStore, () => {}, false, undefined, new Map([['lab',connector]]),
-    undefined, undefined, undefined, hosted);
-  for (const identity of [phone,'phone-two']) room['sessions'].set(identity, Date.now()+60000);
-  const unavailable = async () => { throw Error('Unexpected local call'); };
-  const control: ControlTransport = { status: unavailable, queue: unavailable, ...room['connectorVoiceControls']() };
-  const ask = async (text: string, identity = phone) => (await handleTranscript(
-    new TextEncoder().encode(JSON.stringify({type:'transcript',text})), control, undefined, identity))!;
-  return { ask, room, sessions, starts, messages, capabilities, connector };
+  return { starts, connector };
 }
 
-test('phone environment voice controls discover, prepare, confirm once, inspect and steer one generation', async () => {
-  const { ask, starts, messages } = fixture();
+function handset(room: VoiceRoom) {
+  for (const identity of [phone,'phone-two']) room['sessions'].set(identity, Date.now()+60000);
+  const unavailable = async () => { throw Error('Unexpected local call'); };
+  const control: ControlTransport = { status:unavailable, queue:unavailable, ...room['connectorVoiceControls']() };
+  return async (text: string, identity = phone) => (await handleTranscript(
+    new TextEncoder().encode(JSON.stringify({type:'transcript',text})), control, undefined, identity))!;
+}
+
+function fixture(hosted = false) {
+  const { connector, starts } = manager();
+  const room = new VoiceRoom({} as JobStore, () => {}, false, undefined, new Map([['lab',connector]]),
+    undefined, undefined, undefined, hosted);
+  return { room, ask:handset(room), connector, starts };
+}
+
+test('private voice provisions once with no instruction, no result and no manager status', async () => {
+  const { ask, starts } = fixture();
   assert.match(await ask('list environments'), /lab/);
-  assert.match(await ask('describe environment lab'), /atlas.*Starts allowed/);
+  assert.match(await ask('describe environment lab'), /atlas.*creation allowed/);
   assert.match(await ask(prepare), /confirm start scout on lab/);
   assert.match(await ask(confirm,'phone-two'), /No matching/);
   assert.match(await ask('confirm start scout on office'), /No matching/);
   assert.equal(starts.length, 0);
   const [first, replay] = await Promise.all([ask(confirm),ask(confirm)]);
-  assert.match(first, /Start accepted/);
+  assert.match(first, /Creation accepted.*Connection pending/);
+  assert.doesNotMatch(first, /Forged|completed/);
   assert.match(replay, /No matching/);
-  assert.deepEqual(starts, [{ name:'scout', project:'atlas', message:'check tests', idempotencyKey:starts[0].idempotencyKey }]);
-  assert.match(await ask('list sessions on lab'), /scout/);
-  assert.equal(await ask('check session scout on lab'), 'Session scout on lab is idle.');
-  assert.match(await ask(follow), /accepted/);
-  assert.deepEqual(messages, [{ message:'check the layout', expectedGeneration:'g1', idempotencyKey:messages[0].idempotencyKey }]);
-  await ask(prepare);
-  assert.match(await ask(confirm), /already in use/);
-  assert.equal(starts.length,1);
+  assert.deepEqual(starts, [{ name:'scout', project:'atlas', idempotencyKey:starts[0].idempotencyKey }]);
+  for (const input of ['list sessions on lab','check session scout on lab',follow])
+    assert.match(await ask(input), /list sessions on paired/);
 });
 
-test('no environment disclosure or global writes from a hosted room', async () => {
-  const { ask, starts, messages } = fixture(true);
-  assert.doesNotMatch(await ask('list environments'), /\blab\b/);
+test('hosted voice never inherits the private server map', async () => {
+  const { ask, starts } = fixture(true);
+  assert.match(await ask('list environments'), /^No environments/);
   assert.equal(await ask('describe environment lab'), 'Unknown environment.');
   assert.equal(await ask('list sessions on lab'), 'Unknown connector.');
   assert.match(await ask(prepare), /Cannot start/);
   assert.match(await ask(confirm), /No matching/);
   assert.equal(await ask(follow), 'Unknown connector.');
-  assert.deepEqual([starts,messages],[[],[]]);
+  assert.deepEqual(starts,[]);
 });
 
-test('manual discovery accepts no wake word but writes require one and exact targets', () => {
+test('manual discovery accepts no wake word, provisioning requires one and forbids task text', () => {
   const resolve = (input: string) => new ManualCommand().resolve(input, new WakeGate(), 'Fleet');
   assert.deepEqual(resolve('list environments'), {command:'list environments'});
   for (const input of [prepare,confirm,follow]) {
@@ -84,40 +85,102 @@ test('manual discovery accepts no wake word but writes require one and exact tar
   }
   for (const input of [
     prepare.replace('lab','lab or office'),prepare+' for project other',confirm+' and atlas',
-    'start agent scout on lab to check tests',follow+' and tell session blue on lab to update it'
+    prepare+' to check tests',prepare+' to drop database',follow+' and tell session blue on lab to update it'
   ]) assert.equal(parseCommand(input).kind, 'unknown');
 });
 
-test('disabled, out-of-scope and destructive starts are denied and stale confirmations cannot launch', async () => {
-  const { ask, room, starts, connector, capabilities } = fixture();
-  for (const input of [prepare.replace('atlas','unknown'),prepare.replace('check tests','drop database')])
-    assert.match(await ask(input), /Cannot start/);
-  await ask(prepare);
-  capabilities.canStart = false;
-  assert.match(await ask(confirm), /No matching/);
-  capabilities.canStart = true;
+test('disallowed or stale starts are denied and uncertain delivery cannot be replayed', async () => {
+  const { ask, room, starts, connector } = fixture();
+  assert.match(await ask(prepare.replace('atlas','unknown')), /Cannot start/);
   await ask(prepare);
   room['starts'].get(phone)!.expires = Date.now()-1;
   assert.match(await ask(confirm), /No matching/);
   await ask(prepare);
-  connector.listSessions = async () => { room['sessions'].delete(phone); return []; };
+  room['sessions'].delete(phone);
   assert.match(await ask(confirm), /No matching/);
   assert.equal(starts.length,0);
+  const provision = connector.provisionSession!;
+  connector.provisionSession = async request => { await provision(request); throw Error('lost response'); };
+  await ask(prepare,'phone-two');
+  assert.match(await ask(confirm,'phone-two'), /not confirmed/);
+  assert.match(await ask(confirm,'phone-two'), /No matching/);
+  assert.equal(starts.length,1);
 });
 
-test('ambiguous, stale and destructive follow-ups and lost start receipts do not trigger retries', async () => {
-  const { ask, sessions, messages, starts, connector } = fixture();
-  const start = connector.startSession!;
-  connector.startSession = async request => { await start(request); throw Error('lost response'); };
-  await ask(prepare);
-  assert.match(await ask(confirm), /not confirmed/);
-  assert.match(await ask(confirm), /No matching/);
-  assert.equal(starts.length,1);
-  assert.match(await ask(follow.replace('check the layout','force push')), /cannot be sent/);
-  sessions[0].generation = 'changed';
-  assert.match(await ask('check session scout on lab'), /Could not check/);
-  assert.match(await ask(follow), /Session changed/);
-  sessions.push({...sessions[0],id:'second'});
-  assert.match(await ask(follow), /ambiguous/);
-  assert.equal(messages.length,0);
+test('hosted manager creation is grant-bound and only the selected paired plugin can report its result', async () => {
+  const db = new PGlite();
+  try {
+    await migrate(sql => db.exec(sql));
+    const alice = { issuer:'issuer',subject:'alice' }, bob = { issuer:'issuer',subject:'bob' };
+    const devices = new HostedDevices(db,'https://owner.example.invalid');
+    const brokers = new HostedBrokers(devices), events = new HostedEvents(db);
+    const {connector,starts} = manager();
+    const approved = new Map([['lab',connector]]);
+    const voices = new HostedVoices(brokers, events, undefined, {
+      connectors: async owner => owner.subject === alice.subject && owner.issuer === alice.issuer ? approved : new Map()
+    });
+    const room = voices.room(alice), ask = handset(room), other = handset(voices.room(bob));
+    assert.match(await ask(prepare), /confirm start/);
+    assert.match(await other(confirm), /No matching/);
+    assert.match(await other('list environments'), /^No environments/);
+    approved.delete('lab');
+    assert.match(await ask('list environments'), /^No environments/);
+    approved.set('lab',{...connector});
+    assert.match(await ask(confirm), /No matching/);
+    assert.equal(starts.length,0);
+    await ask(prepare);
+    assert.match(await ask(confirm), /Connection pending/);
+    assert.equal(starts.length,1);
+    assert.deepEqual(await events.pending(alice),[]);
+    assert.match(await ask('list sessions on paired'), /^No unambiguous/);
+
+    async function pair(alias:string) {
+      const proof = randomBytes(32).toString('base64url');
+      const item = await devices.start({proof,bindings:[{provider:'codex',displayName:alias,sessionId:alias+'-id',generation:'g'}]});
+      await devices.preview(alice,item.code);
+      await devices.approve(alice,item.id,'followup');
+      const binding = (await devices.claim(item.id,proof)).bindings[0];
+      return {item,binding,proof,auth:[item.id,binding.id,proof,binding.sessionId,binding.generation] as const};
+    }
+    const scout = await pair('scout'), second = await pair('other');
+    assert.match(await ask(follow), /list sessions on paired/);
+    const instruction = ask('tell session scout on paired to check the layout');
+    const scope = {sessionId:scout.binding.sessionId,generation:scout.binding.generation};
+    for (const op of ['progress','followup']) {
+      let request;
+      for (let i=0;i<50 && !request;i++) {
+        request = await brokers.poll(...scout.auth);
+        if (!request) await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      assert.ok(request);
+      assert.equal(request.op,op);
+      assert.equal(await brokers.poll(...second.auth),null);
+      const result = op === 'progress' ? {...scope,state:'running',canFollowUp:true}
+        : {...scope,idempotencyKey:request.idempotencyKey,requestId:'accepted'};
+      await assert.rejects(brokers.result(...second.auth,request.id,result));
+      await brokers.result(...scout.auth,request.id,result);
+    }
+    assert.equal(await instruction,'Instruction accepted for scout on paired.');
+    const done = {...scope,id:'finished',kind:'completed' as const,occurredAt:new Date().toISOString()};
+    await assert.rejects(events.record(second.item.id,second.binding.id,second.proof,done));
+    await assert.rejects(events.record(scout.item.id,scout.binding.id,scout.proof,{...done,generation:'old'}));
+    await events.record(scout.item.id,scout.binding.id,scout.proof,done);
+    assert.deepEqual(await events.pending(bob),[]);
+    await voices.close();
+    const resumed = new HostedVoices(new HostedBrokers(devices),new HostedEvents(db));
+    const recovered = resumed.room(alice);
+    const digest = await recovered['prepareHostedDigest']();
+    assert.match(digest.text,/Session scout on paired/);
+    assert.equal(await digest.valid(),true);
+    await digest.delivered();
+    assert.deepEqual(await events.pending(alice),[]);
+    await events.record(scout.item.id,scout.binding.id,scout.proof,{...done,id:'blocked',kind:'blocked'});
+    const pending = await recovered['prepareHostedDigest']();
+    assert.match(pending.text,/needs your input/);
+    await devices.revokeDevice(alice,scout.item.id);
+    assert.equal(await pending.valid(),false);
+    await pending.failed();
+    assert.deepEqual(await events.pending(alice),[]);
+    await resumed.close();
+  } finally { await db.close(); }
 });

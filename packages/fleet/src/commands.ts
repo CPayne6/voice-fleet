@@ -12,7 +12,7 @@ export type Command =
   | { kind: 'copilot-confirm' }
   | { kind: 'environment-list' }
   | { kind: 'environment-describe'; connector: string }
-  | { kind: 'environment-prepare'; connector: string; name: string; project: string; message: string }
+  | { kind: 'environment-prepare'; connector: string; name: string; project: string }
   | { kind: 'environment-confirm'; connector: string; name: string }
   | { kind: 'connector-session-list'; connector: string }
   | { kind: 'connector-session-status'; connector: string; name: string }
@@ -74,15 +74,12 @@ function connectorSessionCommand(input: string): Command | null {
     const connector = normalizeSessionName(describe[1]);
     return connector ? { kind: 'environment-describe', connector } : { kind: 'unknown' };
   }
-  const start = /^start (?:agent|session) ([a-z0-9-]+) on ([a-z0-9-]+) (?:for|in) project ([a-z0-9-]+) to\s+([\s\S]+)$/i.exec(input);
+  const start = /^(?:start|create) agent ([a-z0-9-]+) on ([a-z0-9-]+) (?:for|in) project ([a-z0-9-]+)[.!?]*$/i.exec(input);
   if (start) {
     const name = normalizeSessionName(start[1]);
     const connector = normalizeSessionName(start[2]);
     const project = normalizeSessionName(start[3]);
-    const message = start[4].trim();
-    if (!name || !connector || !project || !message || message.length > 2000 ||
-        /\b(?:(?:on|for|in) (?:connector|project|environment|session)|(?:start|tell) (?:session|agent))\b/i.test(message)) return { kind: 'unknown' };
-    return { kind: 'environment-prepare', name, connector, project, message };
+    return name && connector && project ? { kind: 'environment-prepare', name, connector, project } : { kind: 'unknown' };
   }
   const confirm = /^confirm start ([a-z0-9-]+) on ([a-z0-9-]+)[.!?]*$/i.exec(input);
   if (confirm) {
