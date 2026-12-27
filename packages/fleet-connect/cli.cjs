@@ -7,7 +7,7 @@ const {randomUUID}=require('node:crypto');
 const {setTimeout:sleep}=require('node:timers/promises');
 const {enroll,origin}=require('./enroll.cjs');
 const {store,load,mutate,acquire,defaultPath}=require('./state.cjs');
-const {execute}=require('./session.cjs');
+const {execute,run,safeSummary}=require('./session.cjs');
 function browser(url){const cmd=process.platform==='win32'?['rundll32.exe',['url.dll,FileProtocolHandler',url]]:process.platform==='darwin'?['open',[url]]:['xdg-open',[url]];const child=spawn(cmd[0],cmd[1],{stdio:'ignore',detached:true,windowsHide:true});child.on('error',()=>{});child.unref();}
 async function post(base,route,body,proof,fetcher=fetch){
  if(!/^\/api\/devices\/[a-f0-9-]{36}\/bindings\/[a-f0-9-]{36}\/(?:poll-operations|result|events|delayed-events|authorize|delegates|delegate|check-delegation|finish-delegation)$/i.test(route))throw Error('Invalid route');
@@ -33,7 +33,91 @@ function eventFresh(event,now=Date.now()){const when=Date.parse(event?.occurredA
 const delayedRetry=new Map(),delayedInFlight=new Set();
 function delayedEligible(event,now=Date.now()){const when=Date.parse(event?.occurredAt);return ['completed','failed'].includes(event?.kind)&&Number.isFinite(when)&&when<=now+30000&&when>=now-24*60*60*1000;}
 function removeEvent(file,id,eventId){mutate(file,state=>{if(state.revoked)throw Error('Locally revoked');const binding=state.bindings.find(x=>x.id===id);if(!binding)throw Error('Binding removed');binding.outbox=(binding.outbox||[]).filter(x=>x.id!==eventId);});}
-async function runOnce(file,memberId,send=post,executeFn=execute,externalGuard=()=>{}){
+// Only explicit user speech selects a worker. Neither provider replies nor worker text can initiate delegation.
+async function managedAnswer(message,call,localAnswer,wait=sleep) {
+ message=message.trim().replace(/^(?:(?:please|could you|can you|would you)[,\s]+)+/i,'');
+ const instruction=/^(?:ask|tell) ([a-z][a-z0-9-]{0,31}) to\s+(.+)$/i.exec(message);
+ if(!instruction) {
+  if(/^(?:ask|tell|delegate|assign)\b/i.test(message))return 'Name one agent. Try ask Atlas to check the tests.';
+  return await localAnswer();
+ }
+ const name=instruction[1].toLowerCase(),work=instruction[2].trim();
+ if(!work || /\b(?:ask|tell) [a-z0-9-]+ to\b/i.test(work))return 'Please give one instruction at a time.';
+ const {version,agents}=await call('delegates',{});
+ if(!version || !Array.isArray(agents) || agents.length>20)throw Error('Invalid delegation grant');
+ const matches=agents.filter(agent=>agent.displayName===name);
+ if(matches.length!==1)return 'Choose one uniquely named approved agent.';
+ const {targetBindingId,expectedSessionId,expectedGeneration}=matches[0];
+ if(![targetBindingId,expectedSessionId,expectedGeneration].every(v=>typeof v==='string'&&v.trim()))throw Error('Invalid target');
+ const target={version,targetBindingId,expectedSessionId,expectedGeneration,requestId:randomUUID()};
+ const match=result=>result?.requestId===target.requestId && result.targetBindingId===targetBindingId &&
+   result.sessionId===expectedSessionId && result.generation===expectedGeneration;
+ const ack=await call('delegate',{...target,instruction:work});
+ if(!match(ack) || ack.status!=='accepted')throw Error('Unconfirmed delegation');
+ for(let i=0;i<40;i++) {
+  await wait(1500);
+  const result=await call('check-delegation',target);
+  if(!match(result))throw Error('Unconfirmed result');
+  if(result.status==='failed')return name+' reported a failure.';
+  if(result.status==='completed'){
+   const reply=safeSummary(result.reply);
+   return reply ? name+': '+reply.slice(0,490-name.length) : name+' reported completion.';
+  }
+  if(result.status!=='running')break;
+ }
+ return 'I could not confirm the outcome from '+name+'.';
+}
+
+async function acceptManager({active,item,send,current,base,persist,guard,enabled}) {
+ const key=item.idempotencyKey;
+ if(active.grant!=='followup'||active.interrupted||typeof key!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(key)||
+    typeof item.message!=='string'|| !item.message.trim() || item.message.length>2000 || /[\x00-\x1f\x7f]/.test(item.message) ||
+    /\b(?:approv\w*|authori[sz]\w*|force[\s-]*push)\b/i.test(item.message))throw Error('Invalid manager turn');
+ active.requests??={};
+ if(active.requests[key]||Object.keys(active.requests).length>=1000||Object.values(active.requests).some(r=>r.status==='running'))
+  throw Error('Manager turn unavailable');
+ const scope={sessionId:active.sessionId,generation:active.generation},receipt=randomUUID();
+ active.requests[key]={requestId:receipt,status:'running'};
+ active.lastWorkKey=key;active.lastAnswer=undefined;active.lastEditStatus=undefined;active.turnState='running';
+ persist(active);
+ const call=async(path,body)=>{
+  guard();
+  const value=await send(current.origin,base+'/'+path,{...scope,receipt,...body},current.proof);
+  guard();
+  return value;
+ };
+ try {
+  guard();
+  await send(current.origin,base+'/result',{...scope,requestId:item.id,
+   result:{...scope,idempotencyKey:key,requestId:receipt}},current.proof);
+ } catch(error) {
+  active.requests[key].status='unknown';active.interrupted=true;persist(active);
+  throw error;
+ }
+ // Return to polling immediately so a child sharing this process can receive its assignment.
+ void (async()=>{
+  let answer;
+  try {
+   await call('delegates',{}); // Revalidate the live manager turn before dispatching anything.
+   answer=enabled ? await managedAnswer(item.message,call,async()=>{
+    const result=await run(active.provider,active.providerId,active.workspace,item.message,undefined,guard);
+    active.providerId=result.id;
+    return result.answer;
+   }) : 'Enable manager mode in the local connector first.';
+   active.requests[key].status='completed';
+  } catch {
+   active.requests[key].status='unknown';
+   answer='I could not confirm the result. Check the session before trying again.';
+  }
+  guard();
+  active.turnState=active.requests[key].status;
+  persist(active);
+  const shared=active.shareAnswers && safeSummary(answer);
+  await call('finish-delegation',shared?{answer:shared}:{});
+ })().catch(()=>{}); // No retries or account-wide outbox for private phone replies.
+}
+
+async function runOnce(file,memberId,send=post,executeFn=execute,externalGuard=()=>{},managerEnabled=false){
  externalGuard();
  const current=load(file);if(current.revoked)throw Error('Locally revoked');const active=current.bindings.find(x=>x.id===memberId);if(!active)return;
  const base='/api/devices/'+current.id+'/bindings/'+active.id;
@@ -51,6 +135,13 @@ async function runOnce(file,memberId,send=post,executeFn=execute,externalGuard=(
  const check=latest=>{if(latest.revoked||latest.id!==current.id||latest.origin!==current.origin||latest.proof!==current.proof)throw Error('Stale binding');const binding=latest.bindings.find(x=>x.id===active.id);if(!binding||['sessionId','generation','provider','workspace','grant','shareAnswers','allowEdits'].some(key=>binding[key]!==active[key]))throw Error('Stale binding');return binding;};
  const persist=updated=>mutate(file,latest=>{externalGuard();const binding=check(latest);const i=latest.bindings.indexOf(binding);latest.bindings[i]={...binding,lastWorkKey:updated.lastWorkKey,requests:updated.requests,providerId:updated.providerId,outbox:updated.outbox,lastAnswer:updated.lastAnswer,lastEditStatus:updated.lastEditStatus,turnState:updated.turnState,interrupted:updated.interrupted};});
  const guard=()=>{externalGuard();check(load(file));};
+ const busy=executeFn===execute && Object.values(active.requests||{}).some(r=>r.status==='running');
+ // Reject a racing second turn without terminating polling for the entire device.
+ if(item.op==='followup' && busy)return;
+ if(item.op==='followup' && item.managerVoice===true && executeFn===execute) {
+  if(active.requests?.[item.idempotencyKey])return;
+  return acceptManager({active,item,send,current,base,persist,guard,enabled:managerEnabled===true});
+ }
  const sameMap=(a,b)=>JSON.stringify(Object.entries(a||{}).sort())===JSON.stringify(Object.entries(b||{}).sort());
  let editCapability;
  if(item.op==='followup'&&active.allowEdits===true&&active.grant==='followup'){
@@ -63,6 +154,7 @@ async function runOnce(file,memberId,send=post,executeFn=execute,externalGuard=(
  }
  if(item.op==='followup')active.lastWorkKey=item.idempotencyKey;
  const result=active.interrupted?{sessionId:active.sessionId,generation:active.generation,state:'waiting',canFollowUp:false,summary:'Local session outcome is unknown. Revoke and reconnect before sending another task.'}:await executeFn(active,item,persist,undefined,guard,undefined,editCapability);
+ if(item.op==='progress' && busy)result.canFollowUp=false;
  if(item.op==='progress' && typeof item.delegationKey==='string' && /^delegate-[a-f0-9]{64}$/.test(item.delegationKey)){
   const current=check(load(file)), key=item.delegationKey;
   const record=current.requests?.[key]??current.existingRequests?.[key];
@@ -92,8 +184,8 @@ async function main(args){
   const binding=await enroll({base,ownerOrigin,agents,pending:previous?.pending,onPending,qr:url=>{try{require('qrcode-terminal').generate(url,{small:true})}catch{}if(!noBrowser&&!opened){opened=true;browser(url);}},show:console.log});
   binding.bindings=binding.bindings.map(member=>({...member,shareAnswers,workspace:agents.find(a=>a.displayName===member.displayName).workspace,allowEdits:agents.find(a=>a.displayName===member.displayName).allowEdits}));store(file,{...binding,revoked:false});console.log('Device connected.');return main(['run']);
  }
- if(args[0]!=='run')throw Error('Use connect, run, or revoke');
- const release=acquire(file+'.lock');try{markInterrupted(file);while(true){const root=load(file);if(root.revoked)throw Error('Locally revoked');for(const member of root.bindings){try{await runOnce(file,member.id);}catch(error){if(error instanceof TypeError||error.name==='TimeoutError'||error.status===429||error.status>=500)continue;throw error;}}await sleep(2000);}}finally{release();}
+ if(args[0]!=='run'||args.length>2||(args.length===2&&args[1]!=='--manager'))throw Error('Use connect, run, or revoke');
+ const release=acquire(file+'.lock');try{markInterrupted(file);while(true){const root=load(file);if(root.revoked)throw Error('Locally revoked');for(const member of root.bindings){try{await runOnce(file,member.id,post,execute,undefined,args.includes('--manager'));}catch(error){if(error instanceof TypeError||error.name==='TimeoutError'||error.status===429||error.status>=500)continue;throw error;}}await sleep(2000);}}finally{release();}
 }
 if(require.main===module)main(process.argv.slice(2)).catch(error=>{console.error(error.message);process.exitCode=1});
-module.exports={main,post,denyBinding,sameConnection,retire,markInterrupted,eventFresh,delayedEligible,runOnce};
+module.exports={main,post,denyBinding,sameConnection,retire,markInterrupted,eventFresh,delayedEligible,runOnce,managedAnswer,acceptManager};

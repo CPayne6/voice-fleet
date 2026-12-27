@@ -14,6 +14,16 @@ One linked chat can receive spoken requests, coordinate authorized work and answ
 | Codex | Type `$`, select `fleet-connect:fleet-manager`, then add “Coordinate my approved agents. Listen for one phone instruction.” |
 | Claude Code | Enter `/fleet-connect:fleet-manager Coordinate my approved agents. Listen for one phone instruction.` |
 
+## Continuous manager mode
+
+**Fleet-managed sessions** can keep working while the local connector runs. Choose Connect with `manager:true` for a new managed manager session, or use an enrolled connector with `fleet-connect run --manager` after stopping the ordinary polling process. Enable answer sharing during enrollment on both the manager and the chosen worker if you want to hear its answer. Leave file edits disabled. The account owner must still select the exact manager and allowed targets in Fleet. Start other enrolled workers with the ordinary `fleet-connect run` unless they already share the manager process.
+
+Say “Fleet, ask Atlas to check the tests.” Wait for the result, then say “Fleet, ask Atlas to explain that result.” Use one unique approved alias per turn. The connector recognizes “ask NAME to …” and “tell NAME to …” and checks the exact grant, session and generation before dispatch. Other questions go to the manager’s local read-only provider. Model output cannot select or trigger a delegation. A worker must report an outcome for that request before the manager can report completion. A missing result after about a minute is uncertain. Check the worker before resending. Stop with Ctrl+C or disconnect the plugin. Re-enable manager mode explicitly after restarting.
+
+**An already-open chat** can instead be asked to “Keep listening for 15 minutes.” Do this for each linked chat that needs to receive instructions. The first `wait_for_phone` uses `listenMinutes` (1–60). The host must call it again with `continueListening:true` after each reply or idle wait while `listening:true`. Each wait lasts up to 45 seconds and never extends the original deadline. Ask to stop listening (`stop:true`), cancel the wait, or disconnect. Each accepted turn needs a new receipt. The host may stop the loop early.
+
+This follows the [MCP tools model](https://modelcontextprotocol.io/specification/2025-11-25/server/tools). It does not require [Claude channels](https://code.claude.com/docs/en/channels) or assume a plugin controls private threads in the [Codex app server](https://developers.openai.com/codex/app-server/).
+
 ## Try a small request
 
 Say “Fleet, have Atlas review the login test and report what failed.” Replace Atlas with your approved agent's name. Use the configured wake phrase. Built-in Fleet commands such as “check status” keep their normal routing.
