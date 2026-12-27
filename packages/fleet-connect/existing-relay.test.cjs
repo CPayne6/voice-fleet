@@ -7,7 +7,7 @@ const test = require('node:test'),
   { randomUUID } = require('node:crypto');
 const { store, load } = require('./state.cjs');
 const { createExisting, identity } = require('./existing-relay.cjs');
-function fixture() {
+function fixture(shareAnswers = true) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-existing-')),
     file = path.join(dir, 'state.json'),
     host = 'verified-chat-a',
@@ -17,13 +17,14 @@ function fixture() {
       sessionId: 'opaque-s',
       generation: 'opaque-g',
       grant: 'followup',
-      shareAnswers: true,
+      shareAnswers,
     };
   store(
     file,
     { id: randomUUID(), proof: 'private', origin: 'https://device.example', hostHash, bindings: [binding] },
     { create: true },
   );
+  const finishes = [];
   let item,
     revoked = false,
     acks = 0,
@@ -31,6 +32,7 @@ function fixture() {
     dropResult = false;
   const send = async (_base, route, body) => {
     if (revoked) throw Object.assign(Error('denied'), { status: 401 });
+    if (route.endsWith('/finish-delegation')) finishes.push(body);
     if (route.endsWith('/authorize')) {
       if (mode) await mode();
       return { sessionId: binding.sessionId, generation: binding.generation, grant: 'followup' };
@@ -53,8 +55,10 @@ function fixture() {
     file,
     host,
     relay,
-    deliver: (message, key) => {
+    finishes,
+    deliver: (message, key, managerVoice = false) => {
       item = {
+        managerVoice,
         id: randomUUID(),
         op: 'followup',
         sessionId: binding.sessionId,
@@ -75,6 +79,32 @@ function fixture() {
     acks: () => acks,
   };
 }
+test('voice replies are opt-in, filtered, and excluded from status and the event outbox', async () => {
+  for (const [enabled, answer, expected] of [
+    [true, 'Both checks passed.', 'Both checks passed.'],
+    [false, 'Do not share this.', undefined],
+    [true, 'The secret is hidden.', undefined],
+  ]) {
+    const f = fixture(enabled);
+    try {
+      const waiting = f.relay.waitExisting({ localIdentity: f.host });
+      f.deliver('please inspect', 'one', true);
+      await f.relay.cycle();
+      const { receipt } = await waiting;
+      await f.relay.replyExisting({ localIdentity: f.host, receipt, answer });
+      assert.equal(f.finishes.length, 1);
+      assert.equal(f.finishes[0].receipt, receipt);
+      assert.equal(f.finishes[0].answer, expected);
+      const member = load(f.file).bindings[0];
+      assert.equal(member.lastAnswer, undefined);
+      assert.equal(member.outbox?.length ?? 0, 0);
+      assert.equal(member.existingBusy, false);
+    } finally {
+      f.relay.stop();
+      fs.rmSync(f.dir, { recursive: true, force: true });
+    }
+  }
+});
 test('one exact host receives and replies once; other chat and replay denied', async () => {
   const f = fixture();
   try {

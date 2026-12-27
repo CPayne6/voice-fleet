@@ -140,7 +140,8 @@ function createExisting({ file, hostHash, guard, send = post }) {
         m.existingBusy = true;
         delete m.lastAnswer;
       });
-      delivery = { receipt, instruction: item.message, key: item.idempotencyKey, waiter: targetWaiter };
+      delivery = { receipt, instruction: item.message, key: item.idempotencyKey, waiter: targetWaiter,
+        managerVoice:item.managerVoice===true };
       return {
         sessionId: binding.sessionId,
         generation: binding.generation,
@@ -205,7 +206,7 @@ function createExisting({ file, hostHash, guard, send = post }) {
     const entry = active;
     active = undefined;
     const { root, member, base } = await authorize();
-    if (entry.manager) {
+    if (entry.manager && !entry.managerVoice) {
       await send(root.origin,base+'/finish-delegation',{sessionId:member.sessionId,generation:member.generation,receipt},root.proof);
     }
     checked(localIdentity);
@@ -223,11 +224,19 @@ function createExisting({ file, hostHash, guard, send = post }) {
         throw Error('Receipt unavailable');
       record.status = 'completed';
       m.existingBusy = false;
-      m.lastAnswer = m.shareAnswers ? safeSummary(answer) : undefined;
+      // A private voice turn must never reappear in a different phone's status or digest.
+      m.lastAnswer = !entry.managerVoice && m.shareAnswers ? safeSummary(answer) : undefined;
       m.turnState = 'completed';
+      if (entry.managerVoice) return;
       m.outbox ??= [];
       m.outbox.push({ id: randomUUID(), kind: 'completed', occurredAt: new Date().toISOString() });
     });
+    if (entry.managerVoice) {
+      checked(localIdentity);
+      const shared = member.shareAnswers && locate().member.shareAnswers && safeSummary(answer);
+      await send(root.origin,base+'/finish-delegation',{sessionId:member.sessionId,generation:member.generation,receipt,
+        ...(shared ? {answer:shared} : {})},root.proof);
+    }
     return { state: 'completed' };
   }
   function stop() {

@@ -11,14 +11,18 @@ export function managerVoice(brokers:HostedBrokers,owner:HostedOwner) {
   const devices=brokers.devices;
   return {
     version:async()=> (await devices.manager(owner))?.version,
-    async send(version:string,message:string,authorized:()=>boolean) {
+    async send(version:string,message:string,authorized:()=>boolean,
+      deliver:(text:string,valid:()=>Promise<boolean>)=>Promise<void>) {
       if (!authorized() || destructiveIntent(message)) return 'Cannot send this instruction by voice.';
       const current=async()=>authorized() && (await devices.manager(owner))?.version===version && authorized();
       const choice=await devices.manager(owner);
       if(!choice || choice.version!==version) return unavailable;
       const row=(await devices.list(owner)).find(binding=>binding.id===choice.bindingId);
       if(!row || !brokers.online(owner,row) || row.grant!=='followup' || !await current()) return unavailable;
-      const manager=brokers.broker(owner).connector(row,row.displayName,current);
+      const manager=brokers.broker(owner).connector(row,row.displayName,current,false,async answer=>{
+        const text=answer ? 'Manager '+row.displayName+': '+answer : 'Manager '+row.displayName+' replied without sharing the answer.';
+        await deliver(text,current);
+      });
       try {
         const status=await manager.inspectProgress(row.sessionId);
         if(status.sessionId!==row.sessionId || status.generation!==row.generation ||

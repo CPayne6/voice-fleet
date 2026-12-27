@@ -5,6 +5,7 @@ import type { HostedBrokers } from './hosted-broker';
 
 type Context = {deviceId:string; bindingId:string; proof:string};
 type Input = {
+  answer?:string;
   sessionId:string; generation:string; receipt:string; version:string;
   targetBindingId:string; expectedSessionId:string; expectedGeneration:string;
   requestId:string; instruction:string;
@@ -21,6 +22,10 @@ export class HostedDelegation {
   constructor(private readonly devices:HostedDevices,private readonly brokers:HostedBrokers) {}
   async run(op:Operation,context:Context,input:Input) {
     const keys=['sessionId','generation','receipt'];
+    if(op==='finish-delegation' && input && Object.hasOwn(input,'answer')) {
+      if(!text(input.answer,500)) deny();
+      keys.push('answer');
+    }
     if(op==='delegate'||op==='check-delegation')keys.push('version','targetBindingId','expectedSessionId','expectedGeneration','requestId');
     if(op==='delegate')keys.push('instruction');
     if(!input || Object.keys(input).length!==keys.length || !keys.every(key=>Object.hasOwn(input,key)) ||
@@ -31,12 +36,12 @@ export class HostedDelegation {
     if(!source || source.grant!=='followup') deny();
     const {owner}=source;
     const broker=this.brokers.broker(owner);
-    if(op==='finish-delegation') {
-      broker.finishTurn(bindingId,receipt);
-      return {ok:true};
-    }
     const manager=await this.devices.manager(owner);
     if(!manager || manager.bindingId!==bindingId || !broker.activeTurn(bindingId,receipt,manager.version)) deny();
+    if(op==='finish-delegation') {
+      await broker.finishTurn(bindingId,receipt,manager.version,input.answer);
+      return {ok:true};
+    }
     const active=async()=>{
       const current=await this.devices.manager(owner);
       return current?.bindingId===bindingId && current.version===manager.version && broker.activeTurn(bindingId,receipt,manager.version);

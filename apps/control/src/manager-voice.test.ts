@@ -90,7 +90,48 @@ test('manager consent binds one phone call to one owner, device, session, genera
       }
     }
     assert.equal(await answer,'Manager same: Tests found.');
+    const room=voices.room(alice);
+    const sent:string[]=[];
+    const participants=new Map([[identity,{identity}],['phone-other',{identity:'phone-other'}]]);
+    room['connection']=Promise.resolve({
+      remoteParticipants:participants,disconnect:async()=>{},
+      localParticipant:{publishData:async(payload:Uint8Array,options:{destination_identities:string[]})=>{
+        assert.deepEqual(options.destination_identities,[identity]);
+        sent.push(JSON.parse(new TextDecoder().decode(payload)).text);
+      }}
+    } as never);
+    const deferred=async()=>{
+      const pending=ask(message),receipt=randomUUID();
+      for(const op of ['progress','followup']) {
+        let request;
+        for(let i=0;i<60 && !request;i++){
+          request=await a.poll();
+          if(!request)await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        assert.ok(request);
+        assert.equal(request.op,op);
+        if(op==='progress')await a.reply(request.id,{state:'running',canFollowUp:true});
+        else {
+          assert.equal(request.managerVoice,true);
+          await a.reply(request.id,{idempotencyKey:request.idempotencyKey,requestId:receipt});
+        }
+      }
+      assert.match(await pending,/Instruction accepted/);
+      return (text?:string)=>brokers.broker(alice).finishTurn(a.snapshot.id,receipt,version,text);
+    };
+    const finish=await deferred();
+    await finish('Ready.');
+    await assert.rejects(finish('Replay.'));
+    const noShare=await deferred();
+    await noShare();
+    const disconnected=await deferred();
+    participants.delete(identity);
+    await assert.rejects(disconnected('Private.'));
+    participants.set(identity,{identity});
+    const changed=await deferred();
     await store.setManager(alice,version,[target.snapshot]);
+    await assert.rejects(changed('Old grant.'));
+    assert.deepEqual(sent,['Manager same: Ready.','Manager same replied without sharing the answer.']);
     await assert.rejects(store.setManager(alice,version,[a.snapshot]));
     await target.poll();
     assert.match(await ask(message),/unavailable/);

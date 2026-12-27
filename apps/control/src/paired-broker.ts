@@ -3,22 +3,28 @@ import { SessionConnectorError, type SessionConnector } from '@fleet/core/dist/s
 import type { PairingStore } from './pairing';
 
 type Binding = { id:string; sessionId:string; generation:string; grant:'read'|'followup' };
-type Operation = { id:string; op:'progress'|'followup'; sessionId:string; generation:string; message?:string; idempotencyKey?:string; delegationKey?:string };
+type Operation = { id:string; op:'progress'|'followup'; sessionId:string; generation:string; message?:string; idempotencyKey?:string; delegationKey?:string; managerVoice?:true };
 type Guard=()=>Promise<boolean>;
-type Pending = { binding:Binding; request:Operation; delivered:boolean; guard?:Guard; managerVersion?:string; resolve:(value:unknown)=>void; reject:(error:Error)=>void; timer:ReturnType<typeof setTimeout> };
+type VoiceAnswer=(answer?:string)=>Promise<void>;
+type Pending = { binding:Binding; request:Operation; delivered:boolean; guard?:Guard; managerVersion?:string; voiceAnswer?:VoiceAnswer; resolve:(value:unknown)=>void; reject:(error:Error)=>void; timer:ReturnType<typeof setTimeout> };
 const validText = (v:unknown, max:number): v is string => typeof v === 'string' && !!v.trim() && v.length <= max && !/[\x00-\x1f\x7f\uD800-\uDFFF]/u.test(v);
 const states = new Set(['idle','running','waiting','completed','failed','cancelled']);
 
 /** One-process bounded rendezvous. Never retries a possibly accepted write. */
 export class PairedBroker {
   private readonly pending = new Map<string,Pending>();
-  private readonly turns=new Map<string,{receipt:string;expires:number;version:string}>();
+  private readonly turns=new Map<string,{receipt:string;expires:number;version:string;voiceAnswer?:VoiceAnswer}>();
   activeTurn(id:string,receipt:string,version:string) {
     const turn=this.turns.get(id);
     return !!turn && turn.version===version && turn.receipt===receipt && turn.expires>Date.now();
   }
-  finishTurn(id:string,receipt:string) {
-    if (this.turns.get(id)?.receipt===receipt) this.turns.delete(id);
+  async finishTurn(id:string,receipt:string,version:string,answer?:string) {
+    const turn=this.turns.get(id);
+    if (!turn || !this.activeTurn(id,receipt,version) || (answer!==undefined && !turn.voiceAnswer))
+      throw new SessionConnectorError('denied');
+    // Consume before asynchronous delivery. Never replay private speech to a replacement phone.
+    this.turns.delete(id);
+    await turn.voiceAnswer?.(answer);
   }
   private readonly usedKeys = new Set<string>();
   private readonly receipts = new Map<string,{binding:Binding;digest:string;expires:number}>();
@@ -27,8 +33,9 @@ export class PairedBroker {
   private async current(binding:Binding) {
     return (await this.store.list()).some(row => row.id === binding.id && row.status === 'claimed' && row.sessionId === binding.sessionId && row.generation === binding.generation && row.grant === binding.grant);
   }
-  async call(binding:Binding, request:Omit<Operation,'id'|'sessionId'|'generation'>,guard?:Guard,isDelegated=false): Promise<unknown> {
+  async call(binding:Binding, request:Omit<Operation,'id'|'sessionId'|'generation'|'managerVoice'>,guard?:Guard,isDelegated=false,voiceAnswer?:VoiceAnswer): Promise<unknown> {
     const managerVersion=request.op==='followup' && !isDelegated ? await this.managerVersion?.(binding) : undefined;
+    if (voiceAnswer && !managerVersion) throw new SessionConnectorError('denied');
     if (!await this.current(binding) || (request.op === 'followup' && binding.grant !== 'followup')) throw new SessionConnectorError('denied');
     if (this.pending.size >= 100 || [...this.pending.values()].some(item => item.binding.id === binding.id)) throw new SessionConnectorError('unavailable');
     if (request.op === 'followup') {
@@ -39,7 +46,8 @@ export class PairedBroker {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new SessionConnectorError('timeout')); }, this.timeoutMs);
-      this.pending.set(id,{binding,guard,managerVersion,request:{...request,id,sessionId:binding.sessionId,generation:binding.generation},delivered:false,resolve,reject,timer});
+      this.pending.set(id,{binding,guard,managerVersion,voiceAnswer,request:{...request,id,sessionId:binding.sessionId,generation:binding.generation,
+        ...(voiceAnswer ? {managerVoice:true} : {})},delivered:false,resolve,reject,timer});
     });
   }
   async poll(id:string, proof:string, sessionId:string, generation:string): Promise<Operation | null> {
@@ -71,13 +79,14 @@ export class PairedBroker {
       if (reply.sessionId===sessionId && reply.generation===generation && reply.idempotencyKey===item.request.idempotencyKey &&
           typeof reply.requestId==='string' && /^[a-f0-9-]{36}$/i.test(reply.requestId)) {
         if (this.turns.size>=1000) this.turns.delete(this.turns.keys().next().value!);
-        this.turns.set(id,{receipt:reply.requestId,expires:Date.now()+15*60*1000,version:item.managerVersion});
+        this.turns.set(id,{receipt:reply.requestId,expires:Date.now()+15*60*1000,version:item.managerVersion,
+          voiceAnswer:reply.response===undefined ? item.voiceAnswer : undefined});
       }
     }
     this.pending.delete(requestId); clearTimeout(item.timer); item.resolve(result);
   }
 
-  connector(binding:Binding, alias:string, guard?:Guard, isDelegated=false): SessionConnector {
+  connector(binding:Binding, alias:string, guard?:Guard, isDelegated=false,voiceAnswer?:VoiceAnswer): SessionConnector {
     const inspect = async () => {
       const value = await this.call(binding,{op:'progress'});
       if (!value || typeof value !== 'object') throw new SessionConnectorError('invalid-response');
@@ -91,7 +100,7 @@ export class PairedBroker {
       async inspectProgress(id) { if (id !== binding.sessionId) throw new SessionConnectorError('denied'); return inspect(); },
       async sendFollowUp(id, followUp) {
         if (id !== binding.sessionId || binding.grant !== 'followup' || (followUp.expectedGeneration !== undefined && followUp.expectedGeneration !== binding.generation) || /\b(?:approv(?:e|es|ed|ing|al|als)|authori[sz](?:e|es|ed|ing|ation)|force[\s-]*push)\b|(?:^|\s)--force(?:-with-lease)?\b/i.test(followUp.message) || !validText(followUp.message,2000) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(followUp.idempotencyKey)) throw new SessionConnectorError('denied');
-        const value = await thisBroker.call(binding,{op:'followup',message:followUp.message,idempotencyKey:followUp.idempotencyKey},guard,isDelegated);
+        const value = await thisBroker.call(binding,{op:'followup',message:followUp.message,idempotencyKey:followUp.idempotencyKey},guard,isDelegated,voiceAnswer);
         if (!value || typeof value !== 'object') throw new SessionConnectorError('invalid-response');
         const row = value as Record<string,unknown>;
         if (row.sessionId !== id || row.generation !== binding.generation || row.idempotencyKey !== followUp.idempotencyKey || !validText(row.requestId,256)) throw new SessionConnectorError('invalid-response');

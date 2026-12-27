@@ -134,7 +134,16 @@ export class VoiceRoom {
       const version=this.managerVersions.get(identity);
       const active=()=>this.authorized(identity) && this.readyPhones.has(identity) && this.managerVersions.get(identity)===version;
       if(!version || !active()) return 'No voice manager is active for this call. Use a Fleet command.';
-      return manager.send(version,message,active);
+      const connection=this.connection;
+      const participant=(await connection)?.remoteParticipants.get(identity);
+      return manager.send(version,message,active,async (text,valid)=>{
+        const room=await connection;
+        if(!room?.localParticipant || !participant || !await valid() || !active() ||
+           this.connection!==connection || room.remoteParticipants.get(identity)!==participant)
+          throw Error('Voice reply unavailable');
+        await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text})),
+          {reliable:true,destination_identities:[identity]});
+      });
     }};
   }
 

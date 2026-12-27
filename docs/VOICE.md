@@ -10,6 +10,8 @@ Reconnect the headset call after saving. With the selected plugin connected and 
 
 Changing the selection invalidates the previous call’s manager access. Revoking any selected binding disables the selection. An offline manager never redirects a request to another agent. Use **Disable manager** to stop forwarding free-form requests. Requests already delivered cannot be recalled.
 
+For a linked chat, enable answer sharing in Fleet Connect if you want the manager to speak its answer. A shared reply goes only to the phone that asked during the same call. It stays out of status summaries and account digests. If sharing is off or the text is filtered, the phone hears a short acknowledgement. Disconnecting before the answer arrives drops that reply.
+
 ## Run an agent in a configured environment
 
 Use the authenticated headset call with a [configured environment](CONNECTORS.md). Hosted users see only the environments approved for their account. A launcher such as [AoE](AOE.md) can create an agent. The agent’s own paired Fleet plugin handles all instructions, status and completion reports.
