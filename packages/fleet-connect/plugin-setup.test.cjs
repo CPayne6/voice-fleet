@@ -199,3 +199,123 @@ test('unconfigured setup offers explicit self-hosted fallback', {skip:process.en
  const setup=requestSetup({provider:'claude',mode:'existing',workspace:dir,serviceOrigin:null,defaultAlias:'chat-xyz',signal:abort.signal,openBrowser:async url=>{await page.goto(url);assert.match(await page.locator('main').innerText(),/isn.t configured/i);assert.equal(await page.getByRole('button',{name:'Continue to Fleet'}).isDisabled(),true);assert.equal(await page.getByLabel('Fleet server').isVisible(),false);if(process.env.FLEET_SIGNIN_SCREENSHOTS)await page.screenshot({path:path.join(process.env.FLEET_SIGNIN_SCREENSHOTS,'phone-unconfigured.png'),fullPage:true});await page.getByText('Use your own Fleet server').click();assert.equal(await page.getByLabel('Fleet server').isVisible(),true);assert.equal(await page.getByRole('button',{name:'Continue with your server'}).isEnabled(),true);abort.abort();}});
  await assert.rejects(setup,/cancelled/);
 });
+
+test('a configured existing chat reaches approval in the original Chrome tab without a referrer', {
+  skip: process.env.FLEET_SETUP_BROWSER_CHECK !== '1',
+  timeout: 30000,
+}, async t => {
+  const { chromium } = require(require.resolve('playwright-core', {
+    paths: [path.resolve(__dirname, '../../apps/control')],
+  }));
+  const { createServer } = require('./plugin-server.cjs');
+  const { createRuntime } = require('./plugin-runtime.cjs');
+  const { randomUUID } = require('node:crypto');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-one-tab-'));
+  const deviceOrigin = 'https://device.invalid';
+  const ownerOrigin = 'https://owner.invalid';
+  const id = randomUUID(), code = 'synthetic-approval';
+  const verificationUri = ownerOrigin + '/device?code=' + code;
+  let descriptor, approved = false, linked = false, launches = 0;
+  const { promise: opened, resolve: onOpen } = Promise.withResolvers();
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const context = await browser.newContext({ viewport: { width:390, height:844 } });
+  const pages = [], approvals = [];
+  context.on('page', p => pages.push(p));
+  const page = await context.newPage();
+  page.setDefaultTimeout(7500);
+  const runtime = createRuntime({
+    stateDirectory: dir,
+    openBrowser: () => { launches++; throw Error('Unexpected second browser launch'); },
+    request: async (route, payload) => {
+      if (route === '/api/devices/start') {
+        [descriptor] = payload.bindings;
+        return { id, code, verificationUri, expiresAt: new Date(Date.now()+60000).toISOString(), intervalSeconds: 1 };
+      }
+      if (route === '/api/devices/' + id + '/poll') return { status: approved ? 'approved' : 'pending' };
+      assert.equal(route, '/api/devices/' + id + '/claim');
+      assert.equal(approved, true);
+      return { id, bindings: [{ ...descriptor, id: randomUUID(), grant: 'read' }] };
+    },
+    send: async () => { linked = true; return {}; },
+  });
+  const plugin = createServer({
+    provider: 'codex', runtime,
+    identify: () => ({ localIdentity: 'disposable-thread', workspace: dir }),
+    requestSetup: options => requestSetup({
+      ...options, serviceOrigin: deviceOrigin, fetcher: async () => Response.json({deviceOrigin, ownerOrigin}),
+    }),
+    browser: url => { launches++; onOpen(url); },
+  });
+  t.after(async () => {
+    await plugin.close();
+    await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  assert.equal((await plugin.call('link_this_chat', {})).state, 'pending');
+  const url = await opened;
+  // Intercept only the owner site. The browser drives the real loopback form and navigation.
+  await context.route('**/*', async route => {
+    const req = route.request();
+    if (new URL(req.url()).origin === new URL(url).origin) return route.continue();
+    if (req.url() !== verificationUri) return route.abort();
+    approvals.push({ method: req.method(), headers: await req.allHeaders(), body: req.postData() });
+    return route.fulfill({ contentType: 'text/html', body: '<h1>Review device access</h1><button>Approve fixture</button>' });
+  });
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Continue to Fleet' }).click();
+  await page.getByRole('heading', { name: 'Review connection' }).waitFor();
+  assert.equal(approvals.length, 0);
+  await page.getByRole('button', { name: 'Sign in with Fleet' }).click();
+  await page.getByRole('heading', { name: 'Review device access' }).waitFor();
+  assert.equal(page.url(), verificationUri);
+  assert.equal(approvals.length, 1);
+  assert.equal(approvals[0].method, 'GET');
+  assert.equal(approvals[0].headers.referer, undefined);
+  assert.equal(approvals[0].body, null);
+  assert.equal(await page.evaluate(() => document.referrer), '');
+  assert.equal((await plugin.call('status', {})).state, 'pending');
+  await page.getByRole('button', { name: 'Approve fixture' }).click();
+  approved = true;
+  for (let i = 0; i < 100 && !linked; i++) await new Promise(r => setTimeout(r, 50));
+  assert.equal(linked, true);
+  assert.equal(launches, 1);
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0], page);
+});
+
+test('same-tab handoff rejects destinations outside the reviewed owner and exact device route', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-handoff-'));
+  t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
+  for (const target of [
+    'https://evil.invalid/device?code=1234',
+    'https://owner.invalid:444/device?code=1234',
+    'https://owner.invalid/device?code=first&code=second',
+    'https://owner.invalid/device?code=1234&next=https://evil.invalid',
+    'https://owner.invalid/device?code=1234#fragment',
+    'https://user@owner.invalid/device?code=1234',
+    'https://owner.invalid/other?code=1234',
+    'http://owner.invalid/device?code=1234',
+  ]) {
+    const { promise: opened, resolve: onOpen } = Promise.withResolvers();
+    const pending = requestSetup({
+      serviceOrigin:null, provider:'codex', sameTab:true, openBrowser:onOpen,
+    });
+    const url = await opened;
+    const body = new URLSearchParams({
+      deviceOrigin:'https://device.invalid', ownerOrigin:'https://owner.invalid',
+      workspace:dir, alias:'atlas', action:'review',
+    });
+    const send = () => fetch(url, {
+      method:'POST', headers:{ origin:new URL(url).origin }, body, redirect:'error',
+    });
+    assert.equal((await send()).status, 200);
+    body.set('action', 'confirm');
+    const response = send();
+    const { approvalPage } = await pending;
+    assert.throws(() => approvalPage.open(target), /Invalid approval destination/);
+    const failure = await response;
+    assert.equal(failure.status, 502);
+    assert.equal(failure.headers.get('location'), null);
+    assert.doesNotMatch(await failure.text(), /http-equiv="refresh"|evil\.invalid|code=1234/);
+  }
+});
