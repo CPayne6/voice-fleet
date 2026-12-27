@@ -1,0 +1,6 @@
+interface:
+  display_name: "Fleet Manager"
+  short_description: "Coordinate linked agents and summarize verified results"
+  default_prompt: "Use $fleet-manager in this chat to coordinate my authorized work. Check the connection before listening."
+policy:
+  allow_implicit_invocation: false

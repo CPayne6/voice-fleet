@@ -10,6 +10,10 @@ The enrollment identifies the provider and a stable generated chat name. Fleet k
 
 Explicitly ask the chat to wait for one phone instruction. It waits for a bounded interval and returns an acknowledgement using that instruction’s receipt. Disconnect ends the local connection. Revoke the owner grant in Fleet before switching accounts.
 
+## Coordinate other agents
+
+Choose the optional [Fleet Manager profile](../../docs/MANAGER.md) in one approved chat. In Codex, select `fleet-connect:fleet-manager` from the skills menu. In Claude Code, enter `/fleet-connect:fleet-manager`. The profile grants no permissions. Regular chats continue to use Fleet Connect.
+
 ## Manual setup and new sessions
 
 To start a **new Fleet-managed session**, choose Connect and explicitly select the workspace. In an unconfigured installation this advanced flow offers **Use your own Fleet server** for entering a trusted device HTTPS address. These flows keep local setup and approval in one tab. Review connection settings, workspace and exact origins before continuing. You can opt into answer sharing here. Approval is still required for a new grant.

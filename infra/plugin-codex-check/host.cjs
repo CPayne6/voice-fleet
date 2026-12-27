@@ -47,6 +47,10 @@ const fs = require('node:fs'),
   try {
     run(['plugin', 'marketplace', 'add', '.']);
     const installed = JSON.parse(run(['plugin', 'add', 'fleet-connect@fleet', '--json']));
+    const manager = path.join(installed.installedPath, 'skills', 'fleet-manager');
+    for (const file of ['SKILL.md', 'agents/openai.yaml']) {
+      assert.deepEqual(fs.readFileSync(path.join(manager, file)), fs.readFileSync(path.join(repo, 'packages/fleet-connect/skills/fleet-manager', file)));
+    }
     const manifest = JSON.parse(fs.readFileSync(path.join(installed.installedPath, 'mcp.json'), 'utf8'));
     assert.equal(manifest.mcpServers['fleet-connect'].args[1], 'codex');
     const claude = JSON.parse(fs.readFileSync(path.join(installed.installedPath, '.mcp.json'), 'utf8'));
@@ -87,12 +91,18 @@ const fs = require('node:fs'),
       });
     await request('initialize', { clientInfo: { name: 'fleet-host-check', version: '1' }, capabilities: {} });
     child.stdin.write('{"method":"initialized","params":{}}\n');
+    const skills = await request('skills/list', { cwds: [repo], forceReload: true });
+    const available = skills.data.flatMap(row => row.skills);
+    const profile = available.find(skill => skill.name === 'fleet-connect:fleet-manager');
+    assert(profile && profile.enabled, 'Explicit manager skill missing');
+    assert(available.some(skill => skill.name === 'fleet-connect:fleet-connect' && skill.enabled), 'Ordinary chat skill missing');
+    console.log('PASS: installed Codex lists Fleet Manager alongside the individual chat skill.');
     const result = await request('mcpServerStatus/list', {});
     const fleet = result.data.find((x) => x.pluginId === 'fleet-connect@fleet');
     assert(fleet, 'Fleet server missing');
     assert.equal(fleet.toolsError, null);
-    assert.deepEqual(Object.keys(fleet.tools).sort(), ['connect', 'disconnect', 'link_this_chat', 'reply_to_phone', 'status', 'wait_for_phone']);
-    console.log('PASS: isolated Codex host discovered all six Fleet tools.');
+    assert.deepEqual(Object.keys(fleet.tools).sort(), ['check_delegation', 'connect', 'delegate_to_agent', 'disconnect', 'link_this_chat', 'list_delegates', 'reply_to_phone', 'status', 'wait_for_phone']);
+    console.log('PASS: isolated Codex host discovered all nine Fleet tools.');
   } finally {
     if (child) {
       child.stdin.end();
