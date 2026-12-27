@@ -161,8 +161,10 @@ async function runOnce(file,memberId,send=post,executeFn=execute,externalGuard=(
   if(record && ['completed','failed','running','unknown'].includes(record.status)){
    result.delegationKey=key;
    result.delegationState=current.existingBusy&&current.lastWorkKey===key?'running':record.status;
-   if(current.shareAnswers && current.lastWorkKey===key && record.status==='completed' && current.lastAnswer)
-    result.delegationReply=current.lastAnswer;
+   if(current.shareAnswers && current.lastWorkKey===key && record.status==='completed'){
+    const summary=safeSummary(current.lastEditStatus || current.lastAnswer);
+    if(summary)result.delegationReply=summary;
+   }
   }
  }
  guard();try{await send(current.origin,base+'/result',{sessionId:active.sessionId,generation:active.generation,requestId:item.id,result},current.proof);}catch(error){if([400,401,403,404,409,410,422].includes(error.status))return;throw error;}

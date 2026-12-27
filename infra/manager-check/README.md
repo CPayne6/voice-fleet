@@ -13,6 +13,12 @@ node --test apps/control/dist/manager-delegation-flow.test.js
 
 Linux is fastest. Windows uses protected local storage for disposable plugin credentials and can take several minutes. A sandbox that prevents starting Windows PowerShell can block enrollment.
 
+## Managed edits with installed coding clients
+
+With the same build and both clients on the path, run `node infra/manager-check/edits.cjs`. Append `codex` or `claude` to run only that client. The command uses temporary client homes, isolated Git repositories, scripted replies over loopback, a simulated signed-in owner and phone transcripts. It never requires an API key. Windows protected state can take several minutes.
+
+The persistent manager delegates the first edit to Atlas. The harness reconnects the phone, replays the old operation, then requests a correction. It verifies the provider session ID and prior context, exactly two local model requests, real file changes, Git diff and JavaScript syntax checks, and targeted replies. It also refuses an unapproved project and a revoked binding. Only the dedicated Atlas binding opts into file edits and sharing. Automatically enrolled agents remain read-only. This check does not exercise a physical phone or live model.
+
 ## Two spoken requests on Windows and WSL
 
 Use the same compiled checkout. This adds the existing [speech service guards](../hosted-spoken-edit-check/README.md), a pinned Windows whisper.cpp b5907 server and model, and an existing WSL [Kokoro Heart](../kokoro/README.md) virtual environment. WSL's default distribution must have Node 22, Python, `wslpath`, `timeout` and access to the checkout. WSL localhost forwarding must already work. The launcher never downloads models, installs tools, changes the firewall or stops an existing listener.
