@@ -26,7 +26,7 @@ export function VoiceManager({devices,request,refresh,local=false}:{
   },[devices,request])
   const eligible=devices.filter(device=>!device.automatic && device.status==='claimed' && device.grant==='followup')
   if(!grant || !eligible.length) return null
-  return <><Options key={grant.version??'off'} grant={grant} eligible={eligible}
+  return <><Options key={grant.version??'off'} grant={grant} eligible={eligible} local={local}
     notice={notice} saving={saving}
     save={async bindings=>{
       setSaving(true)
@@ -75,11 +75,15 @@ function LauncherConsent({scope,saving,change}:{
   </fieldset>
 }
 
-function Options({grant,eligible,saving,save,notice}:{
+function Options({grant,eligible,saving,save,notice,local}:{
+  local:boolean
   grant:Grant;eligible:Device[]
   saving:boolean;save:(bindings:Snapshot[])=>void;notice:string
 }) {
   const [draft,setDraft]=useState<Snapshot[]|null>(null)
+  const label=(device:Device)=>local
+    ? <span>{device.displayName} · {device.provider} · {device.deviceId.slice(0,8)} / {device.id.slice(0,8)}</span>
+    : <span>{device.displayName} · {device.provider} · {device.sessionId} · {device.generation} · device {device.deviceId.slice(0,8)}</span>
   const selection=draft??grant.bindings
   const primary=selection[0]
   const saved=eligible.find(device=>grant.bindings[0] && same(device,grant.bindings[0]))
@@ -92,7 +96,7 @@ function Options({grant,eligible,saving,save,notice}:{
       {eligible.map(device=><label key={device.id}>
         <input type="radio" name="primary-agent" checked={!!primary && same(device,primary)}
           onChange={()=>setDraft([snapshot(device)])} />
-        <span>{device.displayName} · {device.provider} · {device.sessionId} · {device.generation} · device {device.deviceId.slice(0,8)}</span>
+        {label(device)}
       </label>)}
     </fieldset>
     {primary && eligible.some(device=>device.sessionId!==primary.sessionId) && <fieldset disabled={saving}>
@@ -100,7 +104,7 @@ function Options({grant,eligible,saving,save,notice}:{
       {eligible.filter(device=>device.sessionId!==primary.sessionId).map(device=><label key={device.id}>
         <input type="checkbox" checked={selection.some(item=>same(device,item))}
           onChange={event=>setDraft(event.target.checked?[...selection,snapshot(device)]:selection.filter(item=>!same(item,device)))} />
-        <span>{device.displayName} · {device.provider} · {device.sessionId} · {device.generation} · device {device.deviceId.slice(0,8)}</span>
+        {label(device)}
       </label>)}
     </fieldset>}
     <div className="pairing-actions">

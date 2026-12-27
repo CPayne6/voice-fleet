@@ -12,11 +12,12 @@ const test = require('node:test');
 
 if (process.argv[2] === '--browser') {
   check(process.argv[3]).catch(err => { console.error(err.message); process.exitCode = 1; });
-} else test('configured current chat opens the local grant directly, once', {timeout: 65000}, async t => {
+} else for (const manager of [false,true]) test(manager?'manager setup stays in one tab and receives two replies':'configured current chat opens the local grant directly, once', {timeout: 65000}, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-direct-'));
   const env = {...process.env, TEMP: dir, TMP: dir, TMPDIR: dir};
   delete env.NODE_TEST_CONTEXT;
-  const server = spawn(process.execPath, [path.join(__dirname,'start.cjs')], {
+  delete env.FLEET_REVIEW_SHARING;
+  const server = spawn(process.execPath, [path.join(__dirname,'start.cjs'),...(manager?['--manager']:[])], {
     env, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
   });
   let child;
@@ -57,13 +58,19 @@ async function check(plugin) {
   let server;
   try {
     const context=await browser.newContext({viewport:{width:390,height:844}});
-    const pages=[], launches=[], docs=[], posts=[];
+    const manager=process.env.FLEET_REVIEW_SHARING==='1';
+    const pages=[], launches=[], docs=[], posts=[], errors=[];
+    let setupOrigin;
     context.on('page',p=>pages.push(p));
     const page=await context.newPage();
     page.setDefaultTimeout(12000);
+    page.on('pageerror',error=>errors.push(error.name));
+    page.on('console',message=>{if(message.type()==='error')errors.push(message.text().split(':')[0].slice(0,40))});
     await context.route('**/*',route=>{
       const request=route.request(), url=new URL(request.url());
-      if(url.hostname!=='127.0.0.1'||url.protocol!=='https:')return route.abort();
+      if(url.hostname!=='127.0.0.1')return route.abort();
+      if(url.origin===setupOrigin)return route.continue();
+      if(url.protocol!=='https:')return route.abort();
       if(request.isNavigationRequest())docs.push(url.pathname);
       if(request.method()==='POST')posts.push(url.pathname);
       return route.continue();
@@ -72,14 +79,31 @@ async function check(plugin) {
     server=createServer({
       provider:'codex',runtime,requestSetup,
       identify:()=>({localIdentity:'disposable-host-thread',workspace:plugin}),
-      browser:async (url,kind)=>{
+      browser:async (url,kind='setup')=>{
         launches.push(kind);
+        if(manager){
+          assert.equal(kind,'setup');
+          setupOrigin=new URL(url).origin;
+          assert.match(setupOrigin,/^http:\/\/127\.0\.0\.1:\d+$/);
+          await page.goto(url);
+          return;
+        }
         assert.equal(kind,'owner');
         assert.equal(new URL(url).pathname,'/device');
         await page.goto(url);
       },
     });
-    assert.equal((await server.call('link_this_chat',{})).state,'pending');
+    const link=server.call('link_this_chat',{});
+    if(manager){
+      await page.getByText('Connection settings').click();
+      await page.locator('#alias').fill('lead');
+      const share=page.locator('input[name=shareAnswers]');
+      assert.equal(await share.isChecked(),false);
+      await share.check();
+      await page.getByRole('button',{name:'Continue to Fleet'}).click();
+      await page.getByRole('button',{name:'Sign in with Fleet'}).click();
+    }
+    assert.equal((await link).state,'pending');
     await page.locator('#approve').waitFor({state:'visible'});
     assert.equal(await page.locator('#signin,#welcome').count(),0);
     assert.equal(await page.locator('#review').isVisible(),true);
@@ -88,16 +112,21 @@ async function check(plugin) {
     assert.deepEqual(posts,['/dev/preview']);
     assert.equal((await server.call('status',{})).state,'pending');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    if(process.env.FLEET_DIRECT_SCREENSHOT)await page.screenshot({path:process.env.FLEET_DIRECT_SCREENSHOT,fullPage:true});
+    if(manager)await page.locator('input[value=followup]').check();
+    if(!manager&&process.env.FLEET_DIRECT_SCREENSHOT)await page.screenshot({path:process.env.FLEET_DIRECT_SCREENSHOT,fullPage:true});
     await page.locator('#approve').click();
     await page.locator('#complete').waitFor({state:'visible'});
     assert.deepEqual(posts,['/dev/preview','/dev/approve']);
     assert.deepEqual(docs,['/device']);
-    assert.deepEqual(launches,['owner']);
+    assert.deepEqual(launches,[manager?'setup':'owner']);
     assert.equal(pages.length,1);
     assert.equal(pages[0],page);
     for(let i=0;i<100;i++){
-      if(['linked','online'].includes((await server.call('status',{})).state))return;
+      if(['linked','online'].includes((await server.call('status',{})).state)){
+        if(manager)await checkManager(page,server,errors,posts);
+        assert.equal(pages.length,1);
+        return;
+      }
       await new Promise(r=>setTimeout(r,150));
     }
     assert.fail('The plugin did not claim the approved grant.');
@@ -105,4 +134,29 @@ async function check(plugin) {
     await server?.close();
     await browser.close();
   }
+}
+
+async function checkManager(page,server,errors,posts) {
+  await page.getByRole('link',{name:'Open voice manager'}).click();
+  await page.getByRole('radio',{name:/lead/}).check();
+  await page.getByRole('button',{name:'Save voice manager'}).click();
+  const input=page.locator('#turn');
+  await input.waitFor({state:'visible'});
+  for(const [index,answer] of ['The build passed.','I checked the local project.'].entries()){
+    const listening=server.call('wait_for_phone',index?{continueListening:true}:{listenMinutes:1});
+    const text=index?'which project did you check':'how did the build go';
+    await input.fill('Fleet, '+text);
+    await page.getByRole('button',{name:'Send',exact:true}).click();
+    const {instruction,receipt}=await listening;
+    assert.equal(instruction,text);
+    await server.call('reply_to_phone',{receipt,answer});
+    await page.getByText('Manager lead: '+answer,{exact:true}).waitFor({state:'visible'});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    if(!index&&process.env.FLEET_MANAGER_SCREENSHOT)
+      await page.screenshot({path:process.env.FLEET_MANAGER_SCREENSHOT,fullPage:true});
+    await page.setViewportSize({width:1200,height:850});
+  }
+  await server.call('wait_for_phone',{stop:true});
+  assert.equal(posts.filter(path=>path==='/dev/manager/turn').length,2);
+  assert.deepEqual(errors,[]);
 }
