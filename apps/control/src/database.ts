@@ -201,6 +201,11 @@ const migrations = [`
     version uuid NOT NULL, request_hash text NOT NULL, accepted boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (issuer,subject,name,request_key)
   );
+`, `
+  CREATE TABLE identity.hosted_managers (
+    issuer text NOT NULL, subject text NOT NULL, version uuid NOT NULL DEFAULT gen_random_uuid(),
+    bindings jsonb, PRIMARY KEY (issuer,subject)
+  );
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */
