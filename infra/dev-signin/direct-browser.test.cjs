@@ -9,10 +9,11 @@ const {spawn} = require('node:child_process');
 const {once} = require('node:events');
 const {createInterface} = require('node:readline');
 const test = require('node:test');
+const {randomBytes,randomUUID}=require('node:crypto');
 
 if (process.argv[2] === '--browser') {
   check(process.argv[3]).catch(err => { console.error(err.message); process.exitCode = 1; });
-} else for (const manager of [false,true]) test(manager?'manager setup stays in one tab and receives two replies':'configured current chat opens the local grant directly, once', {timeout: 65000}, async t => {
+} else for (const manager of [false,true]) test(manager?'manager setup stays in one tab and receives two replies':'configured current chat opens the local grant directly, once', {timeout: 90000}, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-direct-'));
   const env = {...process.env, TEMP: dir, TMP: dir, TMPDIR: dir};
   delete env.NODE_TEST_CONTEXT;
@@ -57,7 +58,7 @@ async function check(plugin) {
   const browser = await chromium.launch({executablePath:chrome,headless:true,args:['--ignore-certificate-errors-spki-list='+spki]});
   let server;
   try {
-    const context=await browser.newContext({viewport:{width:390,height:844}});
+    const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,reducedMotion:'reduce'});
     const manager=process.env.FLEET_REVIEW_SHARING==='1';
     const pages=[], launches=[], docs=[], posts=[], errors=[];
     let setupOrigin;
@@ -111,7 +112,11 @@ async function check(plugin) {
     assert.equal(await page.locator('input[value=read]').isChecked(),true);
     assert.deepEqual(posts,['/dev/preview']);
     assert.equal((await server.call('status',{})).state,'pending');
-    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    for(const [width,height] of screens) {
+      await page.setViewportSize({width,height});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    }
+    await page.setViewportSize({width:390,height:844});
     if(manager)await page.locator('input[value=followup]').check();
     if(!manager&&process.env.FLEET_DIRECT_SCREENSHOT)await page.screenshot({path:process.env.FLEET_DIRECT_SCREENSHOT,fullPage:true});
     await page.locator('#approve').click();
@@ -136,27 +141,143 @@ async function check(plugin) {
   }
 }
 
+// Two distinct disposable devices use the same public name. Neither has access to a real provider.
+async function addPeer(owner) {
+  const device=process.env.FLEET_DEVICE_ORIGIN;
+  const proof=randomBytes(32).toString('base64url');
+  const scope={sessionId:randomUUID(),generation:randomUUID()};
+  async function post(origin,route,body,credential=false){
+    assert.equal(new URL(origin).hostname,'127.0.0.1');
+    const response=await fetch(origin+route,{method:'POST',redirect:'error',body:JSON.stringify(body),
+      headers:{'content-type':'application/json',origin,...(credential?{authorization:'Bearer '+proof}:{})}});
+    assert.ok(response.ok,route.split('/').at(-1)+' failed '+response.status);
+    if(response.status!==204)return response.json();
+  }
+  const {id,code}=await post(device,'/api/devices/start',{proof,bindings:[{...scope,displayName:'atlas',provider:'claude'}]});
+  await post(owner,'/dev/preview',{code});
+  await post(owner,'/dev/approve',{id,code,grant:'followup'});
+  const {bindings:[binding]}=await post(device,'/api/devices/'+id+'/claim',{},true);
+  await post(device,'/api/devices/'+id+'/bindings/'+binding.id+'/poll-operations',scope,true);
+}
+
+const screens=[[320,640],[390,844],[412,915],[1200,850]];
+async function geometry(page,width,height) {
+  await page.setViewportSize({width,height});
+  const problems=await page.evaluate(async()=>{
+    await document.fonts.ready;
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const issues=[];
+    if(document.documentElement.scrollWidth>innerWidth)issues.push('horizontal overflow');
+    for(const element of document.querySelectorAll('main,[role="log"],article')) {
+      if(element.scrollWidth>element.clientWidth+1)issues.push(element.tagName+' hidden overflow');
+    }
+    for(const el of document.querySelectorAll('button,textarea,summary,input[type=radio],input[type=checkbox]')){
+      const target=el.closest('label')||el;
+      const box=target.getBoundingClientRect();
+      if(!box.width || !box.height)continue;
+      const name=target.tagName+' '+(target.getAttribute('aria-label')||target.textContent.trim().slice(0,15));
+      if(box.x<-.5 || box.right>innerWidth+.5)issues.push(name+' out of bounds');
+      if(innerWidth<=412 && (box.width<48 || box.height<48))issues.push(name+' touch size '+box.width+'x'+box.height);
+      if(target.scrollWidth>target.clientWidth+1)issues.push(name+' clipped');
+    }
+    if(document.querySelector('#turn')) {
+      const composer=document.querySelector('#turn');
+      if(parseFloat(getComputedStyle(composer).fontSize)<16 && innerWidth<=412)issues.push('composer type too small');
+      for(const el of [composer,...composer.form.querySelectorAll('button')]){
+        const box=el.getBoundingClientRect();
+        if(box.y<0 || box.bottom>innerHeight+.5 || !el.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)))
+          issues.push(el.tagName+' composer obscured');
+      }
+    }
+    return issues;
+  });
+  assert.deepEqual(problems,[],width+'x'+height+' '+problems.join(', '));
+  assert.doesNotMatch(await page.locator('body').innerText(),/\b[a-f\d]{8}\b|127\.0\.0\.1|[a-f\d]{16}/i);
+}
+
+async function capture(page,stage) {
+  for(const [width,height] of screens) {
+    await geometry(page,width,height);
+    if(stage==='conversation')assert.ok(await page.getByRole('log').evaluate(el=>
+      el.lastElementChild.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1),
+      'Last reply hidden behind composer at '+width);
+    if(process.env.FLEET_MANAGER_CAPTURES)
+      await page.screenshot({path:path.join(process.env.FLEET_MANAGER_CAPTURES,stage+'-'+width+'.png'),animations:'disabled'});
+  }
+  await page.setViewportSize({width:390,height:844});
+}
+
 async function checkManager(page,server,errors,posts) {
-  await page.getByRole('link',{name:'Open voice manager'}).click();
-  await page.getByRole('radio',{name:/lead/}).check();
-  await page.getByRole('button',{name:'Save voice manager'}).click();
-  const input=page.locator('#turn');
+  for(let i=0;i<2;i++)await addPeer(new URL(page.url()).origin);
+  await page.getByRole('link',{name:'Open voice manager'}).tap();
+  const primary=page.getByRole('radio',{name:/lead/i});
+  const peers=page.getByRole('radio',{name:/atlas/i});
+  const button=name=>page.getByRole('button',{name,exact:true});
+  await primary.waitFor({state:'attached'});
+  assert.equal(await peers.count(),2);
+  for(const n of [1,2])assert.equal(await page.getByRole('radio',{name:new RegExp('atlas.*Session '+n,'i')}).count(),1);
+  assert.equal(await button('Save voice manager').isDisabled(),true);
+  await primary.locator('..').tap();
+  assert.ok(await primary.isChecked());
+  await page.getByRole('checkbox',{name:/atlas.*Session 2/i}).locator('..').tap();
+  await capture(page,'choose');
+  await button('Save voice manager').tap();
+  const input=page.getByRole('textbox',{name:/Message lead/i});
   await input.waitFor({state:'visible'});
-  for(const [index,answer] of ['The build passed.','I checked the local project.'].entries()){
+  const log=page.getByRole('log',{name:'Conversation'});
+  await input.fill('Fleet, '+ 'a'.repeat(490));
+  await geometry(page,320,350);
+  await input.press('Shift+Enter');
+  assert.match(await input.inputValue(),/\n$/);
+  assert.equal(posts.filter(path=>path==='/dev/manager/turn').length,0);
+  await input.fill('');
+  assert.ok(await button('Send').isDisabled());
+  await page.setViewportSize({width:390,height:844});
+  const turns=[
+    ['how did the login tests go','All 12 login tests passed. I also checked the reset link on a narrow screen.'],
+    ['what should we check next','Try signing in with an expired link. The app should offer to send a new one.'],
+  ];
+  for(const [index,[text,answer]] of turns.entries()){
     const listening=server.call('wait_for_phone',index?{continueListening:true}:{listenMinutes:1});
-    const text=index?'which project did you check':'how did the build go';
+    await input.tap();
     await input.fill('Fleet, '+text);
-    await page.getByRole('button',{name:'Send',exact:true}).click();
+    if(!index){
+      await geometry(page,320,350);
+      assert.ok(await input.evaluate(el=>el===document.activeElement));
+      await page.keyboard.press('Tab');
+      assert.ok(await button('Send').evaluate(el=>{
+        const style=getComputedStyle(el);
+        return el===document.activeElement && el.matches(':focus-visible') &&
+          (style.outlineStyle!=='none' && parseFloat(style.outlineWidth)>0 || style.boxShadow!=='none');
+      }));
+      await page.keyboard.press('Enter');
+      await page.setViewportSize({width:390,height:844});
+    }else await button('Send').tap();
     const {instruction,receipt}=await listening;
     assert.equal(instruction,text);
+    assert.ok(await button('Send').isDisabled());
+    assert.ok(await button('Manager settings').isDisabled());
+    assert.equal(await input.isEditable(),false);
     await server.call('reply_to_phone',{receipt,answer});
-    await page.getByText('Manager lead: '+answer,{exact:true}).waitFor({state:'visible'});
-    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    if(!index&&process.env.FLEET_MANAGER_SCREENSHOT)
-      await page.screenshot({path:process.env.FLEET_MANAGER_SCREENSHOT,fullPage:true});
-    await page.setViewportSize({width:1200,height:850});
+    await log.getByText(answer,{exact:true}).waitFor({state:'visible'});
+    assert.equal(await input.inputValue(),'');
   }
   await server.call('wait_for_phone',{stop:true});
+  await capture(page,'conversation');
+  if(process.env.FLEET_MANAGER_SCREENSHOT)await page.screenshot({path:process.env.FLEET_MANAGER_SCREENSHOT});
+  await input.fill('Fleet, review my last change');
+  await button('Manager settings').tap();
+  assert.ok(await primary.isChecked());
+  assert.ok(await page.getByRole('checkbox',{name:/atlas.*Session 2/i}).isChecked());
+  assert.equal(await page.getByRole('checkbox',{name:/atlas.*Session 1/i}).isChecked(),false);
+  await button('Back to chat').tap();
+  assert.equal(await input.inputValue(),'Fleet, review my last change');
+  for(const [,answer] of turns)await log.getByText(answer,{exact:true}).waitFor();
+  await button('Manager settings').tap();
+  await button('Disable manager').tap();
+  await primary.waitFor({state:'attached'});
+  await page.waitForFunction(()=>document.querySelector('input[type="radio"]')&&!document.querySelector('input[type="radio"]:checked'));
+  assert.equal(await input.count(),0);
   assert.equal(posts.filter(path=>path==='/dev/manager/turn').length,2);
   assert.deepEqual(errors,[]);
 }
