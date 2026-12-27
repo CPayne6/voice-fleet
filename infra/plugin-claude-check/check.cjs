@@ -38,6 +38,15 @@ try {
   assert(plugin && plugin.enabled, 'Fleet plugin missing or disabled');
   assert.equal(plugin.mcpServers['fleet-connect'].args[1], 'claude');
   assert(path.resolve(plugin.installPath).startsWith(path.resolve(home) + path.sep), 'Install escaped disposable home');
+  for (const skill of ['fleet-manager','fleet-connect']) {
+    const relative = path.join('skills',skill,'SKILL.md');
+    assert.deepEqual(fs.readFileSync(path.join(plugin.installPath, relative)),
+      fs.readFileSync(path.join(repo,'packages/fleet-connect',relative)));
+  }
+  console.log('PASS: Claude installed both the manager and individual chat skills.');
+  if (process.argv.includes('--profile')) {
+    cp.execFileSync(process.execPath, [path.join(__dirname, 'manager.cjs')], { cwd:repo, env, stdio:'inherit', timeout:70000 });
+  }
   const mcp = run(['mcp','list']);
   assert.match(mcp, /plugin:fleet-connect:fleet-connect:/);
   assert.match(mcp, /Connected/);

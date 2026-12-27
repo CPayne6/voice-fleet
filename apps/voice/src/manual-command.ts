@@ -29,7 +29,7 @@ export class ManualCommand {
   this.noMatches++;
   return {reply:this.noMatches===1?"I didn't catch that. Please repeat.":'Try saying check status or what finished.'};
  }
- resolve(transcript:string,gate:WakeGate,wake:string):{command:string}|{reply:string}{
+ resolve(transcript:string,gate:WakeGate,wake:string,allowManager=false):{command:string;manager?:boolean}|{reply:string}{
   const input=transcript.trim();
   if(!input||/^\[(?:blank_audio|silence|no_speech)\]$/i.test(input)){gate.reset();return this.noInput();}
   if(input.length>2200){gate.reset();return this.unclear();}
@@ -51,8 +51,18 @@ export class ManualCommand {
   const candidate=alias(command),parsed=parseCommand(candidate);
   if(parsed.kind==='unknown'){
    if(/\b(?:approv(?:e|al)|authori[sz]e)\b/i.test(candidate))return this.denied();
+   // Only an explicit wake (including the wake-only listening window) reaches this branch.
+   // A malformed Fleet control must never be reinterpreted as a free-form instruction.
+   if(allowManager && managerRequest(candidate)){this.reset();return {command:candidate,manager:true};}
    return this.unclear(/\b(?:task|session|project)\b.*\b(?:and|or)\b/i.test(candidate));
   }
   this.reset();return {command:candidate};
  }
+}
+
+export function managerRequest(text:string):boolean {
+  if(text.length>2000 || !/[a-z]/i.test(text) || /[\x00-\x1f\x7f]/.test(text)) return false;
+  const input=text.trim().replace(/^(?:(?:please|could you|can you|would you)[,\s]+)+/i,'');
+  return !/^(?:confirm|prepare|queue|cue|q|snooze|stop|digest|status|cancel|revoke|unpair|list (?:sessions?|projects?|environments?|plugins?)|(?:start|create|check|tell|ask|describe|switch to) (?:the )?(?:session|environment|agent|task|plugin|project|copilot|status)|(?:live|batch) mode)\b/i.test(input)
+    && !/\b(?:approv\w*|authori[sz]\w*|force[\s-]*push|(?:tell|check) session|on paired)\b/i.test(input);
 }

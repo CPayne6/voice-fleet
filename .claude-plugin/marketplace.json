@@ -7,7 +7,7 @@
     {
       "name": "fleet-connect",
       "source": "./packages/fleet-connect",
-      "description": "Connect a new Fleet-managed agent session"
+      "description": "Link this chat to Fleet or choose Fleet Manager to coordinate approved agents"
     }
   ]
 }

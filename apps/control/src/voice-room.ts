@@ -9,6 +9,7 @@ import { Announcements, normalizeSessionName, taskStatus, type SessionSelector }
 import { SessionConnectorError, type ExternalSession, type ExternalSessionState, type SessionConnector } from '@fleet/core/dist/session-connector';
 import type { ControlTransport } from '@fleet/voice/dist/commands';
 import type { LinkedPlugins } from './plugins';
+import type { managerVoice } from './manager-voice';
 
 type Room = Awaited<ReturnType<typeof import('@fleet/voice').joinVoice>>;
 type ConnectorVoiceControls = Pick<ControlTransport, 'listConnectorSessions' | 'connectorSessionStatus' | 'steerConnectorSession'
@@ -102,6 +103,7 @@ export class VoiceRoom {
   private readonly updates = new Announcements();
   private readonly roomName = 'fleet-' + randomUUID();
   private readonly sessions = new Map<string,number>();
+  private readonly managerVersions = new Map<string,string>();
   private readonly readyPhones = new Set<string>();
   private readonly starts = new Map<string, PendingStart>();
   private readonly preparing = new Map<string, symbol>();
@@ -113,6 +115,7 @@ export class VoiceRoom {
   private authorized(identity:string) {
     if ((this.sessions.get(identity) ?? 0) > Date.now()) return true;
     this.sessions.delete(identity);
+    this.managerVersions.delete(identity);
     return false;
   }
 
@@ -121,7 +124,28 @@ export class VoiceRoom {
     private readonly connectors: ReadonlyMap<string, SessionConnector> = new Map(),
     private readonly plugins?: LinkedPlugins,
     private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>, private readonly pairedEvents?: Pick<PairedEvents,'pending'|'markDelivered'|'release'> & {valid?:(event:PairedEvent,token:string)=>Promise<boolean>;claim?:(event:PairedEvent)=>Promise<string|null>;confirm?:(event:PairedEvent,token:string)=>Promise<boolean>;unclaim?:(event:PairedEvent,token:string)=>Promise<void>}, private readonly hostedOnly = false, private readonly copilotControls?: {prepare:(identity:string,repo:string,branch:string,goal:string)=>Promise<string>;confirm:(identity:string,authorized:()=>boolean)=>Promise<string>},
-    private readonly ownerEnvironments?: () => Promise<ReadonlyMap<string, SessionConnector>>) {}
+    private readonly ownerEnvironments?: () => Promise<ReadonlyMap<string, SessionConnector>>,
+    private readonly manager?: ReturnType<typeof managerVoice>) {}
+
+  private managerControls(): Pick<ControlTransport,'managerInstruction'> {
+    const manager=this.manager;
+    if(!this.hostedOnly || !manager) return {};
+    return { managerInstruction: async (identity,message) => {
+      const version=this.managerVersions.get(identity);
+      const active=()=>this.authorized(identity) && this.readyPhones.has(identity) && this.managerVersions.get(identity)===version;
+      if(!version || !active()) return 'No voice manager is active for this call. Use a Fleet command.';
+      const connection=this.connection;
+      const participant=(await connection)?.remoteParticipants.get(identity);
+      return manager.send(version,message,active,async (text,valid)=>{
+        const room=await connection;
+        if(!room?.localParticipant || !participant || !await valid() || !active() ||
+           this.connection!==connection || room.remoteParticipants.get(identity)!==participant)
+          throw Error('Voice reply unavailable');
+        await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text})),
+          {reliable:true,destination_identities:[identity]});
+      });
+    }};
+  }
 
   private async approvalPrompt(job: Job, pending?: ReturnType<ApprovalStore['pending']>) {
     const approval = (await (pending ?? this.approvals?.pending()))?.find(item => item.jobId === job.id);
@@ -444,6 +468,7 @@ export class VoiceRoom {
         ...(this.hostedOnly ? {prepareDigest:()=>this.prepareHostedDigest()} : {}),
         ...this.sessionVoiceControls(),
         ...this.connectorVoiceControls(),
+        ...this.managerControls(),
         prepareCopilotTask: (identity,repo,branch,goal) => this.authorized(identity)&&this.copilotControls ? this.copilotControls.prepare(identity,repo,branch,goal) : Promise.resolve('Copilot task preparation is unavailable.'),
         confirmCopilotTask: identity => this.authorized(identity)&&this.copilotControls ? this.copilotControls.confirm(identity,()=>this.authorized(identity)) : Promise.resolve('Copilot task confirmation is unavailable.'),
         ...this.pluginVoiceControls(),
@@ -489,7 +514,9 @@ export class VoiceRoom {
     for (const id of this.sessions.keys()) this.authorized(id);
     const identity = 'phone-tap-'+randomUUID();
     const jwt = await token(identity,false);
+    const version = await this.manager?.version();
     if (!Number.isSafeInteger(expiresAt) || expiresAt<=Date.now()) throw new ServiceUnavailableException('Voice session expired');
+    if(version) this.managerVersions.set(identity,version);
     this.sessions.set(identity,expiresAt);
     return {url,readyProbe:true,expiresAt,token:jwt};
   }
@@ -610,6 +637,7 @@ export class VoiceRoom {
 
   async close() {
     this.sessions.clear();
+    this.managerVersions.clear();
     this.preparing.clear();
     for (const identity of this.starts.keys()) this.clearStart(identity);
     if (this.timer) clearInterval(this.timer);

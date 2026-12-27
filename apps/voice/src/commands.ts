@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { parseCommand, taskStatus, type SessionSelector } from '@fleet/core';
+import { managerRequest } from './manual-command';
 
 export interface ControlTransport {
+  managerInstruction?(identity:string, message:string):Promise<string>;
   ambiguousProject?(): string;
   prepareCopilotTask?(identity:string,repo:string,branch:string,goal:string):Promise<string>;
   confirmCopilotTask?(identity:string):Promise<string>;
@@ -30,7 +32,7 @@ export interface ControlTransport {
 const connectorUnavailable = 'Connector sessions are unavailable here.';
 const pluginsUnavailable = 'Plugins are unavailable here.';
 
-export async function handleTranscript(payload: Uint8Array, control: ControlTransport, interrupt?: () => Promise<void>, identity?:string): Promise<string | null> {
+export async function handleTranscript(payload: Uint8Array, control: ControlTransport, interrupt?: () => Promise<void>, identity?:string, managerWake=false): Promise<string | null> {
   if (payload.length > 8192) return null;
   let input: unknown;
   try { input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload)); } catch { return null; }
@@ -39,6 +41,8 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
   if (data.type !== 'transcript' || typeof data.text !== 'string' || data.text.length > 2200) return null;
   const command = parseCommand(data.text);
   try {
+    if (managerWake && identity && control.managerInstruction && command.kind==='unknown' && managerRequest(data.text))
+      return await control.managerInstruction(identity,data.text);
     if (command.kind === 'environment-list') return control.listEnvironments ? await control.listEnvironments() : connectorUnavailable;
     if (command.kind === 'environment-describe') return control.describeEnvironment ? await control.describeEnvironment(command.connector) : connectorUnavailable;
     if (command.kind === 'environment-prepare') {

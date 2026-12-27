@@ -9,6 +9,7 @@ import { HostedVoices } from './hosted-voice';
 import {CopilotService} from './copilot-service';
 import {createHostedCopilotRouter} from './copilot-router';
 import {HostedInstructions} from './hosted-instructions';
+import {mountDelegation} from './hosted-delegation';
 import {createSpeechService,sendSpeech,type SpeechService} from './speech';
 type Verify=(token:string)=>Promise<HostedOwner>;
 function route(action:(req:Request,res:Response)=>Promise<void>) {
@@ -58,6 +59,14 @@ export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:s
   owner.post('/api/devices/:id/revoke',route(async(req,res)=>{await store.revokeDevice(res.locals.owner,String(req.params.id));notify?.(res.locals.owner);res.sendStatus(204);}));
   owner.post('/api/devices/:id/bindings/:binding/revoke',route(async(req,res)=>{await store.revoke(res.locals.owner,String(req.params.id),String(req.params.binding));notify?.(res.locals.owner);res.sendStatus(204);}));
   if(brokers) {
+    mountDelegation(device,store,brokers);
+    owner.get('/api/manager',route(async(_req,res)=>{res.json(await store.managerSettings(res.locals.owner));}));
+    owner.post('/api/manager',route(async(req,res)=>{
+      if(!exact(req.body,['version','bindings'])) {res.sendStatus(400);return;}
+      await store.setManager(res.locals.owner,req.body.version,req.body.bindings);
+      notify?.(res.locals.owner);
+      res.sendStatus(204);
+    }));
     const instructions=new HostedInstructions(store,brokers);
     owner.get('/api/devices/:id/bindings/:binding/status',route(async(req,res)=>{
       if(!exact(req.query,['sessionId','generation'])) {res.sendStatus(400);return;}

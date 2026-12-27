@@ -252,6 +252,10 @@ function createRuntime(options = {}) {
     linkExisting,
     waitExisting,
     replyExisting,
+    async managerCall(input) {
+      if(!existing) throw Error('Session unavailable');
+      return existing.managerCall(input);
+    },
     status,
     disconnect,
     close,

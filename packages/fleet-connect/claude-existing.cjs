@@ -7,7 +7,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { store, load } = require('./state.cjs');
 
-const names = new Set(['link_this_chat','wait_for_phone','reply_to_phone','disconnect']);
+const names = new Set(['link_this_chat','wait_for_phone','reply_to_phone','list_delegates','delegate_to_agent','check_delegation','disconnect']);
 const ttl = 30000;
 function canonical(value) {
   if (value === null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number') return JSON.stringify(value);
@@ -24,7 +24,7 @@ function argsDigest(args) {
 function directory(home = os.homedir()) { return path.join(home, '.fleet-connect', 'native-hooks'); }
 function tool(value) {
   if (typeof value !== 'string') return null;
-  const match = /^mcp__plugin_fleet-connect_fleet-connect__(link_this_chat|wait_for_phone|reply_to_phone|disconnect)$/.exec(value);
+  const match = /^mcp__plugin_fleet-connect_fleet-connect__(link_this_chat|wait_for_phone|reply_to_phone|list_delegates|delegate_to_agent|check_delegation|disconnect)$/.exec(value);
   return match?.[1] ?? null;
 }
 function issue(input, { home = os.homedir(), now = Date.now } = {}) {

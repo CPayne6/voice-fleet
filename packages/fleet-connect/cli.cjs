@@ -10,7 +10,7 @@ const {store,load,mutate,acquire,defaultPath}=require('./state.cjs');
 const {execute}=require('./session.cjs');
 function browser(url){const cmd=process.platform==='win32'?['rundll32.exe',['url.dll,FileProtocolHandler',url]]:process.platform==='darwin'?['open',[url]]:['xdg-open',[url]];const child=spawn(cmd[0],cmd[1],{stdio:'ignore',detached:true,windowsHide:true});child.on('error',()=>{});child.unref();}
 async function post(base,route,body,proof,fetcher=fetch){
- if(!/^\/api\/devices\/[a-f0-9-]{36}\/bindings\/[a-f0-9-]{36}\/(?:poll-operations|result|events|delayed-events|authorize)$/i.test(route))throw Error('Invalid route');
+ if(!/^\/api\/devices\/[a-f0-9-]{36}\/bindings\/[a-f0-9-]{36}\/(?:poll-operations|result|events|delayed-events|authorize|delegates|delegate|check-delegation|finish-delegation)$/i.test(route))throw Error('Invalid route');
  const r=await fetcher(new URL(route,origin(base)),{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+proof},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(12000)});
  if(!r.ok){const error=Error(r.status===401||r.status===403?'Device authorization denied':'Device service unavailable');error.status=r.status;throw error;}
  const text=await r.text();if(Buffer.byteLength(text)>16384)throw Error('Invalid response');return JSON.parse(text);
@@ -49,7 +49,7 @@ async function runOnce(file,memberId,send=post,executeFn=execute,externalGuard=(
  if(typeof item.id!=='string'||item.id.length>64||item.sessionId!==active.sessionId||item.generation!==active.generation)throw Error('Stale binding');
  if(active.interrupted&&item.op!=='progress')return;
  const check=latest=>{if(latest.revoked||latest.id!==current.id||latest.origin!==current.origin||latest.proof!==current.proof)throw Error('Stale binding');const binding=latest.bindings.find(x=>x.id===active.id);if(!binding||['sessionId','generation','provider','workspace','grant','shareAnswers','allowEdits'].some(key=>binding[key]!==active[key]))throw Error('Stale binding');return binding;};
- const persist=updated=>mutate(file,latest=>{externalGuard();const binding=check(latest);const i=latest.bindings.indexOf(binding);latest.bindings[i]={...binding,requests:updated.requests,providerId:updated.providerId,outbox:updated.outbox,lastAnswer:updated.lastAnswer,lastEditStatus:updated.lastEditStatus,turnState:updated.turnState,interrupted:updated.interrupted};});
+ const persist=updated=>mutate(file,latest=>{externalGuard();const binding=check(latest);const i=latest.bindings.indexOf(binding);latest.bindings[i]={...binding,lastWorkKey:updated.lastWorkKey,requests:updated.requests,providerId:updated.providerId,outbox:updated.outbox,lastAnswer:updated.lastAnswer,lastEditStatus:updated.lastEditStatus,turnState:updated.turnState,interrupted:updated.interrupted};});
  const guard=()=>{externalGuard();check(load(file));};
  const sameMap=(a,b)=>JSON.stringify(Object.entries(a||{}).sort())===JSON.stringify(Object.entries(b||{}).sort());
  let editCapability;
@@ -61,7 +61,18 @@ async function runOnce(file,memberId,send=post,executeFn=execute,externalGuard=(
   const saveOwnership=async({connectionId,workspace,files,expected,rollback})=>{if(connectionId!==active.id||workspace!==active.workspace)throw Error('Stale workspace');mutate(file,latest=>{const binding=rollback?immutable(latest):check(latest);if(!sameMap(binding.workspaceOwnership,expected))throw Error('Ownership changed');binding.workspaceOwnership=files;});return true;};
   editCapability=createEditCapability({workspace:active.workspace,connectionId:active.id,allowEdits:true,grant:active.grant,authorize,loadOwnership,saveOwnership});
  }
+ if(item.op==='followup')active.lastWorkKey=item.idempotencyKey;
  const result=active.interrupted?{sessionId:active.sessionId,generation:active.generation,state:'waiting',canFollowUp:false,summary:'Local session outcome is unknown. Revoke and reconnect before sending another task.'}:await executeFn(active,item,persist,undefined,guard,undefined,editCapability);
+ if(item.op==='progress' && typeof item.delegationKey==='string' && /^delegate-[a-f0-9]{64}$/.test(item.delegationKey)){
+  const current=check(load(file)), key=item.delegationKey;
+  const record=current.requests?.[key]??current.existingRequests?.[key];
+  if(record && ['completed','failed','running','unknown'].includes(record.status)){
+   result.delegationKey=key;
+   result.delegationState=current.existingBusy&&current.lastWorkKey===key?'running':record.status;
+   if(current.shareAnswers && current.lastWorkKey===key && record.status==='completed' && current.lastAnswer)
+    result.delegationReply=current.lastAnswer;
+  }
+ }
  guard();try{await send(current.origin,base+'/result',{sessionId:active.sessionId,generation:active.generation,requestId:item.id,result},current.proof);}catch(error){if([400,401,403,404,409,410,422].includes(error.status))return;throw error;}
 }
 async function main(args){

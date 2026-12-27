@@ -136,10 +136,12 @@ function createExisting({ file, hostHash, guard, send = post }) {
         if (m.existingRequests[item.idempotencyKey] || Object.keys(m.existingRequests).length >= 1000)
           throw Error('Request unavailable');
         m.existingRequests[item.idempotencyKey] = { receipt, status: 'unknown' };
+        m.lastWorkKey = item.idempotencyKey;
         m.existingBusy = true;
         delete m.lastAnswer;
       });
-      delivery = { receipt, instruction: item.message, key: item.idempotencyKey, waiter: targetWaiter };
+      delivery = { receipt, instruction: item.message, key: item.idempotencyKey, waiter: targetWaiter,
+        managerVoice:item.managerVoice===true };
       return {
         sessionId: binding.sessionId,
         generation: binding.generation,
@@ -148,6 +150,48 @@ function createExisting({ file, hostHash, guard, send = post }) {
       };
     };
     return runOnce(file, member.id, wrapped, execute, guard);
+  }
+  async function managerCall({ localIdentity, operation, args, signal }) {
+    checked(localIdentity);
+    const turn = active;
+    const path = { list_delegates: 'delegates', delegate_to_agent: 'delegate', check_delegation: 'check-delegation' }[operation];
+    if (!turn || turn.receipt !== args.receipt || !path || signal?.aborted) throw Error('Manager unavailable');
+    const { root, member, base } = await authorize();
+    const requireActive = () => {
+      checked(localIdentity);
+      if (signal?.aborted || active !== turn) throw Error('Manager unavailable');
+    };
+    requireActive();
+    const discovery = operation === 'list_delegates';
+    if (!discovery && (args.version !== turn.version || !turn.targets?.some(target =>
+      target.targetBindingId === args.targetBindingId && target.expectedSessionId === args.expectedSessionId &&
+      target.expectedGeneration === args.expectedGeneration))) throw Error('Target unavailable');
+    if (operation === 'delegate_to_agent' && forbidden.test(args.instruction)) throw Error('Instruction unavailable');
+    const result = await send(root.origin, base + '/' + path, {
+      ...args, sessionId:member.sessionId, generation:member.generation,
+    }, root.proof);
+    requireActive();
+    const field = value => typeof value === 'string' && value.length <= 200 && value.trim() && !/[\x00-\x1f\x7f]/.test(value);
+    turn.manager = true;
+    if (discovery) {
+      if (!field(result?.version) || (turn.version && turn.version!==result.version) ||
+          !Array.isArray(result.agents) || result.agents.length>20) throw Error('Grant unavailable');
+      const agents=result.agents.map(({targetBindingId,expectedSessionId,expectedGeneration,displayName,provider})=>{
+        if (![targetBindingId,expectedSessionId,expectedGeneration,displayName,provider].every(field) ||
+            targetBindingId===member.id || expectedSessionId===member.sessionId) throw Error('Invalid target');
+        return {targetBindingId,expectedSessionId,expectedGeneration,displayName,provider};
+      });
+      turn.version=result.version;
+      turn.targets=agents;
+      return {version:turn.version,agents};
+    }
+    const { targetBindingId, sessionId, generation, requestId, status, reply }=result;
+    if (targetBindingId!==args.targetBindingId || sessionId!==args.expectedSessionId ||
+        generation!==args.expectedGeneration || requestId!==args.requestId ||
+        !(operation==='delegate_to_agent'?status==='accepted':['running','completed','failed','unknown'].includes(status)))
+      throw Error('Invalid work receipt');
+    return {targetBindingId,sessionId,generation,requestId,status,
+      ...(['accepted','completed'].includes(status) && safeSummary(reply) ? {reply:safeSummary(reply)} : {})};
   }
   async function replyExisting({ localIdentity, receipt, answer } = {}) {
     checked(localIdentity);
@@ -161,7 +205,10 @@ function createExisting({ file, hostHash, guard, send = post }) {
       throw Error('Receipt unavailable');
     const entry = active;
     active = undefined;
-    await authorize();
+    const { root, member, base } = await authorize();
+    if (entry.manager && !entry.managerVoice) {
+      await send(root.origin,base+'/finish-delegation',{sessionId:member.sessionId,generation:member.generation,receipt},root.proof);
+    }
     checked(localIdentity);
     mutate(file, (root) => {
       guard();
@@ -177,11 +224,19 @@ function createExisting({ file, hostHash, guard, send = post }) {
         throw Error('Receipt unavailable');
       record.status = 'completed';
       m.existingBusy = false;
-      m.lastAnswer = m.shareAnswers ? safeSummary(answer) : undefined;
+      // A private voice turn must never reappear in a different phone's status or digest.
+      m.lastAnswer = !entry.managerVoice && m.shareAnswers ? safeSummary(answer) : undefined;
       m.turnState = 'completed';
+      if (entry.managerVoice) return;
       m.outbox ??= [];
       m.outbox.push({ id: randomUUID(), kind: 'completed', occurredAt: new Date().toISOString() });
     });
+    if (entry.managerVoice) {
+      checked(localIdentity);
+      const shared = member.shareAnswers && locate().member.shareAnswers && safeSummary(answer);
+      await send(root.origin,base+'/finish-delegation',{sessionId:member.sessionId,generation:member.generation,receipt,
+        ...(shared ? {answer:shared} : {})},root.proof);
+    }
     return { state: 'completed' };
   }
   function stop() {
@@ -196,6 +251,6 @@ function createExisting({ file, hostHash, guard, send = post }) {
       return false;
     }
   }
-  return { cycle, waitExisting, replyExisting, interrupted, stop };
+  return { cycle, waitExisting, replyExisting, managerCall, interrupted, stop };
 }
 module.exports = { createExisting, identity };
