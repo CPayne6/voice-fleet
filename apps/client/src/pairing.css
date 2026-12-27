@@ -1,4 +1,4 @@
-﻿.pairing { margin-top: 18px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel) }
+.pairing { margin-top: 18px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel) }
 .pairing-kicker { font: var(--mono); color: var(--accent); letter-spacing: .08em; margin-bottom: 4px }
 .pairing-copy { color: var(--soft); font-size: 13px; margin-top: 8px; line-height: 1.55 }
 .pairing-form { margin-top: 18px }.pairing-form label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 7px }
@@ -26,3 +26,9 @@
 .manager fieldset input { flex-shrink: 0 }
 .manager .pairing-form input, .manager .pairing-form select { font-size: 16px }
 .manager .pairing-form select { text-overflow: ellipsis }
+.manager fieldset label, .manager summary { min-height: var(--touch); align-content: center }
+.manager summary { cursor: pointer; color: var(--accent) }
+.manager details code { font: var(--mono); color: var(--soft) }
+.manager label small { font-size: 13px; margin-left: 4px }
+.manager input[type=radio], .manager input[type=checkbox] { width: 18px; height: 18px; margin: 0 6px 0 0 }
+.manager .pairing-actions button { min-height: var(--touch) }

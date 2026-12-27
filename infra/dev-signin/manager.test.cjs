@@ -76,7 +76,11 @@ test('loopback manager requires approval and returns private, correlated turns',
   await call(owner,turn,{},401);
   await call(owner,'/dev/approve',{id,code,grant:'followup'},204);
   assert.match(await call(owner,page),/manager.js/);
-  assert.match(await call(owner,page+'.js'),/Send to/);
+  const script=await call(owner,page+'.js');
+  assert.match(script,/Choose a manager/);
+  assert.match(script,/Manager settings/);
+  assert.match(script,/Conversation/);
+  assert.match(script,/\/dev\/manager\/turn/);
   assert.match(await call(owner,page+'.css'),/pairing-form/);
   const devicePath='/api/devices/'+id;
   const {bindings:[binding]}=await call(device,devicePath+'/claim',{});

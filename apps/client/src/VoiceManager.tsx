@@ -1,15 +1,27 @@
 import {useEffect, useState} from 'react'
 
 type Snapshot = {id:string; deviceId:string; sessionId:string; generation:string}
-type Device = Snapshot & {provider:string; displayName:string; status:string; grant:string; automatic?:boolean}
+export type Device = Snapshot & {provider:string; displayName:string; status:string; grant:string; automatic?:boolean}
 type Launcher = {project:string;provider:string;revision:string;version:string|null;active:boolean;shareAnswers:boolean}
 type Grant = {version:string|null; bindings:Snapshot[];launchers?:Launcher[]}
 const same = (a:Snapshot,b:Snapshot) => a.id===b.id && a.deviceId===b.deviceId &&
   a.sessionId===b.sessionId && a.generation===b.generation
 const snapshot = ({id,deviceId,sessionId,generation}:Device):Snapshot => ({id,deviceId,sessionId,generation})
 
-export function VoiceManager({devices,request,refresh,local=false}:{
+export function providerName(provider:string) {
+  return provider==='codex'?'Codex':provider==='claude'?'Claude Code':provider
+}
+
+export function managerName(device:Device,devices:Device[]) {
+  // The API lists newest first. Number older sessions first so a newly linked namesake
+  // does not relabel an existing chat. Grant checks still use the exact snapshot.
+  const siblings=devices.filter(d=>d.displayName===device.displayName&&d.provider===device.provider).reverse()
+  return device.displayName+(siblings.length>1?' · Session '+(siblings.indexOf(device)+1):'')
+}
+
+export function VoiceManager({devices,request,refresh,local=false,onSaved}:{
   local?:boolean
+  onSaved?:()=>void
   devices:Device[]
   request:<T>(path:string,body?:object)=>Promise<T>
   refresh:()=>Promise<unknown>
@@ -31,11 +43,13 @@ export function VoiceManager({devices,request,refresh,local=false}:{
     save={async bindings=>{
       setSaving(true)
       setNotice('')
+      let saved=false
       try {
         await request('/api/manager',{version:grant.version,bindings})
-        setNotice(bindings.length?local?'Saved. Send a message below.':'Saved. Reconnect your headset call to use the manager.':'Voice manager disabled.')
+        saved=!!bindings.length
+        setNotice(saved?(local?'':'Saved. Reconnect your headset call to use the manager.'):'Voice manager disabled.')
       } catch { setNotice('Could not save. Review the current settings and try again.') }
-      finally { await refresh();setSaving(false) }
+      finally { await refresh();setSaving(false);if(saved)onSaved?.() }
     }} />
     {!!grant.launchers?.length && grant.bindings.length>0 && <section className="pairing-review manager" aria-labelledby="launcher-title">
       <h3 id="launcher-title">Future agents</h3>
@@ -81,16 +95,22 @@ function Options({grant,eligible,saving,save,notice,local}:{
   saving:boolean;save:(bindings:Snapshot[])=>void;notice:string
 }) {
   const [draft,setDraft]=useState<Snapshot[]|null>(null)
-  const label=(device:Device)=>local
-    ? <span>{device.displayName} · {device.provider} · {device.deviceId.slice(0,8)} / {device.id.slice(0,8)}</span>
-    : <span>{device.displayName} · {device.provider} · {device.sessionId} · {device.generation} · device {device.deviceId.slice(0,8)}</span>
+  const label=(device:Device)=><span>{managerName(device,eligible)} <small>{providerName(device.provider)}</small></span>
   const selection=draft??grant.bindings
   const primary=selection[0]
   const saved=eligible.find(device=>grant.bindings[0] && same(device,grant.bindings[0]))
   const valid=selection.every(item=>eligible.some(device=>same(device,item)))
-  return <section className="pairing-review manager" aria-labelledby="voice-manager-title">
-    <h3 id="voice-manager-title">Voice manager · {saved?.displayName??'Off'}</h3>
-    <p className="pairing-copy">After your wake phrase, this agent receives requests outside Fleet’s built-in commands. Choose which other sessions it can instruct.</p>
+  const details=local?eligible.filter(d=>managerName(d,eligible)!==d.displayName):eligible
+  return <section className="pairing-review manager" aria-labelledby={local?'settings-title':'voice-manager-title'}>
+    {local?<p className="pairing-copy">Choose who receives your messages. Agents can take real actions with their existing permissions.</p>:<>
+      <h3 id="voice-manager-title">Voice manager · {saved?managerName(saved,eligible):'Off'}</h3>
+      <p className="pairing-copy">After your wake phrase, this agent receives requests outside Fleet’s built-in commands. Choose which other sessions it can instruct.</p>
+    </>}
+    {!!details.length&&<details><summary>Session details</summary>
+      <p>Check these references before choosing between chats with the same name.</p>
+      {details.map(d=><p key={d.id}>{managerName(d,eligible)} · {providerName(d.provider)}<br/>
+        <code>Session {d.sessionId}<br/>Generation {d.generation}<br/>Device {d.deviceId}</code></p>)}
+    </details>}
     <fieldset disabled={saving}>
       <legend>Primary agent</legend>
       {eligible.map(device=><label key={device.id}>
@@ -101,6 +121,7 @@ function Options({grant,eligible,saving,save,notice,local}:{
     </fieldset>
     {primary && eligible.some(device=>device.sessionId!==primary.sessionId) && <fieldset disabled={saving}>
       <legend>Allow delegation to</legend>
+      {local&&<p className="pairing-copy">Only checked chats can receive instructions from your manager.</p>}
       {eligible.filter(device=>device.sessionId!==primary.sessionId).map(device=><label key={device.id}>
         <input type="checkbox" checked={selection.some(item=>same(device,item))}
           onChange={event=>setDraft(event.target.checked?[...selection,snapshot(device)]:selection.filter(item=>!same(item,device)))} />

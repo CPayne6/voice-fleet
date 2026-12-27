@@ -16,7 +16,7 @@ async function mount(app,brokers,authenticated,req) {
   const css=output.find(asset=>asset.fileName.endsWith('.css'))?.source;
   if(!code||!css) throw Error('Missing manager assets');
   app.get('/dev/manager',(_q,r)=>r.type('html').send(
-    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fleet · Local manager</title><link rel="stylesheet" href="/dev/manager.css"><div id="root"></div><script type="module" src="/dev/manager.js"></script></html>'));
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><title>Fleet · Local manager</title><link rel="stylesheet" href="/dev/manager.css"><div id="root"></div><script type="module" src="/dev/manager.js"></script></html>'));
   app.get('/dev/manager.js',(_q,r)=>r.type('js').send(code));
   app.get('/dev/manager.css',(_q,r)=>r.type('css').send(css));
 

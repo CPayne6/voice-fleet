@@ -8,6 +8,8 @@
   --text: #f4f5fb;
   --soft: #aeb6c8;
   --accent: #c1b4ff;
+  --touch: 48px;
+  --accent-panel: #363055;
   --mono: 12px/1.55 ui-monospace, Consolas, monospace;
 }
 body { margin: 0; background: var(--background); color: var(--text); font: 14px/1.5 Inter, "Segoe UI", system-ui, sans-serif }
@@ -45,3 +47,5 @@ h3 { font-size: 13px; font-weight: 650 }
 @media (max-width: 340px) {
   .header-inner { width: calc(100% - 24px); gap: 7px }
 }
+.touch-icon { display: inline-grid; place-items: center; width: var(--touch); height: var(--touch); flex: none; padding: 0; border-radius: 50% }
+.touch-icon svg { display: block }
