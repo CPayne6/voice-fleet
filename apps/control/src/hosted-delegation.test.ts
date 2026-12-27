@@ -95,6 +95,9 @@ test('manager MCP delegates only during its phone turn to an approved exact chat
   await devices.setManager(owner,version,[lead.snapshot,child.snapshot]);
   await assert.rejects(call('list_delegates',{receipt}));
   await assert.rejects(call('check_delegation',target));
-  await lead.relay.replyExisting({localIdentity:lead.localIdentity,receipt,answer:'Done.'});
+  // A replacement grant invalidates the original turn even if it selects the same sessions.
+  const finish=()=>lead.relay.replyExisting({localIdentity:lead.localIdentity,receipt,answer:'Done.'});
+  await assert.rejects(finish(),{status:403});
+  await assert.rejects(finish(),/Receipt unavailable/);
   await assert.rejects(call('list_delegates',{receipt}));
 });
