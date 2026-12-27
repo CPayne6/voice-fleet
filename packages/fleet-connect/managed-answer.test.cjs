@@ -52,9 +52,14 @@ test('checked edits require current work identity and answer sharing before a ma
  const key='delegate-'+'a'.repeat(64),prior='delegate-'+'b'.repeat(64);
  const file=path.join(root,'state');
  const lastEditStatus='Workspace edit checked: 1 file(s). Git diff check passed. JavaScript syntax checked: 1 file(s).';
- for(const [shareAnswers,delegationKey,expected] of [[true,key,lastEditStatus],[true,prior,undefined],[false,key,undefined]]){
+ for(const [shareAnswers,delegationKey,expected,summary=lastEditStatus] of [
+   [true,key,'Updated one file. Git diff check passed. JavaScript syntax checked for one file.'],
+   [true,key,'Updated 2 files. Git diff check passed.','Workspace edit checked: 2 file(s). Git diff check passed. JavaScript syntax checked: 0 file(s).'],
+   [true,key,undefined,'Unsupported local status'],
+   [true,prior,undefined],[false,key,undefined]
+ ]){
   const member={id:'binding',sessionId:'session',generation:'g',grant:'followup',allowEdits:true,shareAnswers,
-   lastEditStatus,lastWorkKey:key,requests:{[key]:{status:'completed'},[prior]:{status:'completed'}}};
+   lastEditStatus:summary,lastWorkKey:key,requests:{[key]:{status:'completed'},[prior]:{status:'completed'}}};
   store(file,{origin:'https://device.invalid',proof:'fixture',id:'device',bindings:[member]},{create:!fs.existsSync(file)});
   let result;
   await runOnce(file,member.id,async(_origin,path,body)=>{

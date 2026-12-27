@@ -22,6 +22,10 @@ const {stream,launchFor}=require('../check-connect-session/edits.cjs');
 const {execute}=require('../../packages/fleet-connect/session.cjs');
 const {runOnce,post,markInterrupted}=require('../../packages/fleet-connect/cli.cjs');
 const {load,store}=require('../../packages/fleet-connect/state.cjs');
+const {recognize}=require('./run.cjs');
+const {createSpeechService,validSpeechWav}=control('./dist/speech');
+const audio=process.argv.includes('--speech');
+const first=/set the value to (?:two|2)\b/i,correct=/correct the value to (?:three|3)\b/i;
 
 const local=server=>'http://127.0.0.1:'+server.address().port;
 function repository(root,alias){
@@ -42,7 +46,19 @@ async function exercise(provider){
   const db=new PGlite(),owner={issuer:'https://fixture.invalid',subject:'fixture'};
   const devices=new HostedDevices(db,'https://owner.invalid'),brokers=new HostedBrokers(devices,30000);
   const events=new HostedEvents(db),voices=new HostedVoices(brokers,events);
-  const apps=createHostedHttp(devices,async()=>owner,'https://owner.invalid',brokers,events,undefined,voices);
+  const auth=randomBytes(32).toString('base64url');
+  const verify=async token=>{assert.equal(token,auth);return owner;};
+  const apps=createHostedHttp(devices,verify,'https://owner.invalid',brokers,events,undefined,voices,
+    undefined,undefined,undefined,createSpeechService(audio));
+  const web=apps.owner.listen(0,'127.0.0.1');
+  const synthesize=async text=>{
+    const response=await fetch(local(web)+'/api/voice/speech',{method:'POST',redirect:'error',signal:AbortSignal.timeout(32000),
+      headers:{'Content-Type':'application/json',Origin:'https://owner.invalid','Cf-Access-Jwt-Assertion':auth},body:JSON.stringify({text})});
+    assert.equal(response.status,200);
+    const wav=Buffer.from(await response.arrayBuffer());
+    assert.ok(validSpeechWav(wav)&&wav.length>48044,'Expected at least one second of speech');
+    return wav;
+  };
   const requests=[],received=[],turns=[];
   const api=apps.device.listen(0,'127.0.0.1');
   const mock=createServer(async(req,res)=>{
@@ -50,13 +66,13 @@ async function exercise(provider){
     for await(const chunk of req){body+=chunk;if(body.length>2000000)return res.writeHead(413).end();}
     if(req.url.includes('count_tokens'))return res.end('{"input_tokens":10}');
     if(!body.includes('fleet.workspace-edits.v1'))return res.writeHead(400).end();
-    const correction=body.includes('correct the value to three');
-    requests.push({first:body.includes('set the value to two'),correction});
+    const correction=correct.test(body);
+    requests.push({first:first.test(body),correction});
     const before=correction?'value = 2':'value = 1',after=correction?'value = 3':'value = 2';
     stream(res,provider==='claude',JSON.stringify({type:'fleet.workspace-edits.v1',changes:[{path:'app.js',before,after}]}));
   }).listen(0,'127.0.0.1');
   try{
-    await Promise.all([once(api,'listening'),once(mock,'listening')]);
+    await Promise.all([once(api,'listening'),once(mock,'listening'),once(web,'listening')]);
     await migrate(sql=>db.exec(sql));
     const home=path.join(root,'home');
     fs.mkdirSync(home);
@@ -101,7 +117,7 @@ async function exercise(provider){
     async function send(origin,route,body,proof){
       const reply=await transport(origin,route,body,proof);
       if(reply.request?.managerVoice){
-        assert.match(reply.request.message,/^ask (atlas|other) to [a-z ]+$/i);
+        assert.match(reply.request.message,/^ask (atlas|other) to [a-z0-9 ]+[.!?]?$/i);
         turns.push(reply.request);
       }
       return reply;
@@ -112,10 +128,16 @@ async function exercise(provider){
     };
     const broker=brokers.broker(owner);
     const pending=actor=>Array.from(broker.pending.values()).some(p=>!p.delivered&&p.binding.id===actor.snapshot.id);
-    async function ask(text){
+    async function ask(text,spoken=false){
       const n=received.length;
-      const voice=new ManualCommand().resolve('Fleet, '+text,new WakeGate(),'Fleet',true);
+      const input=spoken?await recognize('Fleet, '+text+'.',synthesize):'Fleet, '+text;
+      const voice=new ManualCommand().resolve(input,new WakeGate(),'Fleet',true);
       assert.ok(voice.manager && voice.command);
+      if(spoken){
+        assert.match(voice.command,/^ask atlas to /i);
+        assert.match(voice.command,n?correct:first);
+      }
+      assert.equal(await lead.pulse(),null);
       const controls={...room.managerControls(),...room.statusVoiceControls(),queue:async()=>assert.fail('unexpected job')};
       const ack=handleTranscript(Buffer.from(JSON.stringify({type:'transcript',text:voice.command})),controls,undefined,phone,true);
       const deadline=Date.now()+150000;
@@ -132,8 +154,8 @@ async function exercise(provider){
     let firstSession;
     await connect();
     for(const [i,message] of ['ask atlas to set the value to two','ask atlas to correct the value to three'].entries()){
-      const answer=await ask(message);
-      assert.match(answer,/^Manager lead: atlas: Workspace edit checked: 1 file\(s\)\. Git diff check passed\. JavaScript syntax checked: 1 file/);
+      const answer=await ask(message,audio);
+      assert.equal(answer,'Manager lead: atlas: Updated one file. Git diff check passed. JavaScript syntax checked for one file.');
       assert.equal(atlas.read(),'const value = '+(i+2)+';\n');
       atlas.git('diff','--check');
       execFileSync(process.execPath,['--check',atlas.file],{windowsHide:true});
@@ -141,6 +163,13 @@ async function exercise(provider){
       assert.equal(requests.length,i+1);
       assert.equal(requests[i].first,true);
       assert.equal(requests[i].correction,Boolean(i));
+      if(audio){
+        const heard=await recognize(answer,synthesize);
+        assert.match(heard,/updated (?:one|1) file/i);
+        assert.match(heard,/diff check passed/i);
+        assert.match(heard,/java\s*script syntax/i);
+        console.log('PASS Kokoro and Whisper confirmed the returned file count and check summary.');
+      }
       const member=child.member();
       assert.equal(member.turnState,'completed');
       assert.ok(member.providerId && member.workspaceOwnership['app.js']);
@@ -171,15 +200,16 @@ async function exercise(provider){
     console.log('PASS '+provider+' preserved provider history, blocked replay and refused unapproved and revoked targets.');
   }finally{
     await voices.close();
-    for(const s of [api,mock]){s.close();s.closeAllConnections();}
+    for(const s of [web,api,mock]){s.close();s.closeAllConnections();}
     await db.close();
     fs.rmSync(root,{force:true,recursive:true,maxRetries:20,retryDelay:200});
   }
 }
-const providers=process.argv.slice(2);
+const providers=process.argv.slice(2).filter(name=>name!=='--speech');
 (async()=>{
-  for(const provider of providers.length?providers:['codex','claude']){
-    assert.ok(['claude','codex'].includes(provider));
-    await exercise(provider);
-  }
+  for(const name of providers)assert.ok(['claude','codex'].includes(name));
+  const stop=audio?await require('../dev-signin/speech.cjs').startVoice():undefined;
+  try{
+    for(const provider of providers.length?providers:['codex','claude'])await exercise(provider);
+  }finally{await stop?.();}
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

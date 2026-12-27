@@ -117,6 +117,16 @@ async function acceptManager({active,item,send,current,base,persist,guard,enable
  })().catch(()=>{}); // No retries or account-wide outbox for private phone replies.
 }
 
+// Keep the structured workspace status for older clients, but never read "file(s)" aloud.
+function spokenResult(binding){
+ if(!binding.lastEditStatus)return safeSummary(binding.lastAnswer);
+ const edit=/^Workspace edit checked: ([1-8]) file\(s\)\. Git diff check passed\. JavaScript syntax checked: ([0-8]) file\(s\)\.$/.exec(binding.lastEditStatus);
+ if(!edit || Number(edit[2])>Number(edit[1]))return;
+ const count=n=>n==='1'?'one file':n+' files';
+ return 'Updated '+count(edit[1])+'. Git diff check passed.'+
+   (edit[2]==='0'?'':' JavaScript syntax checked for '+count(edit[2])+'.');
+}
+
 async function runOnce(file,memberId,send=post,executeFn=execute,externalGuard=()=>{},managerEnabled=false){
  externalGuard();
  const current=load(file);if(current.revoked)throw Error('Locally revoked');const active=current.bindings.find(x=>x.id===memberId);if(!active)return;
@@ -162,7 +172,7 @@ async function runOnce(file,memberId,send=post,executeFn=execute,externalGuard=(
    result.delegationKey=key;
    result.delegationState=current.existingBusy&&current.lastWorkKey===key?'running':record.status;
    if(current.shareAnswers && current.lastWorkKey===key && record.status==='completed'){
-    const summary=safeSummary(current.lastEditStatus || current.lastAnswer);
+    const summary=spokenResult(current);
     if(summary)result.delegationReply=summary;
    }
   }
