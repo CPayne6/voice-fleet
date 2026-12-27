@@ -146,7 +146,7 @@ function createServer({
     },
     {
       name:'link_this_chat',
-      description:'With explicit local consent, link this exact open conversation. Its existing permissions remain in effect.',
+      description:'Only on explicit request, link this exact chat. Configured Fleet receives a generated chat name and provider for approval. The chat keeps its permissions.',
       inputSchema:{type:'object',properties:{_fleetProof:proof},additionalProperties:false},
     },
     {
@@ -264,7 +264,7 @@ function createServer({
         }
       }
     })();
-    return { state: 'pending', notice: caller ? 'Complete local consent for this conversation.' : 'Complete local setup. This creates a new Fleet-managed session.' };
+    return { state: 'pending', notice: caller ? 'Review the Fleet access request if prompted. Check status for the connection result.' : 'Complete local setup. This creates a new Fleet-managed session.' };
   }
   async function close() {
     if (closed) return;
@@ -307,7 +307,7 @@ function serve(server, input = process.stdin, output = process.stdout) {
           result = {
             protocolVersion: request.params?.protocolVersion || '2024-11-05',
             capabilities: { tools: {} },
-            serverInfo: { name: 'fleet-connect', version: '0.1.6' },
+            serverInfo: { name: 'fleet-connect', version: '0.1.7' },
           };
         else if (request.method === 'ping') result = {};
         else if (request.method === 'tools/list') result = { tools: server.tools };

@@ -76,7 +76,28 @@ async function requestSetup({ provider, openBrowser, signal, fetcher = fetch, mo
   if (!['claude', 'codex'].includes(provider) || typeof openBrowser !== 'function') throw Error('Invalid setup');
   if (typeof defaultAlias!=='string' || defaultAlias.length>32 || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(defaultAlias)) throw Error('Invalid setup');
   if (signal?.aborted) throw Error('Setup cancelled');
-  const configured=configuredDevice(serviceOrigin);
+  const configured = configuredDevice(serviceOrigin);
+  // A configured chat already has a trusted workspace and destination. Only
+  // the owner grant needs a browser. Reusing a matching grant opens nothing.
+  if (configured && mode === 'existing' && sameTab) {
+    const ownerOrigin = await discover(configured, fetcher, signal ?? new AbortController().signal);
+    if (signal?.aborted) throw Error('Setup cancelled');
+    let opened = false;
+    return {
+      provider, deviceOrigin: configured, ownerOrigin,
+      workspace: trustedWorkspace, alias: defaultAlias, shareAnswers: false,
+      openApproval(url) {
+        if (signal?.aborted || opened) throw Error('Approval unavailable');
+        const target = new URL(url);
+        if (target.origin !== ownerOrigin || target.protocol !== 'https:' ||
+            target.pathname !== '/device' || target.username || target.password || target.hash ||
+            !/^\?code=[A-Za-z0-9_-]{4,128}$/.test(target.search))
+          throw Error('Invalid approval destination');
+        opened = true;
+        return openBrowser(target.href, 'owner');
+      },
+    };
+  }
   const token = randomBytes(32).toString('base64url'), nonce = randomBytes(16).toString('base64');
   const route = '/setup/' + token;
   let settled = false, confirming = false, reviewed, revision = 0, port, timer, server;
