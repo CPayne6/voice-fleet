@@ -7,7 +7,7 @@ import { SessionConnectorError } from '@fleet/core/dist/session-connector';
 export class HostedBrokers {
   private readonly brokers=new Map<string,PairedBroker>();
   private readonly lastSeen=new Map<string,number>();
-  constructor(private readonly devices:HostedDevices,private readonly timeoutMs=10000,private readonly now=Date.now) {}
+  constructor(readonly devices:HostedDevices,private readonly timeoutMs=10000,private readonly now=Date.now) {}
   private key(owner:HostedOwner, binding:{deviceId:string;id:string;sessionId:string;generation:string;grant:string}) {
     return JSON.stringify([owner.issuer,owner.subject,binding.deviceId,binding.id,binding.sessionId,binding.generation,binding.grant]);
   }
@@ -28,7 +28,11 @@ export class HostedBrokers {
         return binding && binding.owner.issuer===owner.issuer && binding.owner.subject===owner.subject ? binding : null;
       },
     } as unknown as Pick<PairingStore,'list'|'authorize'>;
-    const broker=new PairedBroker(store,this.timeoutMs);this.brokers.set(key,broker);return broker;
+    const broker=new PairedBroker(store,this.timeoutMs,async binding=>{
+      const choice=await this.devices.manager?.(owner);
+      return choice?.bindingId===binding.id ? choice.version : undefined;
+    });
+    this.brokers.set(key,broker);return broker;
   }
   namespace(owner:HostedOwner) {
     const store={list:async()=>this.devices.list(owner)} as unknown as Pick<PairingStore,'list'>;

@@ -206,7 +206,7 @@ export async function joinVoice(url: string, token: string, control: ControlTran
               }
               trace('transcribed');
               if (!current()) return;
-              const resolved=repair.resolve(text,gate,process.env.FLEET_WAKE_PHRASE || 'Fleet');
+              const resolved=repair.resolve(text,gate,process.env.FLEET_WAKE_PHRASE || 'Fleet',!!control.managerInstruction);
               if ('reply' in resolved) { await replyIfCurrent(identity,current,authorized,async()=>{
                 await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({type:'response',text:resolved.reply})),{reliable:true,destination_identities:[identity]});
               });return; }
@@ -220,7 +220,7 @@ export async function joinVoice(url: string, token: string, control: ControlTran
                   if (!current()) return;
                   await room.localParticipant?.publishData(new TextEncoder().encode(JSON.stringify({ type: 'interrupt' })),
                     { reliable: true, destination_identities: [identity] });
-                }, identity);
+                }, identity,resolved.manager);
               if (response !== null && await delivery.valid() && current() && room.localParticipant) { await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ type: 'response', text: response })), { reliable: true, destination_identities: [identity] }); await delivery.delivered(); }
               } finally { await delivery.failed(); }
             } catch { trace('command or reply failed'); }

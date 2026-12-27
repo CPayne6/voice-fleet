@@ -1,0 +1,75 @@
+import {useEffect, useState} from 'react'
+
+type Snapshot = {id:string; deviceId:string; sessionId:string; generation:string}
+type Device = Snapshot & {provider:string; displayName:string; status:string; grant:string}
+type Grant = {version:string|null; bindings:Snapshot[]}
+const same = (a:Snapshot,b:Snapshot) => a.id===b.id && a.deviceId===b.deviceId &&
+  a.sessionId===b.sessionId && a.generation===b.generation
+const snapshot = ({id,deviceId,sessionId,generation}:Device):Snapshot => ({id,deviceId,sessionId,generation})
+
+export function VoiceManager({devices,request,refresh}:{
+  devices:Device[]
+  request:<T>(path:string,body?:object)=>Promise<T>
+  refresh:()=>Promise<unknown>
+}) {
+  const [grant,setGrant]=useState<Grant|null>(null)
+  const [saving,setSaving]=useState(false)
+  const [notice,setNotice]=useState('')
+  useEffect(()=>{
+    let active=true
+    void request<Grant>('/api/manager').then(next=>{
+      if(active) setGrant(next)
+    }).catch(()=>{if(active) setGrant(null)})
+    return ()=>{active=false}
+  },[devices,request])
+  const eligible=devices.filter(device=>device.status==='claimed' && device.grant==='followup')
+  if(!grant || !eligible.length) return null
+  return <Options key={grant.version??'off'} grant={grant} eligible={eligible}
+    notice={notice} saving={saving}
+    save={async bindings=>{
+      setSaving(true)
+      setNotice('')
+      try {
+        await request('/api/manager',{version:grant.version,bindings})
+        setNotice(bindings.length?'Saved. Reconnect your headset call to use the manager.':'Voice manager disabled.')
+      } catch { setNotice('Could not save. Review the current settings and try again.') }
+      finally { await refresh();setSaving(false) }
+    }} />
+}
+
+function Options({grant,eligible,saving,save,notice}:{
+  grant:Grant;eligible:Device[]
+  saving:boolean;save:(bindings:Snapshot[])=>void;notice:string
+}) {
+  const [draft,setDraft]=useState<Snapshot[]|null>(null)
+  const selection=draft??grant.bindings
+  const primary=selection[0]
+  const saved=eligible.find(device=>grant.bindings[0] && same(device,grant.bindings[0]))
+  const valid=selection.every(item=>eligible.some(device=>same(device,item)))
+  return <section className="pairing-review manager" aria-labelledby="voice-manager-title">
+    <h3 id="voice-manager-title">Voice manager · {saved?.displayName??'Off'}</h3>
+    <p className="pairing-copy">After your wake phrase, this agent receives requests outside Fleet’s built-in commands. Choose which other sessions it can instruct.</p>
+    <fieldset disabled={saving}>
+      <legend>Primary agent</legend>
+      {eligible.map(device=><label key={device.id}>
+        <input type="radio" name="primary-agent" checked={!!primary && same(device,primary)}
+          onChange={()=>setDraft([snapshot(device)])} />
+        <span>{device.displayName} · {device.provider} · {device.sessionId} · {device.generation} · device {device.deviceId.slice(0,8)}</span>
+      </label>)}
+    </fieldset>
+    {primary && eligible.some(device=>device.sessionId!==primary.sessionId) && <fieldset disabled={saving}>
+      <legend>Allow delegation to</legend>
+      {eligible.filter(device=>device.sessionId!==primary.sessionId).map(device=><label key={device.id}>
+        <input type="checkbox" checked={selection.some(item=>same(device,item))}
+          onChange={event=>setDraft(event.target.checked?[...selection,snapshot(device)]:selection.filter(item=>!same(item,device)))} />
+        <span>{device.displayName} · {device.provider} · {device.sessionId} · {device.generation} · device {device.deviceId.slice(0,8)}</span>
+      </label>)}
+    </fieldset>}
+    <div className="pairing-actions">
+      <button type="button" className="button" disabled={saving || !draft || !valid || !primary || selection.length>21}
+        onClick={()=>save(selection)}>Save voice manager</button>
+      {saved && <button type="button" className="secondary-button" disabled={saving} onClick={()=>save([])}>Disable manager</button>}
+    </div>
+    {notice && <p role="status" className="pairing-copy">{notice}</p>}
+  </section>
+}

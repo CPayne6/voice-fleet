@@ -3,6 +3,7 @@ import { ConflictException, HttpException, NotFoundException } from '@nestjs/com
 type Database={query(sql:string,params?:any[]):Promise<{rows:any[]}>};
 export type HostedOwner={issuer:string;subject:string};
 export type HostedGrant='read'|'followup';
+type ManagerBinding = { id:string; deviceId:string; sessionId:string; generation:string };
 export type HostedDescriptor={provider:'claude'|'codex';displayName:string;sessionId:string;generation:string};
 const digest=(domain:string,value:string)=>createHash('sha256').update(domain+'\0'+value,'utf8').digest('hex');
 const uuid=(value:unknown):value is string=>typeof value==='string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
@@ -87,6 +88,51 @@ export class HostedDevices {
       FROM identity.hosted_devices d JOIN identity.hosted_bindings b ON b.device_id=d.id
       WHERE d.issuer=$1 AND d.subject=$2 AND d.status IN ('approved','claimed') AND b.revoked_at IS NULL ORDER BY d.created_at DESC,b.id`,[owner.issuer,owner.subject]);
     return rows.map(row=>({deviceId:row.device_id,id:row.id,provider:row.provider,displayName:row.display_name,sessionId:row.session_id,generation:row.generation,grant:row.grant_kind,status:row.status}));
+  }
+  // The first snapshot is the manager. Each subsequent snapshot is an explicit delegation target.
+  // Keep a tombstone version after disabling so an old browser tab cannot restore an old grant.
+  async managerSettings(owner:HostedOwner) {
+    ownerOk(owner);
+    const {rows}=await this.db.query(`SELECT version, CASE WHEN NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(m.bindings) x WHERE NOT EXISTS (
+        SELECT 1 FROM identity.hosted_bindings b JOIN identity.hosted_devices d ON d.id=b.device_id
+        WHERE d.issuer=m.issuer AND d.subject=m.subject AND d.status='claimed' AND d.grant_kind='followup'
+          AND b.revoked_at IS NULL AND b.id=(x->>'id')::uuid AND b.device_id=(x->>'deviceId')::uuid
+          AND b.session_id=x->>'sessionId' AND b.generation=x->>'generation'
+      )) THEN m.bindings END AS bindings
+      FROM identity.hosted_managers m WHERE issuer=$1 AND subject=$2`,[owner.issuer,owner.subject]);
+    const bindings:ManagerBinding[]=rows[0]?.bindings ?? [];
+    return {version:(rows[0]?.version ?? null) as string|null,bindings};
+  }
+
+  async manager(owner:HostedOwner) {
+    const {version,bindings}=await this.managerSettings(owner);
+    if(!version || !bindings.length) return null;
+    return {bindingId:bindings[0].id,targetBindingIds:bindings.slice(1).map(item=>item.id),version};
+  }
+
+  async setManager(owner:HostedOwner,version:unknown,bindings:unknown) {
+    ownerOk(owner);
+    if((version!==null && !uuid(version)) || !Array.isArray(bindings) || bindings.length>21 ||
+      bindings.some(item=>!item || Object.keys(item).sort().join(',')!=='deviceId,generation,id,sessionId' ||
+        !uuid(item.id) || !uuid(item.deviceId) || !field(item.sessionId) || !field(item.generation)) ||
+      new Set(bindings.map(item=>item.sessionId)).size!==bindings.length)
+      throw new ConflictException('Invalid manager selection');
+    if(bindings.length) {
+      const available=await this.list(owner);
+      for(const item of bindings) {
+        if(!available.some(row=>row.id===item.id && row.deviceId===item.deviceId && row.status==='claimed' &&
+          row.grant==='followup' && row.sessionId===item.sessionId && row.generation===item.generation))
+          throw new ConflictException('Manager selection unavailable');
+      }
+    }
+    const args=[owner.issuer,owner.subject,bindings.length ? JSON.stringify(bindings) : null];
+    const {rows}=version===null
+      ? await this.db.query(`INSERT INTO identity.hosted_managers (issuer,subject,bindings)
+          VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING version`,args)
+      : await this.db.query(`UPDATE identity.hosted_managers SET bindings=$3,version=gen_random_uuid()
+          WHERE issuer=$1 AND subject=$2 AND version=$4 RETURNING version`,[...args,version]);
+    if(!rows.length) throw new ConflictException('Manager settings changed');
   }
   async revoke(owner:HostedOwner,deviceId:string,bindingId:string) {
     ownerOk(owner); if(!uuid(deviceId)||!uuid(bindingId)) throw new NotFoundException('Binding unavailable');
