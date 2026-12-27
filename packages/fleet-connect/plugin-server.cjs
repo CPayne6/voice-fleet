@@ -79,8 +79,8 @@ const identityNotices = Object.freeze({
   metadata: 'Codex did not send tool metadata. Reload Fleet Connect in a client that supplies chat identity.',
   absent: 'Codex tool metadata did not include a thread ID. Use a client that supplies per-chat identity.',
   invalid: 'Codex supplied an unsupported thread ID. Check your Codex and Fleet Connect versions.',
-  provider: 'Fleet could not load Codex chat verification. Reinstall Fleet Connect and reload the client.',
-  directory: 'Fleet cannot access the plugin working directory. Reinstall Fleet Connect and reload the client.',
+  provider: 'Fleet could not load Codex chat verification. Fully quit Codex and reopen it to load the updated plugin.',
+  directory: 'Fleet cannot access the plugin working directory. Fully quit Codex and reopen it to load the updated plugin.',
   different: 'This connection belongs to another chat. Return to the originally linked conversation.',
 });
 class IdentityFailure extends Error {
