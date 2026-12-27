@@ -215,7 +215,7 @@ test('portable Codex manifest is schema-declared and cache version matches Claud
   assert.equal(mcp.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
   assert.equal(mcp.mcpServers['fleet-connect'].type, 'stdio');
   assert.equal(plugin.version, claude.version);
-  assert.equal(plugin.version, '0.1.4');
+  assert.equal(plugin.version, '0.1.5');
   assert.equal(
     require('node:fs').existsSync(require('node:path').join(__dirname, '.codex-plugin/plugin.json')),
     false,
@@ -324,5 +324,39 @@ test('MCP server version matches both plugin manifests', async () => {
   } finally {
     child.stdin.end();
     child.kill();
+  }
+});
+
+test('enrollment uses the current setup response; errors and resumes complete that response', async () => {
+  for (const result of ['new', 'resume', 'failed']) {
+    const events = [];
+    let handedOff = false;
+    const server = createServer({
+      provider: 'codex',
+      browser: () => events.push('unexpected window'),
+      requestSetup: async ({ sameTab }) => {
+        assert.equal(sameTab, true);
+        return {
+          provider: 'codex',
+          approvalPage: {
+            open: () => { events.push('approval'); handedOff = true; },
+            linked: () => { if (!handedOff) events.push('linked'); },
+            fail: () => events.push('failed'),
+          },
+        };
+      },
+      runtime: {
+        status: () => ({ state: 'idle' }),
+        connect: async (input) => {
+          if (result === 'failed') throw Error('Private setup failure');
+          if (result === 'new') input.openApproval('https://owner.example/device?code=abcd');
+        },
+        close: async () => {},
+      },
+    });
+    assert.equal((await server.call('connect', {})).state, 'pending');
+    await tick();
+    assert.deepEqual(events, [result === 'new' ? 'approval' : result === 'resume' ? 'linked' : 'failed']);
+    await server.close();
   }
 });

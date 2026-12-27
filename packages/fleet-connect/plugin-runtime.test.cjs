@@ -36,10 +36,7 @@ test('isolated enrollment, stable resume, lock, and local revoke', async () => {
   };
   const options = {
     stateDirectory: path.join(dir, 'state'),
-    openBrowser: (url) => {
-      assert.equal(new URL(url).origin, 'https://owner.example');
-      opens++;
-    },
+    openBrowser: () => assert.fail('must not launch a second window'),
     request,
     runOnce: async () => {
       polls++;
@@ -52,6 +49,10 @@ test('isolated enrollment, stable resume, lock, and local revoke', async () => {
     provider: 'codex',
     workspace,
     alias: 'atlas',
+    openApproval: (url) => {
+      assert.equal(url, 'https://owner.example/device?code=' + code);
+      opens++;
+    },
   };
   const a = createRuntime(options);
   assert.deepEqual(a.status(), { state: 'idle' });

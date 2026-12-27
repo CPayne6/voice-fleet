@@ -208,14 +208,21 @@ function createServer({
     if (current !== epoch || closed || controller.signal.aborted)
       return { state: 'idle', notice: 'Setup cancelled.' };
     void (async () => {
+      let setup;
       try {
         const defaultAlias=caller ? 'chat-'+createHash('sha256').update(caller.localIdentity).digest('hex').slice(0,16) : 'new-chat';
-        const setup = await requestSetup({ provider, openBrowser: browser, signal: controller.signal,defaultAlias,...(caller?{mode:'existing',workspace:caller.workspace}:{}) });
+        setup = await requestSetup({ provider, sameTab:true, openBrowser: browser, signal: controller.signal,defaultAlias,...(caller?{mode:'existing',workspace:caller.workspace}:{}) });
         if (closed || current !== epoch || controller.signal.aborted) return;
         phase = 'runtime';
-        if(caller) {existingOwner=caller.localIdentity;await runtime.linkExisting({...setup,localIdentity:caller.localIdentity});}
-        else await runtime.connect(setup);
+        const { approvalPage, ...settings } = setup;
+        const connection = approvalPage ? { ...settings, openApproval: approvalPage.open } : setup;
+        if (caller) {
+          existingOwner = caller.localIdentity;
+          await runtime.linkExisting({ ...connection, localIdentity: caller.localIdentity });
+        } else await runtime.connect(connection);
+        approvalPage?.linked();
       } catch (_) {
+        setup?.approvalPage?.fail();
         if (current === epoch && !closed) { failed = true; existingOwner=undefined; }
       } finally {
         if (current === epoch) {
@@ -267,7 +274,7 @@ function serve(server, input = process.stdin, output = process.stdout) {
           result = {
             protocolVersion: request.params?.protocolVersion || '2024-11-05',
             capabilities: { tools: {} },
-            serverInfo: { name: 'fleet-connect', version: '0.1.4' },
+            serverInfo: { name: 'fleet-connect', version: '0.1.5' },
           };
         else if (request.method === 'ping') result = {};
         else if (request.method === 'tools/list') result = { tools: server.tools };
@@ -313,7 +320,7 @@ async function main() {
   const provider = process.argv[2];
   const { requestSetup } = require('./plugin-setup.cjs');
   const { createRuntime } = require('./plugin-runtime.cjs');
-  serve(createServer({ provider, requestSetup, runtime:createRuntime({ openBrowser:(url)=>openBrowser(url,'owner') }) }));
+  serve(createServer({ provider, requestSetup, runtime:createRuntime() }));
 }
 if (require.main === module)
   main().catch(() => {
