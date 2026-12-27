@@ -1,5 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { ConflictException, HttpException, NotFoundException } from '@nestjs/common';
+import type {HostedLaunchers} from './hosted-launchers';
+export const validChild=(slot:number)=>`(d.launcher_version IS NULL OR EXISTS (
+  SELECT 1 FROM identity.active_launchers a WHERE a.version=d.launcher_version
+  AND a.issuer=d.issuer AND a.subject=d.subject AND a.catalog_hash=ANY($${slot}::text[])))`;
 type Database={query(sql:string,params?:any[]):Promise<{rows:any[]}>};
 export type HostedOwner={issuer:string;subject:string};
 export type HostedGrant='read'|'followup';
@@ -22,7 +26,7 @@ function descriptors(value:unknown): HostedDescriptor[] {
   });
 }
 export class HostedDevices {
-  constructor(private readonly db:Database, private readonly ownerOrigin:string) {
+  constructor(private readonly db:Database, private readonly ownerOrigin:string, readonly launchers?:HostedLaunchers) {
     const url=new URL(ownerOrigin);
     if (url.protocol!=='https:' || url.username || url.password || url.pathname!=='/' || url.search || url.hash) throw Error('Invalid hosted owner origin');
     this.ownerOrigin=url.origin;
@@ -72,22 +76,22 @@ export class HostedDevices {
   async claim(id:string,proof:string) {
     await this.throttle('claim',120);
     if (!uuid(id) || !proofOk(proof)) throw new ConflictException('Device unavailable');
-    const {rows}=await this.db.query(`UPDATE identity.hosted_devices SET status='claimed' WHERE id=$1 AND proof_hash=$2 AND (status='claimed' OR (status='approved' AND expires_at>now())) RETURNING id,grant_kind`,[id,digest('proof',proof)]);
+    const {rows}=await this.db.query(`UPDATE identity.hosted_devices SET status='claimed' WHERE launcher_version IS NULL AND id=$1 AND proof_hash=$2 AND (status='claimed' OR (status='approved' AND expires_at>now())) RETURNING id,grant_kind`,[id,digest('proof',proof)]);
     if (!rows.length) throw new ConflictException('Device unavailable');
     const result=await this.db.query(`SELECT id,provider,display_name,session_id,generation FROM identity.hosted_bindings WHERE device_id=$1 AND revoked_at IS NULL ORDER BY id`,[id]);
     return {id,bindings:result.rows.map(row=>({id:row.id,provider:row.provider,displayName:row.display_name,sessionId:row.session_id,generation:row.generation,grant:rows[0].grant_kind as HostedGrant}))};
   }
   async claimedOwner(id:string,proof:string):Promise<HostedOwner|null> {
     if(!uuid(id)||!proofOk(proof)) return null;
-    const {rows}=await this.db.query("SELECT issuer,subject FROM identity.hosted_devices WHERE id=$1 AND proof_hash=$2 AND status='claimed'",[id,digest('proof',proof)]);
+    const {rows}=await this.db.query("SELECT issuer,subject FROM identity.hosted_devices WHERE launcher_version IS NULL AND id=$1 AND proof_hash=$2 AND status='claimed'",[id,digest('proof',proof)]);
     return rows.length?{issuer:rows[0].issuer,subject:rows[0].subject}:null;
   }
   async list(owner:HostedOwner) {
     ownerOk(owner);
-    const {rows}=await this.db.query(`SELECT d.id AS device_id,b.id,b.provider,b.display_name,b.session_id,b.generation,d.grant_kind,d.status
+    const {rows}=await this.db.query(`SELECT d.id AS device_id,b.id,b.provider,b.display_name,b.session_id,b.generation,d.grant_kind,d.status,d.launcher_version
       FROM identity.hosted_devices d JOIN identity.hosted_bindings b ON b.device_id=d.id
-      WHERE d.issuer=$1 AND d.subject=$2 AND d.status IN ('approved','claimed') AND b.revoked_at IS NULL ORDER BY d.created_at DESC,b.id`,[owner.issuer,owner.subject]);
-    return rows.map(row=>({deviceId:row.device_id,id:row.id,provider:row.provider,displayName:row.display_name,sessionId:row.session_id,generation:row.generation,grant:row.grant_kind,status:row.status}));
+      WHERE d.issuer=$1 AND d.subject=$2 AND d.status IN ('approved','claimed') AND b.revoked_at IS NULL AND ${validChild(3)} ORDER BY d.created_at DESC,b.id`,[owner.issuer,owner.subject,this.launchers?.revisions??[]]);
+    return rows.map(row=>({deviceId:row.device_id,id:row.id,provider:row.provider,displayName:row.display_name,sessionId:row.session_id,generation:row.generation,grant:row.grant_kind,status:row.status,...(row.launcher_version?{automatic:true}:{})}));
   }
   // The first snapshot is the manager. Each subsequent snapshot is an explicit delegation target.
   // Keep a tombstone version after disabling so an old browser tab cannot restore an old grant.
@@ -108,7 +112,8 @@ export class HostedDevices {
   async manager(owner:HostedOwner) {
     const {version,bindings}=await this.managerSettings(owner);
     if(!version || !bindings.length) return null;
-    return {bindingId:bindings[0].id,targetBindingIds:bindings.slice(1).map(item=>item.id),version};
+    const children=this.launchers ? (await this.list(owner)).filter(row=>row.automatic).map(row=>row.id) : [];
+    return {bindingId:bindings[0].id,targetBindingIds:[...bindings.slice(1).map(item=>item.id),...children.reverse()].slice(0,20),version};
   }
 
   async setManager(owner:HostedOwner,version:unknown,bindings:unknown) {
@@ -121,7 +126,7 @@ export class HostedDevices {
     if(bindings.length) {
       const available=await this.list(owner);
       for(const item of bindings) {
-        if(!available.some(row=>row.id===item.id && row.deviceId===item.deviceId && row.status==='claimed' &&
+        if(!available.some(row=>!row.automatic && row.id===item.id && row.deviceId===item.deviceId && row.status==='claimed' &&
           row.grant==='followup' && row.sessionId===item.sessionId && row.generation===item.generation))
           throw new ConflictException('Manager selection unavailable');
       }
@@ -155,14 +160,14 @@ export class HostedDevices {
     if(!uuid(deviceId)||!uuid(bindingId)||!field(sessionId)||!field(generation)||typeof requestId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(requestId)) return false;
     const {rows}=await this.db.query(`INSERT INTO identity.hosted_instruction_requests(binding_id,request_id)
       SELECT b.id,$7 FROM identity.hosted_bindings b JOIN identity.hosted_devices d ON d.id=b.device_id
-      WHERE d.issuer=$1 AND d.subject=$2 AND d.id=$3 AND b.id=$4 AND b.session_id=$5 AND b.generation=$6 AND d.status='claimed' AND d.grant_kind='followup' AND b.revoked_at IS NULL
-      ON CONFLICT(binding_id,request_id) DO NOTHING RETURNING binding_id`,[owner.issuer,owner.subject,deviceId,bindingId,sessionId,generation,requestId]);
+      WHERE d.issuer=$1 AND d.subject=$2 AND d.id=$3 AND b.id=$4 AND b.session_id=$5 AND b.generation=$6 AND d.status='claimed' AND d.grant_kind='followup' AND b.revoked_at IS NULL AND ${validChild(8)}
+      ON CONFLICT(binding_id,request_id) DO NOTHING RETURNING binding_id`,[owner.issuer,owner.subject,deviceId,bindingId,sessionId,generation,requestId,this.launchers?.revisions??[]]);
     return rows.length===1;
   }
   async authorize(deviceId:string,bindingId:string,proof:string,sessionId:string,generation:string) {
     if(!uuid(deviceId)||!uuid(bindingId)||!proofOk(proof)||!field(sessionId)||!field(generation)) return null;
     const {rows}=await this.db.query(`SELECT d.issuer,d.subject,d.grant_kind,b.id,b.provider,b.display_name,b.session_id,b.generation FROM identity.hosted_devices d JOIN identity.hosted_bindings b ON b.device_id=d.id
-      WHERE d.id=$1 AND b.id=$2 AND d.proof_hash=$3 AND b.session_id=$4 AND b.generation=$5 AND d.status='claimed' AND b.revoked_at IS NULL`,[deviceId,bindingId,digest('proof',proof),sessionId,generation]);
+      WHERE d.id=$1 AND b.id=$2 AND d.proof_hash=$3 AND b.session_id=$4 AND b.generation=$5 AND d.status='claimed' AND b.revoked_at IS NULL AND ${validChild(6)}`,[deviceId,bindingId,digest('proof',proof),sessionId,generation,this.launchers?.revisions??[]]);
     if(!rows.length) return null; const row=rows[0];
     return {owner:{issuer:row.issuer as string,subject:row.subject as string},id:row.id as string,provider:row.provider as string,displayName:row.display_name as string,sessionId:row.session_id as string,generation:row.generation as string,grant:row.grant_kind as HostedGrant};
   }

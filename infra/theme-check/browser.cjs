@@ -112,7 +112,13 @@ async function main() {
       assert.equal(await panel.locator('option').count(),1);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       await panel.getByRole('button',{name:'Create session'}).click();
-      await panel.getByText(/Open Fleet Connect/).waitFor();
+      const result=panel.getByRole('status');
+      await result.waitFor();
+      const instructions=await result.innerText();
+      assert.match(instructions,/Creation requested for build/);
+      assert.match(instructions,/trusted launcher.*Check Paired agents/);
+      assert.match(instructions,/Otherwise open Fleet Connect in the new session to pair it/);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       await panel.screenshot({path:join(shots,`manager-${label}.png`)});
       await panel.getByRole('button',{name:'Revoke access'}).click();
       await allow.waitFor();
@@ -122,6 +128,16 @@ async function main() {
       assert.match(idempotencyKey,/^[a-f0-9-]{36}$/);
       assert.deepEqual(creation,{revision:'catalog',version:'approve',project:'atlas',name:'build'});
       assert.deepEqual(requests[2].body,{revision:'catalog',version:'approve'});
+      // AoE creates an empty session. Never imply that the launcher can attach to that chat.
+      manager.driver='aoe-environment';
+      await page.reload();
+      await panel.getByText(/Agent of Empires/).waitFor();
+      await panel.getByRole('checkbox',{name:'atlas'}).check();
+      await allow.click();
+      await panel.getByRole('textbox',{name:'Session name'}).fill('docs');
+      await panel.getByRole('button',{name:'Create session'}).click();
+      await result.waitFor();
+      assert.equal(await result.innerText(),'Creation requested for docs. Open Fleet Connect in the new session to pair it.');
       await context.close();
     }
     console.log('PASS: shared theme, keyboard focus, and phone/desktop overflow with local fixtures');

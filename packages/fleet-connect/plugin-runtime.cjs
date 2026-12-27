@@ -170,7 +170,7 @@ function createRuntime(options = {}) {
               for (const member of root.bindings)
                 await (options.runOnce || runOnce)(file, member.id, undefined, undefined, () => {
                   if (signal.aborted) throw Error('Stopped');
-                });
+                }, input.manager===true);
             const current = load(file);
             state =
               current.revoked || !current.bindings.length
@@ -198,6 +198,7 @@ function createRuntime(options = {}) {
             break;
           }
         }
+        if (state === 'revoked') existing?.stop();
       })();
       return { state: 'linked' };
     })();

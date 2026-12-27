@@ -47,4 +47,4 @@ async function main(){
  } finally {await stop();}
 }
 if(require.main===module)main().catch(()=>{console.error('Synthetic hosted speech integration failed at '+phase+'.');process.exitCode=1;});
-module.exports={exactCommand};
+module.exports={exactCommand,startServices};

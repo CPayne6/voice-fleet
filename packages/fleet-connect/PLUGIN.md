@@ -8,7 +8,7 @@ Ask Fleet Connect to link the current chat. Fleet opens the access request direc
 
 The enrollment identifies the provider and a stable generated chat name. Fleet keeps the workspace path and native conversation ID on the computer. Direct linking leaves answer sharing off. An existing matching grant can reconnect without opening the browser. Check status to confirm the link. A pending or interrupted status does not mean the chat is connected.
 
-Explicitly ask the chat to wait for one phone instruction. It waits for a bounded interval and returns an acknowledgement using that instruction’s receipt. Disconnect ends the local connection. Revoke the owner grant in Fleet before switching accounts.
+Ask the chat to wait for one phone instruction, or explicitly request “Keep listening for 15 minutes.” The latter requires the host to continue making tool calls. Ask it to stop listening to end the waits. Disconnect ends the local connection. Revoke the owner grant in Fleet before switching accounts. For a persistent process independent of an open chat, see [continuous manager mode](../../docs/MANAGER.md#continuous-manager-mode).
 
 ## Coordinate other agents
 

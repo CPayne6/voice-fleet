@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const repo = path.resolve(__dirname, '../..');
 
-function generateCatalog(dir, deviceOrigin, ownerOrigin, refresh = false) {
+function generateCatalog(dir, deviceOrigin, ownerOrigin, refresh = false, reviewSharing = false) {
   const url = new URL(deviceOrigin);
   if (url.protocol !== 'https:' || url.hostname !== '127.0.0.1' || !url.port || url.origin !== deviceOrigin)
     throw Error('Expected a local Fleet device origin');
@@ -53,7 +53,8 @@ function generateCatalog(dir, deviceOrigin, ownerOrigin, refresh = false) {
   });
   for (const name of ['mcp.json', '.mcp.json']) {
     const manifest = read(name);
-    manifest.mcpServers['fleet-connect'].env = {NODE_EXTRA_CA_CERTS:certPath, FLEET_DEVICE_ORIGIN:deviceOrigin};
+    manifest.mcpServers['fleet-connect'].env = {NODE_EXTRA_CA_CERTS:certPath, FLEET_DEVICE_ORIGIN:deviceOrigin,
+      ...(reviewSharing ? {FLEET_REVIEW_SHARING:'1'} : {})};
     write(name, manifest);
   }
   for (const name of ['.agents/plugins/marketplace.json', '.claude-plugin/marketplace.json']) {

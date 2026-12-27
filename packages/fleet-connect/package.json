@@ -10,6 +10,8 @@
   },
   "files": [
     "cli.cjs",
+    "agent-launcher.cjs",
+    "launcher-server.cjs",
     "enroll.cjs",
     "session.cjs",
     "state.cjs",

@@ -60,7 +60,28 @@ export function createHostedHttp(store:HostedDevices,verify:Verify,ownerOrigin:s
   owner.post('/api/devices/:id/bindings/:binding/revoke',route(async(req,res)=>{await store.revoke(res.locals.owner,String(req.params.id),String(req.params.binding));notify?.(res.locals.owner);res.sendStatus(204);}));
   if(brokers) {
     mountDelegation(device,store,brokers);
-    owner.get('/api/manager',route(async(_req,res)=>{res.json(await store.managerSettings(res.locals.owner));}));
+    owner.get('/api/manager',route(async(_req,res)=>{
+      const owner=res.locals.owner,settings=await store.managerSettings(owner);
+      const launchers=store.launchers && settings.bindings.length ? await store.launchers.list(owner,settings.version) : [];
+      res.json({...settings,...(launchers.length?{launchers}:{})});
+    }));
+    const launchers=store.launchers;
+    if(launchers) {
+      owner.post('/api/manager/launchers',route(async(req,res)=>{
+        const owner=res.locals.owner;
+        await launchers.change(owner,(await store.manager(owner))?.version??null,req.body);
+        notify?.(owner);
+        res.sendStatus(204);
+      }));
+      for(const op of ['issue','redeem'] as const) device.post('/api/launchers/'+op,route(async(req,res)=>{
+        const key=/^Bearer ([a-zA-Z0-9_-]{43})$/.exec(req.get('Authorization')??'')?.[1];
+        if(!key){res.sendStatus(401);return;}
+        if(op==='issue') {res.json(await launchers.issue(key,req.body));return;}
+        const result=await launchers.redeem(key,req.body);
+        notify?.(result.owner);
+        res.json(result.device);
+      }));
+    }
     owner.post('/api/manager',route(async(req,res)=>{
       if(!exact(req.body,['version','bindings'])) {res.sendStatus(400);return;}
       await store.setManager(res.locals.owner,req.body.version,req.body.bindings);

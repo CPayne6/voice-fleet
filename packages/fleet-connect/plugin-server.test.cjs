@@ -6,6 +6,39 @@ const path = require('node:path');
 const { createServer: makeServer, providerPreflight } = require('./plugin-server.cjs');
 const createServer = (options) => makeServer({ preflight: async () => ({ version: '1.2.3' }), ...options });
 const tick = () => new Promise((r) => setImmediate(r));
+for(const provider of ['claude','codex']) test(provider+' continuous waits require opt-in and stay scoped to the linked chat',async()=>{
+  let now=1,state='idle',turns=0;
+  const runtime={
+    status:()=>({state}),linkExisting:async()=>{state='linked';},close:async()=>{},
+    waitExisting:async({timeoutMs})=>{assert.ok(timeoutMs<=45000);return {receipt:String(++turns),instruction:'check'};},
+    replyExisting:async({receipt})=>{assert.equal(receipt,String(turns));return {state:'completed'};},
+  };
+  const s=createServer({provider,runtime,now:()=>now,identify:({params})=>({localIdentity:params.id,workspace:process.cwd()}),
+    requestSetup:async()=>({provider,workspace:process.cwd()})});
+  const call=(args,id='a')=>s.call('wait_for_phone',args,{id});
+  const next={continueListening:true};
+  await s.call('link_this_chat',{},{id:'a'});await tick();
+  assert.equal((await call(next)).listening,false);
+  await assert.rejects(call({listenMinutes:61}));
+  await assert.rejects(call({listenMinutes:5,stop:true}));
+  for(let n=1;n<=3;n++){
+    const turn=await call(n===1?{listenMinutes:2}:next);
+    assert.equal(turn.listening,true);
+    assert.equal(turn.receipt,String(n));
+    await assert.rejects(call(next,'different-chat'));
+    assert.equal((await s.call('reply_to_phone',{receipt:turn.receipt,answer:'done'},{id:'a'})).listening,true);
+    now+=30000;
+  }
+  now+=30000;
+  assert.equal((await call(next)).listening,false);
+  assert.equal(turns,3);
+  runtime.waitExisting=({signal})=>new Promise(resolve=>signal.addEventListener('abort',()=>resolve(null),{once:true}));
+  const pending=call({listenMinutes:1});await tick();
+  assert.equal((await call({stop:true})).listening,false);
+  assert.equal((await pending).listening,false);
+  assert.equal((await call(next)).listening,false);
+  await s.close();
+});
 test('cooperative calls stay bound to the verified chat and cancellation stops a waiter', async () => {
   let state='idle', calls=0, disconnected=0;
   const runtime={status:()=>({state}),linkExisting:async input=>{assert.equal(input.localIdentity,'codex:thread-a');state='linked';},
@@ -215,7 +248,7 @@ test('portable Codex manifest is schema-declared and cache version matches Claud
   assert.equal(mcp.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
   assert.equal(mcp.mcpServers['fleet-connect'].type, 'stdio');
   assert.equal(plugin.version, claude.version);
-  assert.equal(plugin.version, '0.1.8');
+  assert.equal(plugin.version, '0.1.9');
   assert.equal(
     require('node:fs').existsSync(require('node:path').join(__dirname, '.codex-plugin/plugin.json')),
     false,

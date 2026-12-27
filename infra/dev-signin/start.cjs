@@ -5,7 +5,10 @@ const {execFileSync}=require('node:child_process');const {createRequire}=require
 const repo=path.resolve(__dirname,'../..'),req=createRequire(path.join(repo,'apps/control/dist/main.js'));
 const {PGlite}=req('@electric-sql/pglite'),{migrate}=req('./database'),{HostedDevices}=req('./hosted-devices'),{HostedBrokers}=req('./hosted-broker'),{HostedEvents}=req('./hosted-events'),{createHostedHttp}=req('./hosted-http');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-local-dev-'));
-const ownerHtml=fs.readFileSync(path.join(__dirname,'owner.html')),ownerJs=fs.readFileSync(path.join(__dirname,'owner.js'));
+const managerMode=process.argv.includes('--manager');
+const template=fs.readFileSync(path.join(__dirname,'owner.html'),'utf8');
+const ownerHtml=managerMode?template.replace('Return to your chat to continue.', '<a href="/dev/manager">Open voice manager</a>'):template;
+const ownerJs=fs.readFileSync(path.join(__dirname,'owner.js'));
 const ssl=process.env.FLEET_DEV_OPENSSL||(process.platform==='win32'?'C:/Program Files/Git/usr/bin/openssl.exe':'openssl');
 const { generateCatalog } = require('./catalog.cjs');
 let db,ownerServer,deviceServer;
@@ -57,8 +60,10 @@ async function main(){
   deviceServer=https.createServer({key,cert},(q,r)=>{if(!deviceOrigin||q.headers.host!==new URL(deviceOrigin).host)return deny(r);deviceApp(q,r)});
   const op=await listen(ownerServer),dp=await listen(deviceServer);ownerOrigin='https://127.0.0.1:'+op;deviceOrigin='https://127.0.0.1:'+dp;
   store=new HostedDevices(db,ownerOrigin);const brokers=new HostedBrokers(store),events=new HostedEvents(db);const apps=createHostedHttp(store,async token=>{if(token!==assertion)throw Error('denied');return localOwner},ownerOrigin,brokers,events,undefined,undefined,{deviceOrigin});ownerApp=apps.owner;deviceApp=apps.device;
-  const catalog=generateCatalog(dir,deviceOrigin,ownerOrigin);
+  if(managerMode) await require('./manager.cjs').mount(ownerApp,brokers,q=>cookie(q,sessions),req);
+  const catalog=generateCatalog(dir,deviceOrigin,ownerOrigin,false,managerMode);
+  if(managerMode) console.log('After approval open the voice manager in the same browser:',ownerOrigin+'/dev/manager');
   console.log('Local Fleet development service is ready. Data and local PC sign-in expire when it stops.');console.log('Temporary catalog:',catalog);console.log('Codex: codex plugin marketplace add "'+catalog+'" then codex plugin add fleet-connect@fleet');console.log('Claude: claude plugin marketplace add "'+catalog+'" then claude plugin install fleet-connect@fleet');console.log('Start a new plugin session after installation. Press Ctrl+C to stop.');
 }
 async function close(){await Promise.all([stop(ownerServer),stop(deviceServer)]);await db?.close();try{fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100})}catch{console.error('Temporary browser profile could not be removed; close the local browser and remove its temporary directory.') }}
-main().then(()=>{for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>void close().finally(()=>process.exit(0)))}).catch(()=>{console.error('Local development service failed to start.');void close().finally(()=>process.exit(1))});
+main().then(()=>{for(const signal of ['SIGINT','SIGTERM','disconnect'])process.once(signal,()=>void close().finally(()=>process.exit(0)))}).catch(()=>{console.error('Local development service failed to start.');void close().finally(()=>process.exit(1))});

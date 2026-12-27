@@ -12,7 +12,7 @@ export function managerVoice(brokers:HostedBrokers,owner:HostedOwner) {
   return {
     version:async()=> (await devices.manager(owner))?.version,
     async send(version:string,message:string,authorized:()=>boolean,
-      deliver:(text:string,valid:()=>Promise<boolean>)=>Promise<void>) {
+      deliver:(text:string,valid:()=>Promise<boolean>)=>Promise<void>, deferred?:()=>void) {
       if (!authorized() || destructiveIntent(message)) return 'Cannot send this instruction by voice.';
       const current=async()=>authorized() && (await devices.manager(owner))?.version===version && authorized();
       const choice=await devices.manager(owner);
@@ -35,6 +35,7 @@ export function managerVoice(brokers:HostedBrokers,owner:HostedOwner) {
            receipt.idempotencyKey!==idempotencyKey || !await current()) return uncertain;
         if('response' in receipt && typeof receipt.response==='string' && receipt.response.trim())
           return 'Manager '+row.displayName+': '+receipt.response;
+        deferred?.();
         return 'Instruction accepted by manager '+row.displayName+'.';
       } catch { return uncertain; }
     }

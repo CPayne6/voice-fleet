@@ -1,5 +1,33 @@
 # Hosted owner and device ingress
 
+## Automatic enrollment on a trusted workstation
+
+An operator can run one Fleet launcher for one account, provider and canonical project directory. The phone can then request empty, Fleet-managed sessions under **Session managers**. Each new session gets its own binding and can receive instructions directly from the approved voice manager. The provider starts on the first instruction. Existing Claude Code, Codex and Agent of Empires chats still require their own links.
+
+This path requires the hosted service and launcher to share loopback networking. Use a trusted workstation, a private account and a dedicated, non-sensitive project. The launcher is trusted to choose the configured local workspace and installed provider executable. The server verifies its credential and workspace digest. There is no remote attestation or OS isolation against code running as that user. Keep the launcher profile, deployment settings and state outside the project, inaccessible to models and other users. Do not expose the loopback port or log Authorization headers or request bodies.
+
+1. From the connector package directory on Linux, prepare private storage and a distinct 32-byte provisioning token. Use new paths for every launcher.
+
+   ```sh
+   umask 077
+   mkdir -p /private/fleet/atlas/state
+   node -e "require('node:fs').writeFileSync('/private/fleet/atlas/token',require('node:crypto').randomBytes(32).toString('base64url'),{flag:'wx',mode:0o600})"
+   node agent-launcher.cjs init /private/fleet/atlas/profile https://YOUR_DEVICE_ORIGIN codex atlas /projects/atlas /private/fleet/atlas/state
+   ```
+
+2. The last command prints the project, provider, proof hash and workspace hash. Add the authenticated owner's exact `issuer` and `subject` to that JSON object and put it in the `launchers` array of a private JSON file. Point `FLEET_AGENT_LAUNCHERS_FILE` at its absolute path. Keep the generated private profile local. Only the helper needs its proof.
+3. Configure a separate entry under `connectors` in the private `FLEET_HOSTED_ENVIRONMENTS_FILE`. Use the same issuer and subject, `name` of `workstation`, `driver` of `http-environment`, `projects` of `["atlas"]`, `allowProvision` set to true, `baseUrl` of `http://127.0.0.1:3416`, `timeoutMs` of 20000 and `token` set to the contents of the token file. Keep both JSON files owner-only (0600). Use the same account for both entries, with separate credentials for each launcher. Restart hosted Fleet.
+4. Run `node launcher-server.cjs /private/fleet/atlas/profile /private/fleet/atlas/token 3416` as the trusted local agent user. Keep this service running. On the signed-in phone, choose and save a voice manager with follow-up permission. In **Future agents**, review the project and provider and select **Allow future agents**. Answer sharing is off by default. New agents have no edit permission and cannot become managers.
+5. In **Session managers**, allow creation for `atlas` on `workstation`. Choose **Create session**. Look for the requested name with a short session suffix under **Paired agents**. Wait for it to come online before delegating. A name only identifies the display label. Delegation must use the binding, exact session and generation. Creation carries no task text. A manager can target at most 20 sessions.
+
+Each enrollment ticket expires after 60 seconds and is bound to one fresh agent credential. Reusing a successful creation key returns its original receipt. The launcher keeps private request records and resumes registered agents on restart. An interrupted enrollment with no receipt stays blocked. Check the paired list for an orphan and revoke it before creating a replacement. Stop the listener with SIGINT or SIGTERM. Retain the state directory for safe restarts.
+
+**Revoke access** under Session managers prevents further creation through that grant. **Revoke launcher** or saving new manager settings invalidates the project grant and its descendants. Neither action recalls work already accepted. Remove a retired profile and state only after revoking access and stopping the listener. AoE remains a separate create-only option.
+
+Offline checks after a build are `node --test apps/control/dist/hosted-launchers.test.js` and `node infra/hosted-ui-check/launcher.cjs`. They use temporary storage, simulated identity and a scripted provider.
+
+## Service configuration
+
 For a read-only configuration checklist, see [operator readiness](SETUP.md#optional-operator-readiness-checklist). It does not verify real phone or provider access.
 
 The hosted control entrypoint is `node apps/control/dist/hosted-main.js`. It requires a PostgreSQL database (`PGHOST` and standard `PG*` settings), `CF_ACCESS_TEAM`, `CF_ACCESS_AUD`, `FLEET_HOSTED_OWNER_ORIGIN`, and `FLEET_HOSTED_DEVICE_ORIGIN`. The origins must be distinct HTTPS origins without paths. The process listens only on loopback: owner port 3210 and device port 3212 by default, configurable with `FLEET_HOSTED_OWNER_PORT` and `FLEET_HOSTED_DEVICE_PORT`.

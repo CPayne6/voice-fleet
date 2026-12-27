@@ -53,12 +53,13 @@ function createExisting({ file, hostHash, guard, send = post }) {
       w.resolve(null);
     }
   }
-  function waitExisting({ localIdentity, signal } = {}) {
+  function waitExisting({ localIdentity, signal, timeoutMs=60000 } = {}) {
     checked(localIdentity);
+    if (!Number.isInteger(timeoutMs) || timeoutMs<1 || timeoutMs>60000) throw Error('Invalid wait interval');
     if (waiter || active || locate().member.existingBusy) throw Error('Session busy');
     if (signal?.aborted) return Promise.resolve(null);
     return new Promise((resolve) => {
-      const timeout = setTimeout(cancelWait, 60000);
+      const timeout = setTimeout(cancelWait, timeoutMs);
       const abort = () => cancelWait();
       signal?.addEventListener('abort', abort, { once: true });
       waiter = {
