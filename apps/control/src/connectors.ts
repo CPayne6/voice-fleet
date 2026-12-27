@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { AoeSessionConnector } from '@fleet/core/dist/aoe-connector';
+import { AoeEnvironment } from '@fleet/core/dist/aoe-environment';
 import {
   HttpSessionConnector, SessionConnectorError, type ConnectorRequestOptions, type SessionConnector,
 } from '@fleet/core/dist/session-connector';
@@ -116,6 +117,50 @@ function scoped(connector: SessionConnector, byId: ReadonlyMap<string, SessionSc
   };
 }
 
+/** A manager can provision an empty session only. The paired plugin handles all conversation access. */
+function managed(connector: SessionConnector): SessionConnector {
+  const capabilities = connector.capabilities;
+  if (!capabilities || !connector.provisionSession) invalidConfig();
+  return {
+    capabilities,
+    listSessions: async () => [],
+    inspectProgress: async () => { throw new SessionConnectorError('denied'); },
+    sendFollowUp: async () => { throw new SessionConnectorError('denied'); },
+    async provisionSession(request, options) {
+      const { project, name, idempotencyKey } = request;
+      if (!capabilities.canProvision || !capabilities.projects.includes(project) || !slug(name) ||
+          Object.keys(request).some(key=>!['project','name','idempotencyKey'].includes(key))) {
+        throw new SessionConnectorError('denied');
+      }
+      return connector.provisionSession!({ project, name, idempotencyKey }, options);
+    },
+  };
+}
+
+function environment(entry: Record<string, unknown>): SessionConnector {
+  const fields = ['name', 'driver', 'timeoutMs', 'allowProvision', 'projects'];
+  const { allowProvision = false, projects, timeoutMs } = entry;
+  if (typeof allowProvision !== 'boolean' ||
+      !Array.isArray(projects) || !projects.length || projects.length > 1000 ||
+      (timeoutMs !== undefined && typeof timeoutMs !== 'number')) invalidConfig();
+  if (entry.driver === 'http-environment') {
+    const { baseUrl, token } = settings(entry, [...fields, 'baseUrl', 'token']);
+    if (typeof baseUrl !== 'string' || typeof token !== 'string' || !projects.every(slug)) invalidConfig();
+    return managed(new HttpSessionConnector({ baseUrl, token, timeoutMs,
+      environment: { projects, canProvision: allowProvision, canStart: false, canFollowUp: false } }));
+  }
+  const { socketPath, profile, stateDirectory } = settings(entry, [...fields, 'socketPath', 'profile', 'stateDirectory']);
+  if (typeof socketPath !== 'string' || typeof profile !== 'string' || typeof stateDirectory !== 'string') invalidConfig();
+  const targets = projects.map(project => {
+    const { name, path, tool } = settings(project, ['name', 'path', 'tool']);
+    if (!slug(name) || typeof path !== 'string' || typeof tool !== 'string') invalidConfig();
+    return { name, path, tool };
+  });
+  return managed(new AoeEnvironment({
+    socketPath, profile, stateDirectory, projects: targets, timeoutMs, allowProvision,
+  }));
+}
+
 /** Read only operator-controlled settings. An unset path leaves connectors disabled. */
 export function loadConnectors(): ReadonlyMap<string, SessionConnector> {
   const file = process.env.FLEET_CONNECTORS_FILE;
@@ -134,6 +179,11 @@ export function connectorsFromSettings(input: unknown): ReadonlyMap<string, Sess
     const { connectors } = settings(input, ['connectors']);
     if (!Array.isArray(connectors)) invalidConfig();
     for (const entry of connectors) {
+      if (entry?.driver === 'http-environment' || entry?.driver === 'aoe-environment') {
+        if (!slug(entry.name) || result.has(entry.name) || entry.name === 'paired') invalidConfig();
+        result.set(entry.name, environment(entry));
+        continue;
+      }
       const config = settings(entry, [
         'name', 'driver', 'baseUrl', 'token', 'socketPath', 'timeoutMs', 'sessions',
       ]);

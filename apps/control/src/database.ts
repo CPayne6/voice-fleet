@@ -188,6 +188,19 @@ const migrations = [`
   ALTER TABLE identity.hosted_events ADD COLUMN result text CHECK (result IS NULL OR (kind='completed' AND result IN ('edit_checked_js','edit_checked')) OR (kind='failed' AND result='edit_unavailable'));
 `, `
   ALTER TABLE identity.hosted_events ADD COLUMN claim_token uuid, ADD COLUMN claim_until timestamptz;
+`, `
+  CREATE TABLE identity.hosted_environment_grants (
+    issuer text NOT NULL, subject text NOT NULL, name text NOT NULL,
+    catalog_hash text NOT NULL, version uuid NOT NULL DEFAULT gen_random_uuid(),
+    permissions jsonb, changed_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (issuer,subject,name)
+  );
+`, `
+  CREATE TABLE identity.hosted_provision_requests (
+    issuer text NOT NULL, subject text NOT NULL, name text NOT NULL, request_key text NOT NULL,
+    version uuid NOT NULL, request_hash text NOT NULL, accepted boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (issuer,subject,name,request_key)
+  );
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */

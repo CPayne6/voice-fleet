@@ -3,6 +3,7 @@ export type ExternalSessionState = typeof STATES[number];
 
 export interface ExternalSession {
   id: string;
+  project?: string;
   generation?: string;
   name: string;
   state: ExternalSessionState;
@@ -11,6 +12,7 @@ export interface ExternalSession {
 
 export interface ExternalSessionProgress {
   sessionId: string;
+  project?: string;
   generation?: string;
   state: ExternalSessionState;
   canFollowUp: boolean;
@@ -34,7 +36,29 @@ export interface ConnectorRequestOptions {
   signal?: AbortSignal;
 }
 
+/** A manager can provision an empty session only. */
+export interface EnvironmentCapabilities {
+  readonly projects: readonly string[];
+  readonly canProvision: boolean;
+  readonly canStart: false;
+  readonly canFollowUp: false;
+}
+
+export interface ProvisionSession {
+  project: string;
+  name: string;
+  idempotencyKey: string;
+}
+
+export interface ProvisionSessionReceipt {
+  sessionId: string;
+  idempotencyKey: string;
+  requestId: string;
+}
+
 export interface SessionConnector {
+  readonly capabilities?: EnvironmentCapabilities;
+  provisionSession?(request: ProvisionSession, options?: ConnectorRequestOptions): Promise<ProvisionSessionReceipt>;
   listSessions(options?: ConnectorRequestOptions): Promise<ExternalSession[]>;
   inspectProgress(sessionId: string, options?: ConnectorRequestOptions): Promise<ExternalSessionProgress>;
   sendFollowUp(sessionId: string, followUp: FollowUp, options?: ConnectorRequestOptions): Promise<FollowUpReceipt>;
@@ -63,6 +87,7 @@ export interface HttpSessionConnectorOptions {
   baseUrl: string;
   token: string;
   timeoutMs?: number;
+  environment?: EnvironmentCapabilities;
 }
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -87,6 +112,19 @@ function text(value: unknown, limit: number): value is string {
 
 function id(value: unknown): value is string {
   return text(value, 256) && !/[\u0001-\u001f\u007f]/.test(value);
+}
+
+function alias(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 32 && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value);
+}
+
+/** Provisioning never transports an instruction or an arbitrary provider field. */
+export function checkProvision(request: ProvisionSession, capabilities?: EnvironmentCapabilities): void {
+  if (!capabilities?.canProvision || !capabilities.projects.includes(request?.project)) throw new SessionConnectorError('denied');
+  if (!alias(request.name) || typeof request.idempotencyKey !== 'string' || !KEY_PATTERN.test(request.idempotencyKey) ||
+      Object.keys(request).some(key => !['project', 'name', 'idempotencyKey'].includes(key))) {
+    throw new SessionConnectorError('invalid-request');
+  }
 }
 
 function state(value: unknown): value is ExternalSessionState {
@@ -155,7 +193,10 @@ export class HttpSessionConnector implements SessionConnector {
   readonly #token: string;
   readonly #timeoutMs: number;
 
-  constructor({ baseUrl, token, timeoutMs = 5000 }: HttpSessionConnectorOptions) {
+  readonly #environment?: EnvironmentCapabilities;
+  get capabilities(): EnvironmentCapabilities | undefined { return this.#environment; }
+
+  constructor({ baseUrl, token, timeoutMs = 5000, environment }: HttpSessionConnectorOptions) {
     this.#base = endpoint(baseUrl);
     if (typeof token !== 'string' || token.trim() !== token || !/^[A-Za-z0-9._~+/-]+=*$/.test(token) || token.length > 4096 ||
         !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) {
@@ -163,9 +204,33 @@ export class HttpSessionConnector implements SessionConnector {
     }
     this.#token = token;
     this.#timeoutMs = timeoutMs;
+    if (environment !== undefined) {
+      const { projects, canStart, canFollowUp, canProvision } = environment ?? {};
+      if (!Array.isArray(projects) || !projects.length || projects.length > MAX_SESSIONS ||
+          !Array.from(projects).every(alias) || new Set(projects).size !== projects.length ||
+          typeof canProvision !== 'boolean' || canStart !== false || canFollowUp !== false) {
+        throw new SessionConnectorError('invalid-config');
+      }
+      this.#environment = Object.freeze({ projects: Object.freeze([...projects]), canStart, canFollowUp, canProvision });
+    }
+  }
+
+  async provisionSession(request: ProvisionSession, options?: ConnectorRequestOptions): Promise<ProvisionSessionReceipt> {
+    checkProvision(request, this.#environment);
+    const { project, name, idempotencyKey } = request;
+    const url = new URL('v1/environments/provision', this.#base);
+    const receipt = object(await this.#request(url, 202, options, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ project, name }),
+    }));
+    if (receipt.project !== project || receipt.name !== name || receipt.idempotencyKey !== idempotencyKey ||
+        !id(receipt.requestId) || !id(receipt.sessionId)) invalidResponse();
+    return { sessionId: receipt.sessionId, requestId: receipt.requestId, idempotencyKey };
   }
 
   async listSessions(options?: ConnectorRequestOptions): Promise<ExternalSession[]> {
+    if (this.#environment) throw new SessionConnectorError('denied');
     const url = new URL('v1/sessions', this.#base);
     const { sessions } = object(await this.#request(url, 200, options));
     if (!Array.isArray(sessions) || sessions.length > MAX_SESSIONS) invalidResponse();
@@ -175,6 +240,7 @@ export class HttpSessionConnector implements SessionConnector {
   }
 
   async inspectProgress(sessionId: string, options?: ConnectorRequestOptions): Promise<ExternalSessionProgress> {
+    if (this.#environment) throw new SessionConnectorError('denied');
     if (!id(sessionId)) throw new SessionConnectorError('invalid-request');
     const url = new URL('v1/sessions/progress', this.#base);
     url.searchParams.set('sessionId', sessionId);
@@ -190,6 +256,7 @@ export class HttpSessionConnector implements SessionConnector {
   }
 
   async sendFollowUp(sessionId: string, followUp: FollowUp, options?: ConnectorRequestOptions): Promise<FollowUpReceipt> {
+    if (this.#environment) throw new SessionConnectorError('denied');
     const { message, idempotencyKey, expectedGeneration } = followUp;
     const guarded = expectedGeneration !== undefined;
     if ((guarded && !id(expectedGeneration)) || !id(sessionId) || !text(message, MAX_MESSAGE_LENGTH) || typeof idempotencyKey !== 'string' ||

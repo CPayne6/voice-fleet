@@ -1,6 +1,6 @@
 # External session connector v1
 
-Fleet can query existing sessions through a trusted backend adapter. The adapter owns the session, history, workspace and execution. This connector can list sessions, read progress and submit a follow-up to an existing session. Creating or reviving a session is outside this contract.
+Fleet can query sessions through a trusted backend adapter. The adapter owns the session, history, workspace and execution. The original `http` and `aoe` drivers keep their fixed session allowlists. [Provisioning environments](#provisioning-environments) can only create empty sessions. Fleet Connect handles instructions and replies.
 
 Construct `HttpSessionConnector({ baseUrl, token, timeoutMs })` in a trusted server process from operator-controlled configuration. Keep the bearer token server-side and restrict it to the allowed account and sessions. The configured URL may include a deployment path prefix. Fleet uses normal HTTPS certificate validation. Plain HTTP is limited to the literal loopback addresses `127.0.0.1` and `[::1]`. User input and backend responses must never supply the backend URL or token.
 
@@ -43,7 +43,7 @@ For providers that support guarded reads, add the exact provider-issued generati
 
 Enable `requireGeneration: true` in the corresponding [example adapter grant](../examples/http-adapter/README.md) first. The grant supplies the read echo and rejects ordinary writes. Change the private Fleet setting and restart control. To enable guarded writes, explicitly opt in on both sides and use an adapter that supports guarded follow-ups. Until both ends agree, writes fail closed. Updating a pin for a replacement is an explicit operator action. Keep old requests bound to their original generation.
 
-For pinned entries Fleet also requires an exact generation echo in both list and progress responses. A missing or different echo hides the alias from the list or makes its status unavailable. Reconnecting preserves the configured pin. Fleet speaks only configured aliases and fixed state labels. Update the adapter to provide both read echoes before using a pin. Unpinned entries keep ordinary v1 reads and writes. Use unpinned writes only when the provider guarantees immutable targets. AoE remains read-only.
+For pinned entries Fleet also requires an exact generation echo in both list and progress responses. A missing or different echo hides the alias from the list or makes its status unavailable. Reconnecting preserves the configured pin. Fleet speaks only configured aliases and fixed state labels. Update the adapter to provide both read echoes before using a pin. Unpinned entries keep ordinary v1 reads and writes. Use unpinned writes only when the provider guarantees immutable targets. The original `aoe` driver remains read-only.
 
 ### Compose
 
@@ -82,7 +82,70 @@ Keep the raw AoE daemon socket out of publicly reachable containers, including c
 
 With a configured connector, say “list sessions on work” or “check session review on work” using the configured names. “Tell session build on work to check the tests” requires an opted-in, running HTTP session.
 
-## Wire protocol
+## Provisioning environments
+
+A manager creates an empty session on a project you approve. It has no permission to list conversations, send tasks, answer prompts or return results. The agent connects separately using [Fleet Connect](../packages/fleet-connect/PLUGIN.md). A provisioning receipt does not mean the agent has connected.
+
+On a private, single-owner server use the same owner-only file as above. Configure Access and pin `FLEET_PLUGIN_OWNER_SUB` to the verified account subject. Hosted accounts require separate per-owner enrollment. Never expose the AoE owner socket to a public service. Reserve the name `paired` for linked agents.
+
+Set `allowProvision` to true only after selecting trusted workspaces and agent configurations. It defaults to false. The manager settings reject `allowStart` and `allowFollowUp`. The following entries are independent.
+
+```json
+{
+  "connectors": [
+    {
+      "name": "lab",
+      "driver": "http-environment",
+      "baseUrl": "https://manager.example.invalid",
+      "token": "<account-scoped token>",
+      "projects": ["atlas"],
+      "allowProvision": true
+    },
+    {
+      "name": "local",
+      "driver": "aoe-environment",
+      "socketPath": "/run/user/1000/aoe/api.sock",
+      "stateDirectory": "/home/operator/.local/state/fleet/aoe",
+      "profile": "default",
+      "projects": [{"name":"atlas","path":"/home/operator/work/atlas","tool":"codex"}],
+      "allowProvision": true
+    }
+  ]
+}
+```
+
+For [AoE](AOE.md), use a private Linux process and a dedicated owner-only state directory with mode 0700. Project paths, profiles and tools come only from operator settings. A structured ACP agent may have its own plugin and authorization requirements.
+
+1. Say “Fleet, list environments” or “Fleet, describe environment lab.”
+2. Say “Fleet, start agent build on lab for project atlas.” Leave out the task.
+3. Confirm from the same phone with “Fleet, confirm start build on lab.”
+4. Check that the new agent has independently linked to Fleet. Select its approved agent connection for instructions and status. If the provisioning result is uncertain, inspect the manager before trying again.
+
+### Implement another provisioning backend
+
+Use the [SessionConnector](../packages/fleet/src/session-connector.ts) `provisionSession({project,name,idempotencyKey}, options?)` method. The only management grant is `canProvision`, limited to approved projects. `canStart` and `canFollowUp` must both be false. Honor the abort signal before admission. Never send a task, workspace path or terminal arguments in the request.
+
+The HTTP manager uses a dedicated route, relative to the configured prefix. It sends a bearer grant scoped to one account and its authorized projects.
+
+```http
+POST /v1/environments/provision HTTP/1.1
+Authorization: Bearer <project-scoped-bearer-token>
+Content-Type: application/json
+Idempotency-Key: turn-42
+
+{"project":"atlas","name":"build"}
+```
+
+```http
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+
+{"project":"atlas","name":"build","sessionId":"s1","requestId":"r1","idempotencyKey":"turn-42"}
+```
+
+Resolve the project alias locally. Atomically reserve the name and key under the account and project before creating anything. Keep that record across restarts. Return the same receipt for an identical replay and 409 for a conflicting use of the key. The client verifies the echoed project, name and key. It never retries automatically. Test mismatched receipts, denied projects and lost responses with the [HTTP fixtures](../packages/fleet/src/session-connector.test.ts).
+
+## Direct agent wire protocol
 
 Paths below are relative to the configured prefix. Every request carries `Authorization: Bearer <token>` and accepts `application/json`. Responses use UTF-8 JSON. A state is one of `idle`, `running`, `waiting`, `completed`, `failed` or `cancelled`.
 

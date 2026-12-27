@@ -10,6 +10,10 @@ export type Command =
   | { kind: 'session-steer'; session: SessionSelector; message: string }
   | { kind: 'copilot-prepare'; repo:string; branch:string; goal:string }
   | { kind: 'copilot-confirm' }
+  | { kind: 'environment-list' }
+  | { kind: 'environment-describe'; connector: string }
+  | { kind: 'environment-prepare'; connector: string; name: string; project: string }
+  | { kind: 'environment-confirm'; connector: string; name: string }
   | { kind: 'connector-session-list'; connector: string }
   | { kind: 'connector-session-status'; connector: string; name: string }
   | { kind: 'connector-session-steer'; connector: string; name: string; message: string }
@@ -64,6 +68,25 @@ function pluginCommand(input: string): Command | null {
 }
 
 function connectorSessionCommand(input: string): Command | null {
+  if (/^list environments[.!?]*$/i.test(input)) return { kind: 'environment-list' };
+  const describe = /^describe environment ([a-z0-9-]+)[.!?]*$/i.exec(input);
+  if (describe) {
+    const connector = normalizeSessionName(describe[1]);
+    return connector ? { kind: 'environment-describe', connector } : { kind: 'unknown' };
+  }
+  const start = /^(?:start|create) agent ([a-z0-9-]+) on ([a-z0-9-]+) (?:for|in) project ([a-z0-9-]+)[.!?]*$/i.exec(input);
+  if (start) {
+    const name = normalizeSessionName(start[1]);
+    const connector = normalizeSessionName(start[2]);
+    const project = normalizeSessionName(start[3]);
+    return name && connector && project ? { kind: 'environment-prepare', name, connector, project } : { kind: 'unknown' };
+  }
+  const confirm = /^confirm start ([a-z0-9-]+) on ([a-z0-9-]+)[.!?]*$/i.exec(input);
+  if (confirm) {
+    const name = normalizeSessionName(confirm[1]);
+    const connector = normalizeSessionName(confirm[2]);
+    return name && connector ? { kind: 'environment-confirm', name, connector } : { kind: 'unknown' };
+  }
   const list = /^list sessions on ([a-z0-9-]+)[.!?]*$/i.exec(input);
   if (list) {
     const connector = normalizeSessionName(list[1]);
@@ -80,7 +103,7 @@ function connectorSessionCommand(input: string): Command | null {
     const name = normalizeSessionName(steer[1]);
     const connector = normalizeSessionName(steer[2]);
     const message = steer[3].trim();
-    if (!name || !connector || !message || message.length > 2000 || /\b(?:on|for) (?:connector|project|session)\b/i.test(message)) {
+    if (!name || !connector || !message || message.length > 2000 || /\b(?:(?:on|for|in) (?:connector|project|environment|session)|(?:start|tell) (?:session|agent))\b/i.test(message)) {
       return { kind: 'unknown' };
     }
     return { kind: 'connector-session-steer', connector, name, message };

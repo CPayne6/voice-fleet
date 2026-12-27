@@ -47,7 +47,15 @@ function planSummary(plan: unknown): string | undefined {
   return total ? `${completed} of ${total} plan steps complete.` : undefined;
 }
 
-async function readSnapshot(socketPath: string, signal: AbortSignal): Promise<unknown> {
+interface Provision {
+  profile: string;
+  path: string;
+  tool: string;
+  title: string;
+  idempotency_key: string;
+}
+
+export async function aoeRequest(socketPath: string, signal: AbortSignal, mutation?: Provision) {
   const uid = os.userInfo().uid;
   const directory = posix.dirname(socketPath);
   const [parent, socket, resolved] = await Promise.all([fs.lstat(directory), fs.lstat(socketPath), fs.realpath(directory)]);
@@ -57,15 +65,27 @@ async function readSnapshot(socketPath: string, signal: AbortSignal): Promise<un
   }
   signal.throwIfAborted();
   const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
-    http.get({ socketPath, path: '/api/sessions?state=live', agent: false, signal,
-      headers: { Host: 'localhost', Accept: 'application/json' } }, resolve).on('error', reject);
+    const headers = { Host: 'localhost', Accept: 'application/json' };
+    if (!mutation) {
+      http.get({ socketPath, path: '/api/sessions?state=live', agent: false, signal, headers }, resolve).on('error', reject);
+      return;
+    }
+    // Never forward arbitrary fields, instructions or extra agent arguments.
+    const { profile, path, tool, title, idempotency_key } = mutation;
+    const body = JSON.stringify({ profile, path, tool, agent_name: tool, title, idempotency_key, title_typed: true, view: 'structured' });
+    http.request({ socketPath, path: '/api/sessions', agent: false, signal, method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } },
+    resolve).on('error', reject).end(body);
   });
   try {
     const status = response.statusCode;
     if (status === 401 || status === 403) throw new SessionConnectorError('denied', status);
-    if (status !== 200) throw new SessionConnectorError('unavailable', status);
+    if (mutation && status === 409) throw new SessionConnectorError('conflict', status);
+    if (mutation && status === 404) throw new SessionConnectorError('not-found', status);
+    if (status !== 200 && !(mutation && status === 201)) throw new SessionConnectorError('unavailable', status);
     const headers = response.headers;
-    if (!headers['aoe-runtime-epoch'] || !/^\d+$/.test(String(headers['aoe-runtime-revision'])) ||
+    const epoch = headers['aoe-runtime-epoch'];
+    if (typeof epoch !== 'string' || !epoch || !/^\d+$/.test(String(headers['aoe-runtime-revision'])) ||
         headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') invalid();
     const chunks: Buffer[] = [];
     let size = 0;
@@ -74,7 +94,7 @@ async function readSnapshot(socketPath: string, signal: AbortSignal): Promise<un
       if (size > MAX_BYTES) invalid();
       chunks.push(chunk);
     }
-    try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); }
+    try { return { epoch, data: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))) as unknown }; }
     catch { invalid(); }
   } finally { response.destroy(); }
 }
@@ -110,7 +130,7 @@ export class AoeSessionConnector implements SessionConnector {
     const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
     try {
       signal.throwIfAborted();
-      const data = await readSnapshot(this.socketPath, signal);
+      const { data } = await aoeRequest(this.socketPath, signal);
       signal.throwIfAborted();
       if (!data || typeof data !== 'object' || !('sessions' in data) || !Array.isArray(data.sessions)) invalid();
       const seen = new Set<string>();

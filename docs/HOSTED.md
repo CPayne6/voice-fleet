@@ -24,6 +24,35 @@ Only after verifying that exact pinned archive supports local `--allow-edits`, t
 
 These settings describe a deployment; they do not provision Cloudflare, a database, LiveKit, speech recognition, or provider credentials. Test the ingress and recovery procedures in an isolated environment before admitting owners.
 
+## Optional session managers
+
+Management grants only allow creating empty sessions. The manager never receives a task, lists chats, delivers replies or grants access to an agent. For real commands, open Fleet Connect in the new session and approve that session separately. Revoking manager access stops new creation requests. It leaves existing sessions and independently paired agents alone.
+
+On the hosted service set `FLEET_HOSTED_ENVIRONMENTS_FILE` to an absolute path to a private, regular JSON file (mode 600 or 400, up to 64 KiB). Keep it outside the release tree. Use the verified Cloudflare issuer and the owner's exact subject. Each catalog entry belongs to one account. Unassigned accounts never see that entry. Hosted Fleet never reads the single-owner `FLEET_CONNECTORS_FILE` as a shared catalog.
+
+```json
+{
+  "connectors": [{
+    "issuer": "https://team.cloudflareaccess.com",
+    "subject": "<verified-owner-subject>",
+    "name": "lab",
+    "driver": "http-environment",
+    "baseUrl": "https://provider.example.invalid/fleet",
+    "token": "<owner-specific-provision-only-token>",
+    "projects": ["atlas", "web"],
+    "allowProvision": true
+  }]
+}
+```
+
+Replace placeholders locally. Use a separate, narrowly scoped credential for each owner. The server defaults to creation disabled. Only deployment operators can configure endpoints, credentials and project definitions. Never expose a raw daemon socket to an internet-facing control process. See [connector configuration](CONNECTORS.md#management-environments) for the private AoE option and HTTP contract.
+
+On your phone open the authenticated account page at `/login.html`. Under **Session managers**, select the projects to authorize and choose **Allow session creation**. Choose one approved project, enter a short session name and select **Create session**. Pair the new conversation through **Connect agents** when ready. Use **Revoke access** to remove creation access before changing the selection.
+
+The owner API exposes `GET /api/environments` for a redacted catalog. Use the latest `revision` and `version` returned for the entry on every same-origin JSON POST. Under `/api/environments/:name/`, `approve` needs both values plus `projects` and `canProvision: true`, `revoke` needs only those two values, and `provision` adds `project`, `name` and a unique `idempotencyKey`. The first two operations return 204. A 202 confirms the manager accepted creation. If delivery is uncertain, inspect the manager before trying again. The server reserves the request key before dispatch and never automatically repeats an ambiguous request.
+
+Grants persist in PostgreSQL. The server rechecks each grant before and after dispatch. A changed catalog entry invalidates its earlier grant. Restarting the service requires refreshing an already open page. Revocation cannot recall work already accepted by a provider.
+
 ## Linux package and service
 
 Build the Linux archive using `bash infra/host/package.sh` on Linux x86-64, or obtain the matching CI archive and checksum. Verify the checksum before extraction. Install Node 22 at `/usr/bin/node`, provision a dedicated database and application role, and create the unprivileged system user and group `fleet-hosted`. Place each verified, extracted release in its own root-owned directory under `/opt/voice-fleet/releases/`; inspect its `REVISION` and make `/opt/voice-fleet/current` point to that release. Do not point it at an unverified or writable-by-service directory.

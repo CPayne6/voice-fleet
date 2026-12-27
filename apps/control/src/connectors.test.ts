@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { SessionConnectorError } from '@fleet/core/dist/session-connector';
-import { loadConnectors } from './connectors';
+import { connectorsFromSettings, loadConnectors } from './connectors';
 
 const ENV = 'FLEET_CONNECTORS_FILE';
 const token = 'fixture-secret';
@@ -216,4 +216,76 @@ test('exposes only exact configured IDs and aliases and allows opt-in follow-up 
   assert.deepEqual(await connector.sendFollowUp(writableId, followUp),
     { sessionId: writableId, idempotencyKey: 'request-key', requestId: 'accepted' });
   assert.deepEqual(posts, [{ sessionId: writableId, message, key: 'request-key' }]);
+});
+
+test('management permits only explicitly enabled provisioning and never sends instructions', async t => {
+  let writes = 0;
+  const baseUrl = await serve(t, (req, res) => {
+    assert.equal(req.url,'/v1/environments/provision');
+    assert.equal(req.method,'POST');
+    writes++;
+    res.writeHead(202,{'Content-Type':'application/json'});
+    res.end(JSON.stringify({project:'atlas',name:'build',sessionId:'one',idempotencyKey:'k',requestId:'r'}));
+  });
+  const entry = {name:'lab',driver:'http-environment',projects:['atlas'],token,baseUrl};
+  const aoe = {name:'local',driver:'aoe-environment',socketPath:'/private/aoe/api.sock',
+    profile:'default',stateDirectory:'/private/state',projects:[{name:'demo',path:'/work/demo',tool:'codex'}]};
+  const connectors = connectorsFromSettings({connectors:[entry,aoe,setting()]});
+  assert.equal(connectors.get('external-work')!.provisionSession,undefined);
+  const start = {project:'atlas',name:'build',idempotencyKey:'k'};
+  for (const config of [entry,aoe]) {
+    const connector = connectors.get(config.name)!;
+    assert.equal(connector.capabilities!.canProvision,false);
+    await assert.rejects(connector.provisionSession!({...start,project:connector.capabilities!.projects[0]}),denied);
+  }
+  const writer = connectorsFromSettings({connectors:[{...entry,allowProvision:true}]}).get('lab')!;
+  assert.deepEqual(await writer.listSessions(),[]);
+  await assert.rejects(writer.inspectProgress('id'),denied);
+  await assert.rejects(writer.sendFollowUp('id',{message:'hello',idempotencyKey:'k'}),denied);
+  await assert.rejects(writer.provisionSession!({...start,project:'other'}),denied);
+  await assert.rejects(writer.provisionSession!(Object.assign({message:'hello'},start)),denied);
+  assert.equal(writes,0);
+  assert.equal((await writer.provisionSession!(start)).sessionId,'one');
+  assert.equal(writes,1);
+  for (const invalid of [
+    {...entry,driver:'http'}, {...entry,name:'paired'}, {...entry,sessions:[]},
+    {...entry,projects:[]}, {...entry,projects:['demo','demo']}, {...entry,projects:['../secret']},
+    {...entry,allowStart:true}, {...entry,allowFollowUp:true}, {...entry,socketPath:aoe.socketPath},
+    {...aoe,driver:'aoe'}, {...aoe,token}, {...aoe,profile:undefined}, {...aoe,projects:['demo']},
+    {...aoe,projects:[{...aoe.projects[0],command:'arbitrary'}]}, {...aoe,allowFollowUp:true}, {...aoe,allowStart:true},
+  ]) {
+    assert.throws(()=>connectorsFromSettings({connectors:[invalid]}),{code:'invalid-config'});
+  }
+});
+
+test('private environments require an authenticated pinned owner before serving requests', async t => {
+  const loader = require('./connectors') as typeof import('./connectors');
+  const { createApp } = require('./main') as typeof import('./main');
+  t.mock.method(loader, 'loadConnectors', () => connectorsFromSettings({connectors:[{
+    name:'lab',driver:'http-environment',projects:['atlas'],token,baseUrl:'https://backend.example.invalid',
+  }]}));
+  const previous = {CF_ACCESS_TEAM:process.env.CF_ACCESS_TEAM,FLEET_PLUGIN_OWNER_SUB:process.env.FLEET_PLUGIN_OWNER_SUB};
+  t.after(() => {
+    for (const [key,value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.CF_ACCESS_TEAM = 'fixture';
+  delete process.env.FLEET_PLUGIN_OWNER_SUB;
+  const verify = async (value:string) => value;
+  await assert.rejects(createApp(undefined,verify), /authenticated pinned owner/);
+  process.env.FLEET_PLUGIN_OWNER_SUB = 'owner';
+  await assert.rejects(createApp(), /authenticated pinned owner/);
+  const {app,io} = await createApp(undefined,verify);
+  try {
+    await app.listen(0,'127.0.0.1');
+    const account = (await app.getUrl()) + '/api/account';
+    assert.equal((await fetch(account)).status,401);
+    assert.equal((await fetch(account,{headers:{'Cf-Access-Jwt-Assertion':'other'}})).status,403);
+    assert.equal((await fetch(account,{headers:{'Cf-Access-Jwt-Assertion':'owner'}})).status,200);
+  } finally {
+    await io.close();
+    await app.close();
+  }
 });

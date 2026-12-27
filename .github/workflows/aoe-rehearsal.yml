@@ -1,4 +1,4 @@
-name: Agent of Empires read-only rehearsal
+name: Agent of Empires offline rehearsal
 on:
   workflow_dispatch:
   pull_request:
@@ -6,6 +6,7 @@ on:
       - .github/workflows/aoe-rehearsal.yml
       - infra/check-aoe/**
       - packages/fleet/src/aoe-connector*.ts
+      - packages/fleet/src/aoe-environment*.ts
       - apps/control/src/connectors.ts
 permissions:
   contents: read
@@ -24,7 +25,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc -b apps/control
-      - run: node --test packages/fleet/dist/aoe-connector.test.js
+      - run: node --test packages/fleet/dist/aoe-{connector,environment}.test.js
       - name: Verify the pinned upstream Linux release
         run: |
           mkdir -p "$RUNNER_TEMP/aoe-check"
@@ -41,9 +42,9 @@ jobs:
           cp infra/check-aoe/{Dockerfile,run.cjs,fixture.cjs,structured.cjs} "$fixture"
           cp apps/control/dist/connectors.js "$fixture"
           mkdir "$fixture/core"
-          cp packages/fleet/dist/{aoe-connector,session-connector,commands}.js "$fixture/core"
+          cp packages/fleet/dist/{aoe-connector,aoe-environment,session-connector,commands}.js "$fixture/core"
           docker build -t aoe-check:ci "$fixture"
-      - name: Verify Fleet reads and probe upstream ACP behavior offline
+      - name: Verify read-only access and empty ACP provisioning offline
         timeout-minutes: 4
         run: |
           docker run --rm --init --network none --cap-drop ALL --security-opt no-new-privileges \

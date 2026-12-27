@@ -6,7 +6,7 @@ import test, { type TestContext } from 'node:test';
 import { HttpSessionConnector, SessionConnectorError } from './session-connector';
 
 const token = 'fixture-only.token';
-const opaqueId = '../agent/ café+?#%';
+const opaqueId = '../agent/ cafï¿½+?#%';
 const settings = { token };
 
 async function serve(t: TestContext, handler: RequestListener): Promise<string> {
@@ -189,4 +189,53 @@ test('generation checks never fall back to ordinary writes or accept an unbound 
   await assert.rejects(client.sendFollowUp(opaqueId, command), errorCode('invalid-response'));
   await assert.rejects(client.sendFollowUp(opaqueId, command), errorCode('invalid-response'));
   assert.deepEqual(paths, Array(3).fill('/v1/sessions/guarded-follow-ups'));
+});
+
+test('management HTTP provisions an empty session with an explicit project and no agent routes', async t => {
+  const projects = ['atlas'];
+  const environment = { projects, canStart: false, canFollowUp: false, canProvision: true } as const;
+  const request = { project: 'atlas', name: 'build', idempotencyKey: 'start-1' };
+  const receipt = { sessionId: 'worker-1', requestId: 'accepted-1', idempotencyKey: 'start-1' };
+  let mismatch = {};
+  let calls = 0;
+  const baseUrl = await serve(t, (req, res) => {
+    calls++;
+    assert.equal(req.method, 'POST');
+    assert.equal(req.url, '/fleet/v1/environments/provision');
+    assert.equal(req.headers.authorization, 'Bearer ' + token);
+    assert.equal(req.headers['idempotency-key'], request.idempotencyKey);
+    let body = '';
+    req.setEncoding('utf8').on('data', part => { body += part; });
+    req.on('end', () => {
+      assert.deepEqual(JSON.parse(body), { project:'atlas', name:'build' });
+      json(res, 202, { ...receipt, project:'atlas', name:'build', ...mismatch });
+    });
+  }) + '/fleet';
+  const client = new HttpSessionConnector({ token, baseUrl, environment });
+  projects.push('other');
+  assert.deepEqual(client.capabilities, { projects:['atlas'], canStart:false, canFollowUp:false, canProvision:true });
+  await assert.rejects(new HttpSessionConnector({ token, baseUrl }).provisionSession(request), errorCode('denied'));
+  await assert.rejects(client.provisionSession({ ...request, project:'other' }), errorCode('denied'));
+  for (const bad of [{name:'../bad'}, {message:'task'}, {idempotencyKey:'bad key'}]) {
+    await assert.rejects(client.provisionSession({ ...request, ...bad }), errorCode('invalid-request'));
+  }
+  await assert.rejects(client.provisionSession(request, {signal:AbortSignal.abort()}), errorCode('aborted'));
+  await assert.rejects(client.listSessions(), errorCode('denied'));
+  await assert.rejects(client.inspectProgress('id'), errorCode('denied'));
+  await assert.rejects(client.sendFollowUp('id', {message:'task', idempotencyKey:'test'}), errorCode('denied'));
+  assert.equal(calls, 0);
+  assert.deepEqual(await client.provisionSession(request), receipt);
+  for (mismatch of [{project:'other'}, {name:'other'}, {sessionId:''}, {requestId:''}, {idempotencyKey:'bad'}]) {
+    await assert.rejects(client.provisionSession(request), errorCode('invalid-response'));
+  }
+  assert.equal(calls, 6);
+});
+
+test('HTTP provisioning never retries an uncertain write', async t => {
+  let count = 0;
+  const baseUrl = await serve(t, (_req, res) => { count++; res.destroy(); });
+  const client = new HttpSessionConnector({ token, baseUrl,
+    environment: { projects:['atlas'], canStart:false, canFollowUp:false, canProvision:true } });
+  await assert.rejects(client.provisionSession({project:'atlas',name:'login',idempotencyKey:'start-2'}), errorCode('unavailable'));
+  assert.equal(count, 1);
 });

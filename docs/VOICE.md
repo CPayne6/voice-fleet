@@ -2,6 +2,23 @@
 
 These are proposed interactions and acceptance checks, not observed behavior. Job names and wording are illustrative. Spoken updates should be concise, vary naturally, and leave space for the user to respond. Ask one question at a time and stop speaking after it. [Google conversation design](https://developers.google.com/assistant/conversation-design/learn-about-conversation); [OpenAI Realtime prompting guide](https://developers.openai.com/cookbook/examples/realtime_prompting_guide).
 
+## Run an agent in a configured environment
+
+Use the authenticated headset call with a [configured environment](CONNECTORS.md). Hosted users see only the environments approved for their account. A manager such as [AoE](AOE.md) can create an agent. The agent’s own paired Fleet plugin handles all instructions, status and completion reports.
+
+With a configured environment called `lab` and an allowed project called `atlas`, try the following turns.
+
+1. “Fleet, list environments.”
+2. “Fleet, describe environment lab.” Listen for allowed projects and permission to create agents.
+3. “Fleet, start agent scout on lab for project atlas.” Leave out the task.
+4. Listen for Fleet to repeat the agent, environment and project. If correct, say “Fleet, confirm start scout on lab” on the same call within thirty seconds.
+5. **Connection pending** means the manager accepted creation. Link Fleet Connect from that exact agent and approve follow-ups for the intended account. A matching name alone cannot link the agent.
+6. “Fleet, list sessions on paired.” Use the unique plugin name you just approved, which may differ from the manager name.
+7. “Fleet, check session scout on paired.”
+8. “Fleet, tell session scout on paired to check the layout.” Wait for the agent’s own result. Instruction acceptance only confirms delivery.
+
+Use the configured wake phrase for changes and confirmations. With manual Send, read-only queries can omit it. A new start request replaces your pending request. Disconnecting or waiting thirty seconds cancels it. Changing the environment grant invalidates a pending confirmation. If creation is uncertain, check the manager before trying again. Duplicate plugin names block follow-ups.
+
 ## Live update
 
 **Assistant:** “The dashboard job finished. Want the quick version?”  

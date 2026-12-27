@@ -11,7 +11,12 @@ import type { ControlTransport } from '@fleet/voice/dist/commands';
 import type { LinkedPlugins } from './plugins';
 
 type Room = Awaited<ReturnType<typeof import('@fleet/voice').joinVoice>>;
-type ConnectorVoiceControls = Pick<ControlTransport, 'listConnectorSessions' | 'connectorSessionStatus' | 'steerConnectorSession'>;
+type ConnectorVoiceControls = Pick<ControlTransport, 'listConnectorSessions' | 'connectorSessionStatus' | 'steerConnectorSession'
+  | 'listEnvironments' | 'describeEnvironment' | 'prepareAgent' | 'confirmAgent'>;
+type PendingStart = {
+  key: string; name: string; project: string; connector: SessionConnector;
+  expires: number; timer: NodeJS.Timeout; confirming?: boolean;
+};
 type ResolvedConnectorSession = { connector: SessionConnector; session: ExternalSession } | { message: string };
 
 /** Only fixed same-turn result labels are spoken; provider text is never projected. */
@@ -98,6 +103,13 @@ export class VoiceRoom {
   private readonly roomName = 'fleet-' + randomUUID();
   private readonly sessions = new Map<string,number>();
   private readonly readyPhones = new Set<string>();
+  private readonly starts = new Map<string, PendingStart>();
+  private readonly preparing = new Map<string, symbol>();
+  private clearStart(identity: string) {
+    this.preparing.delete(identity);
+    clearTimeout(this.starts.get(identity)?.timer);
+    this.starts.delete(identity);
+  }
   private authorized(identity:string) {
     if ((this.sessions.get(identity) ?? 0) > Date.now()) return true;
     this.sessions.delete(identity);
@@ -108,7 +120,8 @@ export class VoiceRoom {
     private readonly approvals?: Pick<ApprovalStore,'pending'>,
     private readonly connectors: ReadonlyMap<string, SessionConnector> = new Map(),
     private readonly plugins?: LinkedPlugins,
-    private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>, private readonly pairedEvents?: Pick<PairedEvents,'pending'|'markDelivered'|'release'> & {valid?:(event:PairedEvent,token:string)=>Promise<boolean>;claim?:(event:PairedEvent)=>Promise<string|null>;confirm?:(event:PairedEvent,token:string)=>Promise<boolean>;unclaim?:(event:PairedEvent,token:string)=>Promise<void>}, private readonly hostedOnly = false, private readonly copilotControls?: {prepare:(identity:string,repo:string,branch:string,goal:string)=>Promise<string>;confirm:(identity:string,authorized:()=>boolean)=>Promise<string>}) {}
+    private readonly pairedConnector?: (name:string)=>Promise<SessionConnector | undefined>, private readonly pairedEvents?: Pick<PairedEvents,'pending'|'markDelivered'|'release'> & {valid?:(event:PairedEvent,token:string)=>Promise<boolean>;claim?:(event:PairedEvent)=>Promise<string|null>;confirm?:(event:PairedEvent,token:string)=>Promise<boolean>;unclaim?:(event:PairedEvent,token:string)=>Promise<void>}, private readonly hostedOnly = false, private readonly copilotControls?: {prepare:(identity:string,repo:string,branch:string,goal:string)=>Promise<string>;confirm:(identity:string,authorized:()=>boolean)=>Promise<string>},
+    private readonly ownerEnvironments?: () => Promise<ReadonlyMap<string, SessionConnector>>) {}
 
   private async approvalPrompt(job: Job, pending?: ReturnType<ApprovalStore['pending']>) {
     const approval = (await (pending ?? this.approvals?.pending()))?.find(item => item.jobId === job.id);
@@ -204,10 +217,79 @@ export class VoiceRoom {
 
   private connectorVoiceControls(): ConnectorVoiceControls {
     return {
+      listEnvironments: async () => {
+        const names = [...await this.environments()]
+          .filter(([key, connector]) => this.environmentName(key) && connector.capabilities)
+          .map(([key]) => key).sort();
+        return names.length ? 'Environments: '+names.slice(0,10).join(', ')+'. Say describe environment and its name.'
+          : 'No environments available. Try list sessions on paired.';
+      },
+      describeEnvironment: async key => {
+        const connector = await this.environment(key);
+        const permissions = connector?.capabilities;
+        if (!permissions) return 'Unknown environment.';
+        const projects = permissions.projects.filter(name => normalizeSessionName(name) === name);
+        return 'Environment '+key+'. '+(projects.length ? 'Projects: '+projects.slice(0,10).join(', ')+'. ' : 'No projects. ')
+          +(permissions.canProvision && connector.provisionSession && projects.length ? 'Agent creation allowed.' : 'Agent creation disabled.')
+          +' For tasks and status use a paired plugin.';
+      },
+      prepareAgent: async (identity, key, name, project) => {
+        this.clearStart(identity);
+        const ticket = Symbol();
+        this.preparing.set(identity, ticket);
+        const connector = await this.environment(key);
+        if (this.preparing.get(identity) !== ticket) return 'Start request cancelled.';
+        this.preparing.delete(identity);
+        if (!this.authorized(identity) || !connector?.capabilities?.canProvision || !connector.provisionSession ||
+            !connector.capabilities.projects.includes(project))
+          return 'Cannot start that agent. Check the environment and allowed project.';
+        const timer = setTimeout(() => this.clearStart(identity), 30000).unref();
+        this.starts.set(identity, { key, name, project, connector, expires: Date.now()+30000, timer });
+        return 'Create '+name+' on '+key+' for project '+project+'? Within thirty seconds, say your wake phrase, then confirm start '+name+' on '+key+'.';
+      },
+      confirmAgent: (identity, key, name) => this.confirmAgent(identity, key, name),
       listConnectorSessions: connector => this.listExternalSessions(connector),
       connectorSessionStatus: (connector, name) => this.checkExternalSession(connector, name),
-      steerConnectorSession: (id, connector, name, message) => this.steerExternalSession(id, connector, name, message),
+      steerConnectorSession: (id, connector, name, message, identity) => this.steerExternalSession(id, connector, name, message, identity),
     };
+  }
+
+  private async environments(): Promise<ReadonlyMap<string, SessionConnector>> {
+    if (!this.hostedOnly) return this.connectors;
+    return await this.ownerEnvironments?.() ?? new Map();
+  }
+
+  private environmentName(key: string) {
+    return key !== 'paired' && (!this.hostedOnly || key !== 'copilot') && normalizeSessionName(key) === key;
+  }
+
+  private async environment(key: string) {
+    return this.environmentName(key) ? (await this.environments()).get(key) : undefined;
+  }
+
+  private async confirmAgent(identity: string, key: string, name: string): Promise<string> {
+    const pending = this.starts.get(identity);
+    const denied = 'No matching start request. Repeat the full request first.';
+    if (!pending || pending.confirming || pending.name !== name || pending.key !== key) return denied;
+    const { connector, project } = pending;
+    // Consume the confirmation before any asynchronous I/O. Never retry uncertain delivery.
+    pending.confirming = true;
+    const valid = async () => await this.environment(key) === connector && this.starts.get(identity) === pending
+      && this.authorized(identity) && pending.expires > Date.now()
+      && connector.capabilities?.canProvision && connector.capabilities.projects.includes(project);
+    if (!await valid() || !connector.provisionSession) return denied;
+    this.clearStart(identity);
+    const idempotencyKey = randomUUID();
+    try {
+      const receipt = await connector.provisionSession({name, project, idempotencyKey});
+      if (receipt.sessionId && receipt.requestId && receipt.idempotencyKey === idempotencyKey &&
+          await this.environment(key) === connector && this.authorized(identity))
+        return 'Creation accepted for '+name+' on '+key+'. Connection pending. Link the plugin in that agent, then say list sessions on paired.';
+    } catch (error) {
+      if (error instanceof SessionConnectorError && ['denied','conflict','invalid-request'].includes(error.code))
+        return 'The environment rejected this start request.';
+    }
+    return 'Creation not confirmed. Check the environment before trying again.';
   }
 
   private sessionVoiceControls(): Pick<ControlTransport,'projects'|'ambiguousProject'|'listSessions'|'sessionStatus'|'steerSession'|'steer'> {
@@ -223,7 +305,7 @@ export class VoiceRoom {
 
   private async externalConnector(key: string): Promise<SessionConnector | undefined> {
     if (normalizeSessionName(key) !== key) return undefined;
-    const configured = this.connectors.get(key);
+    const configured = this.hostedOnly ? await this.environment(key) : this.connectors.get(key);
     const paired = await this.pairedConnector?.(key);
     return configured && paired ? undefined : configured ?? paired;
   }
@@ -231,6 +313,7 @@ export class VoiceRoom {
   private async listExternalSessions(key: string): Promise<string> {
     const connector = await this.externalConnector(key);
     if (!connector) return 'Unknown connector.';
+    if (connector.capabilities) return 'This environment only creates agents. Say list sessions on paired.';
     try {
       const counts = new Map<string, number>();
       for (const session of await connector.listSessions()) {
@@ -248,6 +331,7 @@ export class VoiceRoom {
   private async resolveExternalSession(key: string, name: string): Promise<ResolvedConnectorSession> {
     const connector = await this.externalConnector(key);
     if (!connector) return { message: 'Unknown connector.' };
+    if (connector.capabilities) return { message: 'Use the agent plugin for status or instructions. Say list sessions on paired.' };
     if (normalizeSessionName(name) !== name) return { message: 'Use an exact session name.' };
     try {
       const matches = (await connector.listSessions()).filter(session => session.name === name);
@@ -264,7 +348,8 @@ export class VoiceRoom {
     if ('message' in target) return target.message;
     try {
       const progress = await target.connector.inspectProgress(target.session.id);
-      if (progress.sessionId !== target.session.id || !Object.hasOwn(externalStatus, progress.state)) {
+      if (progress.sessionId !== target.session.id || !Object.hasOwn(externalStatus, progress.state) ||
+          (key === 'paired' && target.session.generation && progress.generation !== target.session.generation)) {
         return 'Could not check session '+name+' on '+key+'.';
       }
       const readOnly = !target.session.canFollowUp || !progress.canFollowUp;
@@ -275,7 +360,7 @@ export class VoiceRoom {
     }
   }
 
-  private async steerExternalSession(id: string, key: string, name: string, message: string): Promise<string> {
+  private async steerExternalSession(id: string, key: string, name: string, message: string, identity?: string): Promise<string> {
     if (!message.trim() || message.length > 2000 || destructiveIntent(message)) {
       return 'This instruction cannot be sent as a connector follow-up.';
     }
@@ -286,15 +371,22 @@ export class VoiceRoom {
     try {
       const progress = await connector.inspectProgress(session.id);
       if (progress.sessionId !== session.id) return 'Could not check session '+name+' on '+key+'.';
+      if (key === 'paired' && session.generation && progress.generation !== session.generation)
+        return 'Session changed. Check the session before sending again.';
       if (!progress.canFollowUp) return 'Follow-ups are disabled for '+name+' on '+key+'.';
-      if (progress.state !== 'running') return 'Session '+name+' on '+key+' is not running.';
+      if (progress.state !== 'running')
+        return 'Session '+name+' on '+key+' is not running.';
     } catch {
       return 'Could not check session '+name+' on '+key+'.';
     }
+    if (identity && !this.authorized(identity))
+      return 'Follow-ups are disabled for '+name+' on '+key+'.';
     const unconfirmed = 'Delivery could not be confirmed. Check session '+name+' on '+key+' before sending again.';
     try {
-      const receipt = await connector.sendFollowUp(session.id, { message: message.trim(), idempotencyKey: id });
-      if (receipt.sessionId !== session.id || receipt.idempotencyKey !== id) return unconfirmed;
+      const receipt = await connector.sendFollowUp(session.id, { message: message.trim(), idempotencyKey: id,
+        ...(key === 'paired' && session.generation ? {expectedGeneration:session.generation} : {}) });
+      if (receipt.sessionId !== session.id || receipt.idempotencyKey !== id ||
+          (key === 'paired' && session.generation && receipt.generation !== session.generation)) return unconfirmed;
       if ('response' in receipt && typeof receipt.response === 'string' && receipt.response.trim() && receipt.response.length <= 500) return 'Response from '+name+' on '+key+': '+receipt.response;
       return 'Instruction accepted for '+name+' on '+key+'.';
     } catch (error) {
@@ -370,7 +462,10 @@ export class VoiceRoom {
           }
           return queueAcknowledgement(job, this.embedded, () => this.jobs.runners());
         },
-      }, identity=>this.authorized(identity), (identity,ready)=>{ if(ready) this.readyPhones.add(identity); else this.readyPhones.delete(identity); });
+      }, identity=>this.authorized(identity), (identity,ready)=>{
+        if(ready) this.readyPhones.add(identity);
+        else { this.readyPhones.delete(identity); this.clearStart(identity); }
+      });
       if (!this.initialized) {
         const initial = await this.jobs.list();
         this.states = new Map(initial.filter(job => !['waiting','blocked'].includes(job.status)).map(job => [job.id, job.status]));
@@ -514,6 +609,9 @@ export class VoiceRoom {
   }
 
   async close() {
+    this.sessions.clear();
+    this.preparing.clear();
+    for (const identity of this.starts.keys()) this.clearStart(identity);
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
     const room = await this.connection?.catch(() => undefined);

@@ -85,6 +85,43 @@ async function main() {
       assert.equal(dashboardButton.background,loginButton.background,'Primary link and button background should match');
       assert.equal(dashboardButton.color,loginButton.color,'Primary link and button text color should match');
       await page.screenshot({path:join(shots,`dashboard-${label}.png`),fullPage:true});
+      const manager = {name:'lab', driver:'http-environment', projects:['atlas','web'], canProvision:true,
+        revision:'catalog', version:'initial', grant:null};
+      const requests = [];
+      await page.route('**/api/capabilities',route=>route.fulfill({json:{hosted:{enabled:true,environments:true}}}));
+      await page.route('**/api/devices',route=>route.fulfill({json:{bindings:[]}}));
+      await page.route('**/api/environments**',route=>{
+        const request=route.request();
+        if(request.method()==='GET') return route.fulfill({json:{environments:[manager]}});
+        const operation=new URL(request.url()).pathname.split('/').pop();
+        const body=request.postDataJSON();
+        requests.push({operation,body});
+        if(operation==='provision') return route.fulfill({status:202,json:{accepted:true}});
+        manager.grant=operation==='approve'?{projects:body.projects,canProvision:true}:null;
+        manager.version=operation;
+        return route.fulfill({status:204});
+      });
+      await page.goto(origin+'/login.html');
+      const panel=page.getByRole('region',{name:'Session managers'});
+      const allow=panel.getByRole('button',{name:'Allow session creation'});
+      await allow.waitFor();
+      assert.ok(await allow.isDisabled());
+      await panel.getByRole('checkbox',{name:'atlas'}).check();
+      await allow.click();
+      await panel.getByRole('textbox',{name:'Session name'}).fill('build');
+      assert.equal(await panel.locator('option').count(),1);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      await panel.getByRole('button',{name:'Create session'}).click();
+      await panel.getByText(/Open Fleet Connect/).waitFor();
+      await panel.screenshot({path:join(shots,`manager-${label}.png`)});
+      await panel.getByRole('button',{name:'Revoke access'}).click();
+      await allow.waitFor();
+      assert.deepEqual(requests.map(r=>r.operation),['approve','provision','revoke']);
+      assert.deepEqual(requests[0].body,{revision:'catalog',version:'initial',projects:['atlas'],canProvision:true});
+      const {idempotencyKey,...creation}=requests[1].body;
+      assert.match(idempotencyKey,/^[a-f0-9-]{36}$/);
+      assert.deepEqual(creation,{revision:'catalog',version:'approve',project:'atlas',name:'build'});
+      assert.deepEqual(requests[2].body,{revision:'catalog',version:'approve'});
       await context.close();
     }
     console.log('PASS: shared theme, keyboard focus, and phone/desktop overflow with local fixtures');

@@ -8,7 +8,7 @@ type Status = { sessionId:string; generation:string; state:string; canFollowUp:b
 type Receipt = { sessionId:string; generation:string; requestId:string; status:'accepted'; reply?:string }
 const same=(a:Device,b:Device)=>a.deviceId===b.deviceId&&a.id===b.id&&a.sessionId===b.sessionId&&a.generation===b.generation&&a.grant===b.grant
 const current=(item:Device)=>item.status==='claimed'
-async function request<T>(path: string, body?: object): Promise<T> {
+export async function request<T>(path: string, body?: object): Promise<T> {
   const controller=new AbortController(), timer=window.setTimeout(()=>controller.abort(),path.includes('/status?')||body?15000:8000)
   try {
     const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal:controller.signal, ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
@@ -17,7 +17,7 @@ async function request<T>(path: string, body?: object): Promise<T> {
   } finally {window.clearTimeout(timer)}
 }
 
-export function DeviceSetup() {
+export function DeviceSetup({onChange}: {onChange?: () => void}) {
   const [enabled, setEnabled] = useState(false)
   const [code, setCode] = useState(() => {
     if (location.pathname !== '/device') return ''
@@ -57,10 +57,11 @@ export function DeviceSetup() {
     if (!enabled) return
     const socket=io({withCredentials:true})
     const poll=()=>{if(inFlight.current||polling.current)return;polling.current=true;void refresh().finally(()=>{polling.current=false})}
-    socket.on('connect',poll);socket.on('changed',poll)
+    const changed = () => { poll(); onChange?.() }
+    socket.on('connect',changed);socket.on('changed',changed)
     const timer=window.setInterval(poll,5000)
     return ()=>{window.clearInterval(timer);socket.disconnect()}
-  }, [enabled])
+  }, [enabled,onChange])
   async function inspect(event: React.FormEvent) {
     event.preventDefault(); if (!code.trim() || busy) return
     setBusy(true); setError(''); setNotice(''); setPreview(null)
