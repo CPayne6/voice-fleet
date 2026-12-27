@@ -206,6 +206,26 @@ const migrations = [`
     issuer text NOT NULL, subject text NOT NULL, version uuid NOT NULL DEFAULT gen_random_uuid(),
     bindings jsonb, PRIMARY KEY (issuer,subject)
   );
+`, `
+  CREATE TABLE identity.launcher_grants (
+    issuer text NOT NULL, subject text NOT NULL, project text NOT NULL, provider text NOT NULL,
+    version uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE, catalog_hash text NOT NULL,
+    manager_version uuid, share_answers boolean NOT NULL DEFAULT false,
+    PRIMARY KEY(issuer,subject,project,provider)
+  );
+  CREATE TABLE identity.launcher_tickets (
+    ticket_hash text PRIMARY KEY, proof_hash text UNIQUE NOT NULL, grant_version uuid NOT NULL,
+    expires_at timestamptz NOT NULL
+  );
+  ALTER TABLE identity.hosted_devices ADD COLUMN launcher_version uuid;
+  CREATE INDEX hosted_children ON identity.hosted_devices(launcher_version) WHERE launcher_version IS NOT NULL;
+  -- A child is usable only while both the original manager and its project grant are live.
+  CREATE VIEW identity.active_launchers AS
+    SELECT g.*,jsonb_array_length(m.bindings)-1 AS explicit_targets FROM identity.launcher_grants g
+    JOIN identity.hosted_managers m ON m.issuer=g.issuer AND m.subject=g.subject AND m.version=g.manager_version
+    JOIN identity.hosted_bindings b ON b.id=(m.bindings->0->>'id')::uuid AND b.revoked_at IS NULL
+    JOIN identity.hosted_devices d ON d.id=b.device_id AND d.issuer=g.issuer AND d.subject=g.subject
+      AND d.status='claimed' AND d.grant_kind='followup' AND d.launcher_version IS NULL;
 `];
 
 /** Run with a query callback bound to one connection for the entire transaction. */

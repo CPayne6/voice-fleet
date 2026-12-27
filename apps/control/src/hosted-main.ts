@@ -4,6 +4,7 @@ import {existsSync} from 'node:fs';
 import express from 'express';
 import {Pool} from 'pg';
 import {migrate} from './database';
+import {HostedLaunchers} from './hosted-launchers';
 import {HostedDevices} from './hosted-devices';
 import {HostedBrokers} from './hosted-broker';
 import {HostedEvents} from './hosted-events';
@@ -42,7 +43,7 @@ export async function startHosted(env:Env=process.env){
  const environments=HostedEnvironments.load(pool,env.FLEET_HOSTED_ENVIRONMENTS_FILE,config.issuer);
  const client=await pool.connect();try{await migrate(sql=>client.query(sql));if(config.copilot){await client.query('BEGIN');try{await client.query("SELECT pg_advisory_xact_lock(hashtext('voice-fleet-copilot'))");await migrateCopilot(sql=>client.query(sql));await client.query('COMMIT');}catch(error){await client.query('ROLLBACK');throw error;}}}catch(error){client.release();await pool.end();throw error;}client.release();
  const copilot=config.copilot?new CopilotService(new CopilotStore(pool),{clientId:config.copilot.clientId,clientSecret:config.copilot.clientSecret,callback:config.ownerOrigin+'/api/copilot/callback'},config.copilot.key):undefined;
- const devices=new HostedDevices(pool,config.ownerOrigin),brokers=new HostedBrokers(devices),events=new HostedEvents(pool),voices=new HostedVoices(brokers,events,copilot,environments);
+ const devices=new HostedDevices(pool,config.ownerOrigin,HostedLaunchers.load(pool,env.FLEET_AGENT_LAUNCHERS_FILE,config.issuer)),brokers=new HostedBrokers(devices),events=new HostedEvents(pool,devices.launchers?.revisions),voices=new HostedVoices(brokers,events,copilot,environments);
  const verify=createHostedOwnerVerifier({issuer:config.issuer,audience:config.audience});
  let io:ReturnType<typeof attachHostedLive>|undefined;
  const apps=createHostedHttp(devices,verify,config.ownerOrigin,brokers,events,owner=>{if(io)notifyHostedOwner(io,owner);},voices,{deviceOrigin:config.deviceOrigin,...(config.connectArchive?{connectArchive:config.connectArchive}:{})},async()=>{await pool.query('SELECT 1');},copilot,createSpeechService(env.FLEET_LOCAL_SPEECH==='1'),environments);
