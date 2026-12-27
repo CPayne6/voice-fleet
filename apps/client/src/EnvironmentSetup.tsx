@@ -50,7 +50,10 @@ function Manager({ item, refresh }: { item: Environment; refresh: () => void }) 
         attempts.current.set(key, idempotencyKey)
         const receipt = await request<{accepted: boolean}>(base + action, { ...binding, project, name, idempotencyKey })
         if (receipt.accepted !== true) throw Error()
-        setNotice('Creation requested for ' + name + '. Check Paired agents for automatic enrollment. Otherwise open Fleet Connect in the new session.')
+        const next = item.driver === 'aoe-environment'
+          ? 'Open Fleet Connect in the new session to pair it.'
+          : 'Using a trusted launcher? Check Paired agents for the new session. Otherwise open Fleet Connect in the new session to pair it.'
+        setNotice('Creation requested for ' + name + '. ' + next)
         setName('')
       } else {
         await request(base + action, action === 'approve' ? { ...binding, projects: selected, canProvision: true } : binding)
