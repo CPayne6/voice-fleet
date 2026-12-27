@@ -70,3 +70,8 @@
   .chat-sent p, .chat-received p { padding: 9px 12px }
   .chat-history { padding-block: 12px }
 }.chat-settings h1[tabindex="-1"] { outline: none }
+.chat-play { color: var(--accent); min-height: var(--touch); padding-inline: 10px; font-weight: 600; font-size: 14px }
+.chat-audio { text-align: center; margin-bottom: 6px; font-size: 14px; color: var(--accent) }
+.chat-composer .secondary-button { min-height: var(--touch); border-radius: 24px }
+.chat-composer [aria-label="Stop recording"] { background: #ffb7b3; color: #4c1d26 }
+.chat-composer [aria-label="Stop recording"] svg { fill: currentColor }

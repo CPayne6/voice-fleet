@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client'
 import '@fleet/theme/theme.css'
 import './pairing.css'
 import './dev-manager.css'
+import {useLocalVoice,localVoice,demo} from './useLocalVoice'
 import {FleetHeader} from './FleetHeader'
 import {VoiceManager, managerName, providerName, type Device} from './VoiceManager'
 
@@ -19,6 +20,8 @@ const glyphs={
   back:'M20 12H4m7-7-7 7 7 7',
   settings:'M3 7h6m4 0h8M3 17h10m4 0h4M9 4h4v6H9zM13 14h4v6h-4z',
   send:'M12 20V4m-7 7 7-7 7 7',
+  mic:'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6',
+  stop:'M6 6h12v12H6z',
   lock:'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3m-4 4v3',
 }
 function Icon({name}:{name:keyof typeof glyphs}){
@@ -30,6 +33,8 @@ function Conversation({agent,name,version,settings}:{agent:Device;name:string;ve
   const [text,setText]=useState('')
   const [turns,setTurns]=useState<Turn[]>([])
   const [busy,setBusy]=useState(false)
+  const voice=useLocalVoice(version,setText)
+  const active=voice.phase!=='idle'
   const log=useRef<HTMLDivElement>(null)
   const field=useRef<HTMLTextAreaElement>(null)
   const tail=useRef(true)
@@ -48,7 +53,8 @@ function Conversation({agent,name,version,settings}:{agent:Device;name:string;ve
   },[text])
   async function submit(){
     const message=text.trim().replace(/[\r\n]+/g,' ')
-    if(busy||!message)return
+    if(busy||active||!message)return
+    voice.end()
     const id=crypto.randomUUID()
     const time=new Date().toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})
     tail.current=true
@@ -74,8 +80,8 @@ function Conversation({agent,name,version,settings}:{agent:Device;name:string;ve
   }
   return <>
     <FleetHeader identity={<span className="chat-identity"><strong>{name}</strong>
-      <small>{providerName(agent.provider)} · Local Fleet</small></span>}>
-      <button className="touch-icon" type="button" aria-label="Manager settings" disabled={busy} onClick={settings}><Icon name="settings"/></button>
+      <small>{demo?'Demo':providerName(agent.provider)} · Local Fleet</small></span>}>
+      <button className="touch-icon" type="button" aria-label="Manager settings" disabled={busy||active} onClick={settings}><Icon name="settings"/></button>
     </FleetHeader>
     <main className="conversation">
       <h1 className="sr-only" tabIndex={-1} data-pane-title>Conversation with {name}</h1>
@@ -83,25 +89,30 @@ function Conversation({agent,name,version,settings}:{agent:Device;name:string;ve
         onScroll={e=>{const node=e.currentTarget;tail.current=node.scrollHeight-node.scrollTop-node.clientHeight<60}}>
         {!turns.length&&<div className="chat-empty">
           <h2>Message {name}</h2>
-          <p>Start listening in the linked chat, then begin each request with the word Fleet.</p>
+          <p>{demo?'This local demo echoes your request and takes no action. Begin with the word Fleet.':'Start listening in the linked chat, then begin each request with the word Fleet.'}</p>
         </div>}
         {turns.map(turn=><article key={turn.id} className="chat-turn">
           <div className="chat-sent"><span className="sr-only">You</span><p>{turn.text}</p><time>{turn.time}</time></div>
-          {turn.reply?<div className="chat-received"><strong>{name}</strong><p>{turn.reply}</p></div>
+          {turn.reply?<div className="chat-received"><strong>{name}</strong><p>{turn.reply}</p>
+            {localVoice&&<button type="button" className="chat-play" disabled={busy||active} onClick={()=>void voice.start(turn.reply)}>Play reply</button>}</div>
             :<p className={turn.error?'chat-error':'chat-notice'}>{turn.notice??'Waiting for '+name+'…'}</p>}
         </article>)}
       </div>
       <form className="chat-composer" onSubmit={e=>{e.preventDefault();void submit()}}>
+        {voice.notice&&<p className="chat-audio" role="status">{voice.notice}</p>}
         <div>
+          {localVoice&&!active&&!text.trim()&&<button type="button" className="touch-icon" aria-label="Record message" disabled={busy} onClick={()=>void voice.start()}><Icon name="mic"/></button>}
+          {active&&<button type="button" className="secondary-button" onClick={()=>voice.end()}>{['playing','preparing'].includes(voice.phase)?'Stop playback':'Cancel'}</button>}
           <textarea ref={field} rows={1} id="turn" aria-label={'Message '+name} maxLength={2000} required
-            value={text} readOnly={busy} enterKeyHint="send" autoComplete="off" spellCheck={false}
-            placeholder="Fleet, summarize your last task" onChange={e=>setText(e.target.value)}
+            value={text} readOnly={busy||active} enterKeyHint="send" autoComplete="off" spellCheck={false}
+            placeholder={active?'':localVoice?'Fleet, …':'Fleet, summarize your last task'} onChange={e=>setText(e.target.value)}
             onKeyDown={e=>{
               if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void submit()}
             }}/>
-          <button type="submit" className="button touch-icon" aria-label="Send" disabled={busy||!text.trim()}><Icon name="send"/></button>
+          {voice.phase==='listening'?<button type="button" className="button touch-icon" aria-label="Stop recording" onClick={voice.stop}><Icon name="stop"/></button>
+            :<button type="submit" className="button touch-icon" aria-label="Send" disabled={busy||active||!text.trim()}><Icon name="send"/></button>}
         </div>
-        <small><Icon name="lock"/>Only shared answers appear here</small>
+        <small><Icon name="lock"/>{demo?'Local echo demo · No coding agent':'Only shared answers appear here'}</small>
       </form>
     </main>
   </>
@@ -121,6 +132,12 @@ function DevManager(){
     } catch { setState(null);setStatus('Session unavailable. Approve a chat on this PC and reopen the manager.') }
   },[])
   useEffect(()=>{void refresh()},[refresh])
+  useEffect(()=>{
+    if(!state||state.devices.length)return
+    // The plugin claims its approval asynchronously.
+    const timer=window.setTimeout(()=>void refresh(),1500)
+    return ()=>window.clearTimeout(timer)
+  },[state,refresh])
   useLayoutEffect(()=>{
     const viewport=window.visualViewport
     if(!viewport)return
@@ -150,10 +167,10 @@ function DevManager(){
         <button className="secondary-button" onClick={()=>void refresh()}>Refresh</button>
       </FleetHeader>
       <main className="chat-settings">
-        <p>Local development</p>
+        <p>{demo?'Local echo demo · No coding agent':'Local development'}</p>
         <h1 id="settings-title" tabIndex={-1} data-pane-title>{chat?'Manager settings':'Choose a manager'}</h1>
         {status&&<p role="status" className="pairing-notice">{status}</p>}
-        {state&&<VoiceManager local devices={state.devices} request={request} refresh={refresh} onSaved={()=>setEditing(false)}/>}
+        {state&&<VoiceManager local demo={demo} devices={state.devices} request={request} refresh={refresh} onSaved={()=>setEditing(false)}/>}
       </main>
     </>}
   </div>

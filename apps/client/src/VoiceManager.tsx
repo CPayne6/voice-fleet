@@ -19,8 +19,9 @@ export function managerName(device:Device,devices:Device[]) {
   return device.displayName+(siblings.length>1?' · Session '+(siblings.indexOf(device)+1):'')
 }
 
-export function VoiceManager({devices,request,refresh,local=false,onSaved}:{
+export function VoiceManager({devices,request,refresh,local=false,demo=false,onSaved}:{
   local?:boolean
+  demo?:boolean
   onSaved?:()=>void
   devices:Device[]
   request:<T>(path:string,body?:object)=>Promise<T>
@@ -38,7 +39,7 @@ export function VoiceManager({devices,request,refresh,local=false,onSaved}:{
   },[devices,request])
   const eligible=devices.filter(device=>!device.automatic && device.status==='claimed' && device.grant==='followup')
   if(!grant || !eligible.length) return null
-  return <><Options key={grant.version??'off'} grant={grant} eligible={eligible} local={local}
+  return <><Options key={grant.version??'off'} grant={grant} eligible={eligible} local={local} demo={demo}
     notice={notice} saving={saving}
     save={async bindings=>{
       setSaving(true)
@@ -89,20 +90,21 @@ function LauncherConsent({scope,saving,change}:{
   </fieldset>
 }
 
-function Options({grant,eligible,saving,save,notice,local}:{
+function Options({grant,eligible,saving,save,notice,local,demo}:{
+  demo:boolean
   local:boolean
   grant:Grant;eligible:Device[]
   saving:boolean;save:(bindings:Snapshot[])=>void;notice:string
 }) {
   const [draft,setDraft]=useState<Snapshot[]|null>(null)
-  const label=(device:Device)=><span>{managerName(device,eligible)} <small>{providerName(device.provider)}</small></span>
+  const label=(device:Device)=><span>{managerName(device,eligible)} <small>{demo?'Simulated':providerName(device.provider)}</small></span>
   const selection=draft??grant.bindings
   const primary=selection[0]
   const saved=eligible.find(device=>grant.bindings[0] && same(device,grant.bindings[0]))
   const valid=selection.every(item=>eligible.some(device=>same(device,item)))
   const details=local?eligible.filter(d=>managerName(d,eligible)!==d.displayName):eligible
   return <section className="pairing-review manager" aria-labelledby={local?'settings-title':'voice-manager-title'}>
-    {local?<p className="pairing-copy">Choose who receives your messages. Agents can take real actions with their existing permissions.</p>:<>
+    {local?<p className="pairing-copy">{demo?'This demo repeats your request. No coding agent or repository is connected.':'Choose who receives your messages. Agents can take real actions with their existing permissions.'}</p>:<>
       <h3 id="voice-manager-title">Voice manager · {saved?managerName(saved,eligible):'Off'}</h3>
       <p className="pairing-copy">After your wake phrase, this agent receives requests outside Fleet’s built-in commands. Choose which other sessions it can instruct.</p>
     </>}

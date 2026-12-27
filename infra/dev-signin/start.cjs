@@ -5,9 +5,12 @@ const {execFileSync}=require('node:child_process');const {createRequire}=require
 const repo=path.resolve(__dirname,'../..'),req=createRequire(path.join(repo,'apps/control/dist/main.js'));
 const {PGlite}=req('@electric-sql/pglite'),{migrate}=req('./database'),{HostedDevices}=req('./hosted-devices'),{HostedBrokers}=req('./hosted-broker'),{HostedEvents}=req('./hosted-events'),{createHostedHttp}=req('./hosted-http');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fleet-local-dev-'));
-const managerMode=process.argv.includes('--manager');
+const voiceMode=process.argv.includes('--voice'),demoMode=process.argv.includes('--demo');
+const managerMode=voiceMode||demoMode||process.argv.includes('--manager');
+let stopVoice,handleVoice,stopDemo;
 const template=fs.readFileSync(path.join(__dirname,'owner.html'),'utf8');
-const ownerHtml=managerMode?template.replace('Return to your chat to continue.', '<a href="/dev/manager">Open voice manager</a>'):template;
+const ownerSource=demoMode?template.replace('LOCAL DEVELOPMENT','LOCAL ECHO DEMO · NO REAL AGENT').replace('This chat keeps its normal tool permissions. Phone requests cannot approve actions.','This simulated chat echoes requests and takes no action.'):template;
+const ownerHtml=managerMode?ownerSource.replace('Return to your chat to continue.', '<a href="/dev/manager">Open voice manager</a>'):template;
 const ownerJs=fs.readFileSync(path.join(__dirname,'owner.js'));
 const ssl=process.env.FLEET_DEV_OPENSSL||(process.platform==='win32'?'C:/Program Files/Git/usr/bin/openssl.exe':'openssl');
 const { generateCatalog } = require('./catalog.cjs');
@@ -24,6 +27,10 @@ async function main(){
   const localOwner={issuer:'fleet-local-dev',subject:'local-pc'};
   let ownerApp,deviceApp,ownerOrigin,deviceOrigin,store;const sessions=new Map(),assertion=crypto.randomBytes(32).toString('base64url');
 
+  if(voiceMode){
+    try{ stopVoice=await require('./speech.cjs').startVoice();console.log('Local voice ready for up to 20 minutes.'); }
+    catch{console.warn('Local speech unavailable. Check the model paths and ports 8080 and 8880. Typed chat is still available.')}
+  }
   ownerServer=https.createServer({key,cert},(q,r)=>{if(!ownerOrigin||q.headers.host!==new URL(ownerOrigin).host)return deny(r);r.setHeader('Referrer-Policy','no-referrer');r.setHeader('Cache-Control','no-store');r.setHeader('X-Content-Type-Options','nosniff');r.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     if(q.method==='GET'&&q.url?.split('?')[0]==='/owner.css'){r.writeHead(200,{'content-type':'text/css; charset=utf-8'});return r.end(fs.readFileSync(path.join(__dirname,'owner.css')))}
     if(q.method==='GET'&&q.url?.split('?')[0]==='/dev.js'){r.writeHead(200,{'content-type':'application/javascript; charset=utf-8'});return r.end(ownerJs)}
@@ -55,15 +62,23 @@ async function main(){
       });
       return;
     }
-    if(!cookie(q,sessions))return deny(r,401);delete q.headers['cf-access-jwt-assertion'];q.headers['cf-access-jwt-assertion']=assertion;ownerApp(q,r);
+    if(!cookie(q,sessions))return deny(r,401);
+    if(handleVoice&&['/dev/manager/transcribe','/dev/manager/speak','/dev/manager/ready'].includes(q.url))return void handleVoice(q,r);
+    delete q.headers['cf-access-jwt-assertion'];q.headers['cf-access-jwt-assertion']=assertion;ownerApp(q,r);
   });
-  deviceServer=https.createServer({key,cert},(q,r)=>{if(!deviceOrigin||q.headers.host!==new URL(deviceOrigin).host)return deny(r);deviceApp(q,r)});
+  deviceServer=https.createServer({key,cert},(q,r)=>{if(demoMode||!deviceOrigin||q.headers.host!==new URL(deviceOrigin).host)return deny(r);deviceApp(q,r)});
   const op=await listen(ownerServer),dp=await listen(deviceServer);ownerOrigin='https://127.0.0.1:'+op;deviceOrigin='https://127.0.0.1:'+dp;
   store=new HostedDevices(db,ownerOrigin);const brokers=new HostedBrokers(store),events=new HostedEvents(db);const apps=createHostedHttp(store,async token=>{if(token!==assertion)throw Error('denied');return localOwner},ownerOrigin,brokers,events,undefined,undefined,{deviceOrigin});ownerApp=apps.owner;deviceApp=apps.device;
-  if(managerMode) await require('./manager.cjs').mount(ownerApp,brokers,q=>cookie(q,sessions),req);
+  if(stopVoice)handleVoice=require('./speech.cjs').voiceRoutes(stopVoice,brokers,localOwner,ownerOrigin,q=>cookie(q,sessions));
+  if(managerMode) await require('./manager.cjs').mount(ownerApp,brokers,q=>cookie(q,sessions),req,{voice:!!stopVoice,demo:demoMode});
   const catalog=generateCatalog(dir,deviceOrigin,ownerOrigin,false,managerMode);
+  if(demoMode){
+    stopDemo=await require('./demo.cjs').startDemo(store,brokers,catalog);
+    console.log('Demo only. Choose Read and send instructions, grant access, then select demo-echo in the voice manager. Press Ctrl+C to stop.');
+    return;
+  }
   if(managerMode) console.log('After approval open the voice manager in the same browser:',ownerOrigin+'/dev/manager');
   console.log('Local Fleet development service is ready. Data and local PC sign-in expire when it stops.');console.log('Temporary catalog:',catalog);console.log('Codex: codex plugin marketplace add "'+catalog+'" then codex plugin add fleet-connect@fleet');console.log('Claude: claude plugin marketplace add "'+catalog+'" then claude plugin install fleet-connect@fleet');console.log('Start a new plugin session after installation. Press Ctrl+C to stop.');
 }
-async function close(){await Promise.all([stop(ownerServer),stop(deviceServer)]);await db?.close();try{fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100})}catch{console.error('Temporary browser profile could not be removed; close the local browser and remove its temporary directory.') }}
+async function close(){await stopDemo?.();await Promise.all([stop(ownerServer),stop(deviceServer),stopVoice?.()]);await db?.close();try{fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100})}catch{console.error('Temporary browser profile could not be removed; close the local browser and remove its temporary directory.') }}
 main().then(()=>{for(const signal of ['SIGINT','SIGTERM','disconnect'])process.once(signal,()=>void close().finally(()=>process.exit(0)))}).catch(()=>{console.error('Local development service failed to start.');void close().finally(()=>process.exit(1))});
