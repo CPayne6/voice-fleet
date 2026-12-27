@@ -5,6 +5,10 @@ export interface ControlTransport {
   ambiguousProject?(): string;
   prepareCopilotTask?(identity:string,repo:string,branch:string,goal:string):Promise<string>;
   confirmCopilotTask?(identity:string):Promise<string>;
+  listEnvironments?(): Promise<string>;
+  describeEnvironment?(connector: string): Promise<string>;
+  prepareAgent?(identity: string, connector: string, name: string, project: string, message: string): Promise<string>;
+  confirmAgent?(identity: string, connector: string, name: string): Promise<string>;
   status(task?: number): Promise<string>;
   projects?(): Promise<string>;
   createSession?(requestId: string, name: string, goal: string, project?: string): Promise<string>;
@@ -13,7 +17,7 @@ export interface ControlTransport {
   steerSession?(requestId: string, session: SessionSelector, message: string): Promise<string>;
   listConnectorSessions?(connector: string): Promise<string>;
   connectorSessionStatus?(connector: string, name: string): Promise<string>;
-  steerConnectorSession?(requestId: string, connector: string, name: string, message: string): Promise<string>;
+  steerConnectorSession?(requestId: string, connector: string, name: string, message: string, identity?: string): Promise<string>;
   listPlugins?(): Promise<string>;
   describePlugin?(plugin: string): Promise<string>;
   queryPlugin?(plugin: string, action: string, target: string): Promise<string>;
@@ -35,6 +39,16 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
   if (data.type !== 'transcript' || typeof data.text !== 'string' || data.text.length > 2200) return null;
   const command = parseCommand(data.text);
   try {
+    if (command.kind === 'environment-list') return control.listEnvironments ? await control.listEnvironments() : connectorUnavailable;
+    if (command.kind === 'environment-describe') return control.describeEnvironment ? await control.describeEnvironment(command.connector) : connectorUnavailable;
+    if (command.kind === 'environment-prepare') {
+      return identity && control.prepareAgent
+        ? await control.prepareAgent(identity, command.connector, command.name, command.project, command.message)
+        : connectorUnavailable;
+    }
+    if (command.kind === 'environment-confirm') {
+      return identity && control.confirmAgent ? await control.confirmAgent(identity, command.connector, command.name) : connectorUnavailable;
+    }
     if(command.kind==='copilot-prepare')return identity&&control.prepareCopilotTask?await control.prepareCopilotTask(identity,command.repo,command.branch,command.goal):'Copilot task preparation is unavailable.';
     if(command.kind==='copilot-confirm')return identity&&control.confirmCopilotTask?await control.confirmCopilotTask(identity):'Copilot task confirmation is unavailable.';
     if (command.kind === 'stop' && interrupt) {
@@ -58,7 +72,7 @@ export async function handleTranscript(payload: Uint8Array, control: ControlTran
     }
     if (command.kind === 'connector-session-steer') {
       return control.steerConnectorSession
-        ? await control.steerConnectorSession(randomUUID(), command.connector, command.name, command.message)
+        ? await control.steerConnectorSession(randomUUID(), command.connector, command.name, command.message, identity)
         : connectorUnavailable;
     }
     if (command.kind === 'session-start') {

@@ -1,6 +1,6 @@
 import {parseCommand,WakeGate} from '@fleet/core';
 
-const readOnly=new Set(['status','digest','stop','session-list','session-status','connector-session-list','connector-session-status','projects']);
+const readOnly=new Set(['status','digest','stop','session-list','session-status','connector-session-list','connector-session-status','environment-list','environment-describe','projects']);
 // Exact read-only paraphrases only; unrecognized input remains unchanged.
 const alias=(text:string):string=>{
  let normalized=text.trim().replace(/[.!?]+$/,'').trim().replace(/\s+/g,' ').toLowerCase();

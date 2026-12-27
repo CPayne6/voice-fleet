@@ -2,6 +2,22 @@
 
 These are proposed interactions and acceptance checks, not observed behavior. Job names and wording are illustrative. Spoken updates should be concise, vary naturally, and leave space for the user to respond. Ask one question at a time and stop speaking after it. [Google conversation design](https://developers.google.com/assistant/conversation-design/learn-about-conversation); [OpenAI Realtime prompting guide](https://developers.openai.com/cookbook/examples/realtime_prompting_guide).
 
+## Run an agent in a configured environment
+
+Use the authenticated headset call on a private Fleet server with an [AoE environment](AOE.md) configured. Hosted accounts cannot access the server's private environments. Linked chats still use “Fleet, list sessions on paired.”
+
+With a configured environment called `lab` and an allowed project called `atlas`, try the following turns.
+
+1. “Fleet, list environments.”
+2. “Fleet, describe environment lab.” Listen for the allowed projects and whether starts and follow-ups are enabled.
+3. “Fleet, list sessions on lab.”
+4. “Fleet, start agent scout on lab for project atlas to check tests.”
+5. Listen for Fleet to repeat the agent, environment and project. If correct, say “Fleet, confirm start scout on lab” on the same call within thirty seconds.
+6. “Fleet, check session scout on lab.”
+7. “Fleet, tell session scout on lab to check the layout.”
+
+Use the configured wake phrase for changes and confirmations. With manual Send, read-only queries can omit it. A new start request replaces your pending request. Disconnecting or waiting thirty seconds cancels it. Start confirmation is single-use and cannot approve a destructive job. If delivery is uncertain, check the named session before trying again. Duplicate session names block follow-ups.
+
 ## Live update
 
 **Assistant:** “The dashboard job finished. Want the quick version?”  
