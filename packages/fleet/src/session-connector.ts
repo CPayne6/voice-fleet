@@ -36,21 +36,21 @@ export interface ConnectorRequestOptions {
   signal?: AbortSignal;
 }
 
-/** Operator-granted ceiling. A session can narrow these permissions further. */
+/** A manager can provision an empty session only. */
 export interface EnvironmentCapabilities {
   readonly projects: readonly string[];
-  readonly canStart: boolean;
-  readonly canFollowUp: boolean;
+  readonly canProvision: boolean;
+  readonly canStart: false;
+  readonly canFollowUp: false;
 }
 
-export interface StartSession {
+export interface ProvisionSession {
   project: string;
   name: string;
-  message: string;
   idempotencyKey: string;
 }
 
-export interface StartSessionReceipt {
+export interface ProvisionSessionReceipt {
   sessionId: string;
   idempotencyKey: string;
   requestId: string;
@@ -58,7 +58,7 @@ export interface StartSessionReceipt {
 
 export interface SessionConnector {
   readonly capabilities?: EnvironmentCapabilities;
-  startSession?(request: StartSession, options?: ConnectorRequestOptions): Promise<StartSessionReceipt>;
+  provisionSession?(request: ProvisionSession, options?: ConnectorRequestOptions): Promise<ProvisionSessionReceipt>;
   listSessions(options?: ConnectorRequestOptions): Promise<ExternalSession[]>;
   inspectProgress(sessionId: string, options?: ConnectorRequestOptions): Promise<ExternalSessionProgress>;
   sendFollowUp(sessionId: string, followUp: FollowUp, options?: ConnectorRequestOptions): Promise<FollowUpReceipt>;
@@ -116,6 +116,15 @@ function id(value: unknown): value is string {
 
 function alias(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 32 && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value);
+}
+
+/** Provisioning never transports an instruction or an arbitrary provider field. */
+export function checkProvision(request: ProvisionSession, capabilities?: EnvironmentCapabilities): void {
+  if (!capabilities?.canProvision || !capabilities.projects.includes(request?.project)) throw new SessionConnectorError('denied');
+  if (!alias(request.name) || typeof request.idempotencyKey !== 'string' || !KEY_PATTERN.test(request.idempotencyKey) ||
+      Object.keys(request).some(key => !['project', 'name', 'idempotencyKey'].includes(key))) {
+    throw new SessionConnectorError('invalid-request');
+  }
 }
 
 function state(value: unknown): value is ExternalSessionState {
@@ -196,28 +205,24 @@ export class HttpSessionConnector implements SessionConnector {
     this.#token = token;
     this.#timeoutMs = timeoutMs;
     if (environment !== undefined) {
-      const { projects, canStart, canFollowUp } = environment ?? {};
+      const { projects, canStart, canFollowUp, canProvision } = environment ?? {};
       if (!Array.isArray(projects) || !projects.length || projects.length > MAX_SESSIONS ||
           !Array.from(projects).every(alias) || new Set(projects).size !== projects.length ||
-          typeof canStart !== 'boolean' || typeof canFollowUp !== 'boolean') {
+          typeof canProvision !== 'boolean' || canStart !== false || canFollowUp !== false) {
         throw new SessionConnectorError('invalid-config');
       }
-      this.#environment = Object.freeze({ projects: Object.freeze([...projects]), canStart, canFollowUp });
+      this.#environment = Object.freeze({ projects: Object.freeze([...projects]), canStart, canFollowUp, canProvision });
     }
   }
 
-  async startSession(request: StartSession, options?: ConnectorRequestOptions): Promise<StartSessionReceipt> {
-    const { project, name, message, idempotencyKey } = request;
-    if (!this.#environment?.canStart || !this.#environment.projects.includes(project)) {
-      throw new SessionConnectorError('denied');
-    }
-    if (!alias(name) || !text(message, MAX_MESSAGE_LENGTH) || typeof idempotencyKey !== 'string' ||
-        !KEY_PATTERN.test(idempotencyKey)) throw new SessionConnectorError('invalid-request');
-    const url = new URL('v1/sessions', this.#base);
+  async provisionSession(request: ProvisionSession, options?: ConnectorRequestOptions): Promise<ProvisionSessionReceipt> {
+    checkProvision(request, this.#environment);
+    const { project, name, idempotencyKey } = request;
+    const url = new URL('v1/environments/provision', this.#base);
     const receipt = object(await this.#request(url, 202, options, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({ project, name, message }),
+      body: JSON.stringify({ project, name }),
     }));
     if (receipt.project !== project || receipt.name !== name || receipt.idempotencyKey !== idempotencyKey ||
         !id(receipt.requestId) || !id(receipt.sessionId)) invalidResponse();
@@ -225,22 +230,17 @@ export class HttpSessionConnector implements SessionConnector {
   }
 
   async listSessions(options?: ConnectorRequestOptions): Promise<ExternalSession[]> {
+    if (this.#environment) throw new SessionConnectorError('denied');
     const url = new URL('v1/sessions', this.#base);
     const { sessions } = object(await this.#request(url, 200, options));
     if (!Array.isArray(sessions) || sessions.length > MAX_SESSIONS) invalidResponse();
     const rows = sessions.map(readSession);
     if (new Set(rows.map(row => row.id)).size !== rows.length) invalidResponse();
-    const environment = this.#environment;
-    if (!environment) return rows;
-    return rows.flatMap((row, index) => {
-      const { project } = object(sessions[index]);
-      if (!alias(project) || !environment.projects.includes(project)) return [];
-      if (!alias(row.name) || !row.generation) invalidResponse();
-      return [{ ...row, project, canFollowUp: environment.canFollowUp && row.state === 'running' && row.canFollowUp }];
-    });
+    return rows;
   }
 
   async inspectProgress(sessionId: string, options?: ConnectorRequestOptions): Promise<ExternalSessionProgress> {
+    if (this.#environment) throw new SessionConnectorError('denied');
     if (!id(sessionId)) throw new SessionConnectorError('invalid-request');
     const url = new URL('v1/sessions/progress', this.#base);
     url.searchParams.set('sessionId', sessionId);
@@ -248,32 +248,20 @@ export class HttpSessionConnector implements SessionConnector {
     const { state: sessionState, summary, canFollowUp, generation } = response;
     if (response.sessionId !== sessionId || !state(sessionState) || typeof canFollowUp !== 'boolean' ||
         (summary !== undefined && !text(summary, MAX_SUMMARY_LENGTH))) invalidResponse();
-    const environment = this.#environment;
-    const { project } = response;
-    if (environment) {
-      if (!alias(project) || !environment.projects.includes(project)) throw new SessionConnectorError('denied');
-      if (!id(generation)) invalidResponse();
-    }
     return {
-      sessionId, state: sessionState,
-      canFollowUp: environment ? environment.canFollowUp && sessionState === 'running' && canFollowUp : canFollowUp,
-      ...(environment && alias(project) ? { project } : {}),
+      sessionId, state: sessionState, canFollowUp,
       ...(summary === undefined ? {} : { summary }),
       ...(id(generation) ? { generation } : {}),
     };
   }
 
   async sendFollowUp(sessionId: string, followUp: FollowUp, options?: ConnectorRequestOptions): Promise<FollowUpReceipt> {
+    if (this.#environment) throw new SessionConnectorError('denied');
     const { message, idempotencyKey, expectedGeneration } = followUp;
     const guarded = expectedGeneration !== undefined;
     if ((guarded && !id(expectedGeneration)) || !id(sessionId) || !text(message, MAX_MESSAGE_LENGTH) || typeof idempotencyKey !== 'string' ||
         idempotencyKey.trim() !== idempotencyKey || !KEY_PATTERN.test(idempotencyKey)) {
       throw new SessionConnectorError('invalid-request');
-    }
-    if (this.#environment) {
-      if (!this.#environment.canFollowUp || !guarded) throw new SessionConnectorError('denied');
-      const progress = await this.inspectProgress(sessionId, options);
-      if (!progress.canFollowUp || progress.generation !== expectedGeneration) throw new SessionConnectorError('denied');
     }
     const url = new URL(guarded ? 'v1/sessions/guarded-follow-ups' : 'v1/sessions/follow-ups', this.#base);
     const response = object(await this.#request(url, 202, options, {

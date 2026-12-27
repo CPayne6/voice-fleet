@@ -27,7 +27,7 @@ function validId(id: unknown): id is string {
 }
 
 // AoE reports process state. An idle agent has not necessarily completed a task.
-export function state(status: unknown): ExternalSessionState | undefined {
+function state(status: unknown): ExternalSessionState | undefined {
   switch (status) {
     case 'Idle': return 'idle';
     case 'Running': return 'running';
@@ -38,7 +38,7 @@ export function state(status: unknown): ExternalSessionState | undefined {
   }
 }
 
-export function planSummary(plan: unknown): string | undefined {
+function planSummary(plan: unknown): string | undefined {
   if (plan == null) return;
   if (typeof plan !== 'object' || !('completed' in plan) || !('total' in plan)) invalid();
   const { completed, total } = plan;
@@ -47,10 +47,15 @@ export function planSummary(plan: unknown): string | undefined {
   return total ? `${completed} of ${total} plan steps complete.` : undefined;
 }
 
-type Mutation = { kind: 'start'; body: { profile: string; path: string; tool: string; title: string; title_typed: true; view: 'structured'; initial_prompt: string; idempotency_key: string } }
-  | { kind: 'send'; id: string; body: { text: string; prompt_id: string; no_revive: true } };
+interface Provision {
+  profile: string;
+  path: string;
+  tool: string;
+  title: string;
+  idempotency_key: string;
+}
 
-export async function aoeRequest(socketPath: string, signal: AbortSignal, mutation?: Mutation) {
+export async function aoeRequest(socketPath: string, signal: AbortSignal, mutation?: Provision) {
   const uid = os.userInfo().uid;
   const directory = posix.dirname(socketPath);
   const [parent, socket, resolved] = await Promise.all([fs.lstat(directory), fs.lstat(socketPath), fs.realpath(directory)]);
@@ -65,10 +70,10 @@ export async function aoeRequest(socketPath: string, signal: AbortSignal, mutati
       http.get({ socketPath, path: '/api/sessions?state=live', agent: false, signal, headers }, resolve).on('error', reject);
       return;
     }
-    if (mutation.kind === 'send' && !/^[a-zA-Z0-9_-]+$/.test(mutation.id)) invalid();
-    const path = mutation.kind === 'start' ? '/api/sessions' : '/api/sessions/' + mutation.id + '/acp/prompt';
-    const body = JSON.stringify(mutation.body);
-    http.request({ socketPath, path, agent: false, signal, method: 'POST',
+    // Never forward arbitrary fields, instructions or extra agent arguments.
+    const { profile, path, tool, title, idempotency_key } = mutation;
+    const body = JSON.stringify({ profile, path, tool, agent_name: tool, title, idempotency_key, title_typed: true, view: 'structured' });
+    http.request({ socketPath, path: '/api/sessions', agent: false, signal, method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } },
     resolve).on('error', reject).end(body);
   });
@@ -77,10 +82,10 @@ export async function aoeRequest(socketPath: string, signal: AbortSignal, mutati
     if (status === 401 || status === 403) throw new SessionConnectorError('denied', status);
     if (mutation && status === 409) throw new SessionConnectorError('conflict', status);
     if (mutation && status === 404) throw new SessionConnectorError('not-found', status);
-    if (mutation?.kind === 'send' ? status !== 202 : status !== 200 && !(mutation && status === 201)) throw new SessionConnectorError('unavailable', status);
+    if (status !== 200 && !(mutation && status === 201)) throw new SessionConnectorError('unavailable', status);
     const headers = response.headers;
     const epoch = headers['aoe-runtime-epoch'];
-    if ((mutation?.kind !== 'send' && (typeof epoch !== 'string' || !epoch || !/^\d+$/.test(String(headers['aoe-runtime-revision'])))) ||
+    if (typeof epoch !== 'string' || !epoch || !/^\d+$/.test(String(headers['aoe-runtime-revision'])) ||
         headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') invalid();
     const chunks: Buffer[] = [];
     let size = 0;

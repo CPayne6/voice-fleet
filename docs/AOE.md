@@ -2,20 +2,22 @@
 
 Fleet can read selected existing sessions from [Agent of Empires v1.30.0](https://github.com/agent-of-empires/agent-of-empires/releases/tag/v1.30.0). AoE manages the sessions, working directories, worker limits and approvals. Control loads the read-only adapter from [private connector settings](CONNECTORS.md#private-read-only-aoe-process) at startup. Without a configuration file it stays off. Fleet never starts a daemon.
 
-## Opt-in management environment
+## Empty session provisioning
 
-The separate `aoe-environment` driver discovers structured Agent Client Protocol (ACP) sessions on a trusted private host. See the [settings example](CONNECTORS.md) for the connector entry. Leave the existing `aoe` driver in place for fixed read-only aliases. Neither driver starts an AoE daemon. Both require the private socket permissions below.
+The `aoe-environment` driver provides a single opt-in operation. It asks the private Agent of Empires daemon to create a fresh, empty structured session. The preexisting `aoe` driver remains separate and read-only. Neither driver sends instructions to an agent.
 
-1. Use a dedicated AoE profile with trusted projects, tools, hooks and independent approval policies. Run the control process under the same Linux UID as the daemon, isolated from untrusted clients. Never mount the socket in a public service.
-2. Provision an empty persistent `stateDirectory` owned by that UID with mode 0700. Use canonical absolute paths without symlinks. Each allowed project needs a unique lowercase spoken name, exact directory and configured ACP tool. Use short, unique session titles such as `login` or `mobile-tests`. Titles containing spaces or punctuation other than internal hyphens are omitted.
-3. Enable `allowStart` and `allowFollowUp` independently where appropriate. Both default to false. Starts use a server-selected directory and tool, an explicit title and a single initial instruction. Fleet never requests automatic approval, a custom shell command or a terminal fallback. Permission enforcement remains with the configured agent and its sandbox.
-4. For example, say “Fleet, start agent login on local for project atlas to check the tests” and confirm when prompted. List active sessions and check progress before sending another instruction. A receipt confirms admission only. A queued instruction can run after the current turn.
+1. Run Fleet as the daemon owner on a trusted Linux host. Use a dedicated AoE profile and operator-approved projects, startup hooks, sandbox and tool permissions. The private socket requirements below apply. Pre-create an owner-only state directory with mode 0700 and preserve it across upgrades.
+2. Follow the [configuration and voice examples](CONNECTORS.md#provisioning-environments). Map each lowercase spoken alias to a unique canonical directory and a trusted ACP-capable tool. Set `allowProvision: true` explicitly. No other write permission is available.
+3. Use the confirmed start command without any task. Fleet checks for a duplicate title and sends only the configured profile, directory, agent, structured view, selected title and a retry key. There is no initial prompt, terminal fallback, automatic tool approval, or request to import a previous conversation. The manager never exposes the daemon's session list to the phone.
+4. Check the returned receipt before assuming a session exists. Each creation request reserves an exclusive empty marker in the private state directory. A timeout may follow actual creation. Inspect AoE before issuing a new request. Reconnecting does not clear the reservation.
 
-The [v1.30.0 API](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/docs/api.md) and [wire types](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/aoe-daemon-client/src/wire.rs) define the three operations used here. Fleet reads `GET /api/sessions?state=live`, starts via `POST /api/sessions` with `view=structured`, and submits text via `POST /api/sessions/{id}/acp/prompt` with `no_revive=true`. Each mutation reserves a unique empty marker in the state directory before dispatch. Duplicate keys fail even after a restart. Preserve this directory across upgrades. After a timeout or a lost response inspect AoE before issuing a new command. No instruction text is stored in these markers.
+The implementation uses the [v1.30.0 API](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/docs/api.md) and [official request and response types](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/aoe-daemon-client/src/wire.rs). Only `GET /api/sessions?state=live` and `POST /api/sessions` are needed. The private socket offers much broader access to its owner. Keep it out of public containers.
 
-**Scope of consent.** Enable follow-ups only if you authorize the AoE session itself, including changes to its underlying ACP conversation during delivery. Fleet checks the daemon epoch, lifecycle generation, agent, project, title and ACP session ID before sending and checks for identity changes again before reporting success. Only live, non-dormant ACP workers in Idle or Running state without pending approvals qualify. An intervening change or queued turn cannot be locked by this API. A post-send conflict cannot recall a message. If the underlying conversation must never change, leave follow-ups disabled. The experiment below details the limitation.
+### Connect the new agent separately
 
-Run `pnpm exec tsc -b packages/fleet` and `node --test packages/fleet/dist/aoe-environment.test.js` for offline management checks using synthetic daemon responses and no provider credentials.
+Install [Fleet Connect](../packages/fleet-connect/PLUGIN.md) in the actual coding client's profile on the agent host. The client must use that same profile and plugin directory when launched under AoE. Verify the account, home directory, provider configuration, Node.js 22 availability and Fleet device origin for that process. A separate container, user or workspace can have a different plugin installation. Do not copy an existing session's credentials or conversation ID.
+
+A structured ACP adapter may not run native plugins or supply the host identity Fleet needs. Claude Code requires its session hook and Codex requires a host-provided thread ID. Verify that the actual client exposes Fleet Connect, then link that chat, approve its permissions and ask it to listen. If the host cannot provide a stable chat identity, use a supported native client instead. Provisioning cannot force the plugin to load or register an agent. It never substitutes an AoE session ID for an approved Fleet connection.
 
 ## Fixed read-only adapter
 
@@ -64,21 +66,6 @@ The [hosted Ubuntu rehearsal](../.github/workflows/aoe-rehearsal.yml) verifies t
 
 Fleet loads a private configuration that names only one of those IDs. The other session's title matches the spoken alias. The test checks list and progress against the intended ID, rejects lookups by title and hidden ID, and denies a follow-up. It observes the HTTP client during these Fleet operations and requires exactly two GETs to the live endpoint over the owner socket. This covers daemon compatibility for shell sessions. It does not establish provider-backed agent behavior, voice recognition, host deployment or write safety.
 
-## Structured follow-ups remain disabled
+The [structured rehearsal](../infra/check-aoe/structured.cjs) uses the pinned daemon and a [scripted ACP worker](../infra/check-aoe/fixture.cjs) in the same offline container. It checks empty provisioning, denied manager operations, one creation across reconnect and absence of agent prompts. This does not test native plugin discovery or live providers.
 
-A separate [CI-only probe](../infra/check-aoe/structured.cjs) in the same disposable host uses the real daemon with a [scripted ACP v1 worker](../infra/check-aoe/fixture.cjs). The probe calls the upstream Unix API directly. Fleet's connector never issues these writes. There are no provider credentials, terminal keystrokes or model calls. Only the fixture reads retained synthetic events.
-
-| Tested on v1.30.0 | Result |
-| --- | --- |
-| Target one managed child by opaque ID | Only its ACP conversation receives the prompts. |
-| Repeat the same prompt ID during a turn | AoE replays the receipt. The worker sees one delivery. |
-| Send another prompt while busy | This worker has no steering capability. AoE queues the second prompt and delivers it once after the first finishes, including when the queued request is retried. |
-| Send with `no_revive: true` after explicit stop | A fresh ID gets HTTP 409 with `no_revive`. A previously admitted ID gets a replayed HTTP 202 without restarting the worker. |
-| Use that same flag on an ignored child | AoE returns HTTP 202, clears Ignore and delivers the prompt. |
-| Explicitly restart a stopped worker | A successful `session/load` preserves the ACP conversation. A [rejected load](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/acp/acp_client/connection/establish.rs#L690-L733) creates a different ACP conversation under the same AoE ID. The daemon records `SessionContextReset` in retained history. The fixture sends nothing to the replacement. |
-
-These results characterize the pinned version. An HTTP 202 can mean queued or replayed. It does not prove the intended agent acted. The [retry contract](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/docs/api.md) retains only the newest 1,000 delivered or cleared IDs per session, plus unresolved delivery outcomes.
-
-The [HTTP prompt handler](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/server/api/acp/prompt.rs#L164-L173) accepts a retry ID and a no-revival flag. It treats the caller as an owner who may clear Ignore. The [MCP structured send path](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/server/mcp/control.rs#L693-L703) refuses ignored targets but supplies neither a retry ID nor a no-revival guard. The [plugin turn path](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/server/plugin_session_api.rs#L695-L739) permits waking a worker.
-
-None of these operations atomically requires an authorized, active, non-ignored target bound to the expected ACP conversation while deduplicating a caller-supplied ID. An earlier list check can go stale, and a later reset event cannot prevent misdelivery. For strict conversation isolation keep follow-ups disabled pending an upstream operation that checks all those conditions at admission and again before delayed delivery.
+AoE v1.30.0 can [replace a conversation after a rejected load](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/acp/acp_client/connection/establish.rs#L690-L733) under the same daemon ID. Its [prompt handler](https://github.com/agent-of-empires/agent-of-empires/blob/v1.30.0/src/server/api/acp/prompt.rs#L164-L173) cannot atomically bind a request to a specific underlying conversation at delivery. Fleet therefore never uses that endpoint.
