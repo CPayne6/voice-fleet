@@ -215,7 +215,7 @@ test('portable Codex manifest is schema-declared and cache version matches Claud
   assert.equal(mcp.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
   assert.equal(mcp.mcpServers['fleet-connect'].type, 'stdio');
   assert.equal(plugin.version, claude.version);
-  assert.equal(plugin.version, '0.1.5');
+  assert.equal(plugin.version, '0.1.6');
   assert.equal(
     require('node:fs').existsSync(require('node:path').join(__dirname, '.codex-plugin/plugin.json')),
     false,
@@ -359,4 +359,38 @@ test('enrollment uses the current setup response; errors and resumes complete th
     assert.deepEqual(events, [result === 'new' ? 'approval' : result === 'resume' ? 'linked' : 'failed']);
     await server.close();
   }
+});
+
+test('Codex explains missing host identity without accepting argument IDs or exposing values', async t => {
+  const { PassThrough } = require('node:stream');
+  const { serve } = require('./plugin-server.cjs');
+  const input = new PassThrough(), output = new PassThrough();
+  let setup = 0;
+  const server = createServer({
+    provider: 'codex',
+    requestSetup: async () => { setup++; },
+    runtime: { status: () => ({state:'idle'}), close: async () => {} },
+  });
+  serve(server, input, output);
+  let id = 0;
+  const uuid = 'abcd1234-abcd-1234-abcd-123456789012';
+  async function check(meta, expected) {
+    const response = new Promise(resolve => output.once('data', chunk => resolve(JSON.parse(chunk))));
+    input.write(JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/call',params:{
+      name:'link_this_chat',arguments:meta?.threadId === uuid ? {} : {threadId:uuid},_meta:meta,
+    }})+'\n');
+    const {result} = await response;
+    assert.equal(result.isError,true);
+    assert.match(result.content[0].text,expected);
+    assert.doesNotMatch(JSON.stringify(result),/abcd1234|SENSITIVE/);
+  }
+  try {
+    await check(undefined,/did not send tool metadata/);
+    await check({sessionId:'SENSITIVE'},/did not include a thread ID/);
+    await check({threadId:'SENSITIVE'},/unsupported thread ID/);
+    t.mock.method(require('node:fs/promises'), 'realpath', async () => { throw Error('SENSITIVE'); });
+    await check({threadId:uuid},/plugin working directory/);
+    assert.equal(setup,0);
+    assert.deepEqual(await server.call('status',{}),{state:'idle'});
+  } finally { input.end(); }
 });
