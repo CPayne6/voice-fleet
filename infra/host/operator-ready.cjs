@@ -28,7 +28,24 @@ function checklist(mode, env, { platform, arch, nodeVersion, privateFile = true 
     add('MANUAL', 'Check the dedicated Linux runner and provider gateway before coding jobs (see docs/RUNNER.md)');
   } else if (mode === 'hosted') {
     group('Hosted database and Access settings present; complete hosted.env', ['PGHOST', 'PGDATABASE', 'PGUSER', 'PGPASSWORD', 'CF_ACCESS_TEAM', 'CF_ACCESS_AUD']);
-    add(reachableOrigin(env.FLEET_HOSTED_OWNER_ORIGIN, 'https:') && reachableOrigin(env.FLEET_HOSTED_DEVICE_ORIGIN, 'https:') && new URL(env.FLEET_HOSTED_OWNER_ORIGIN).origin !== new URL(env.FLEET_HOSTED_DEVICE_ORIGIN).origin ? 'PASS' : 'FAIL', 'Hosted owner and device origins are separate HTTPS origins');
+    const origins=[env.FLEET_HOSTED_OWNER_ORIGIN,env.FLEET_HOSTED_DEVICE_ORIGIN];
+    add(origins.every(o=>reachableOrigin(o,'https:') && new URL(o).origin===o) && origins[0]!==origins[1] ? 'PASS':'FAIL',
+      'Hosted owner and device origins are distinct canonical HTTPS origins without trailing slashes');
+    const ports=[env.FLEET_HOSTED_OWNER_PORT??'3210',env.FLEET_HOSTED_DEVICE_PORT??'3212'];
+    add(ports.every(p=>/^\d{1,5}$/.test(p)&&Number(p)>0&&Number(p)<=65535) && Number(ports[0])!==Number(ports[1]) ? 'PASS':'FAIL',
+      'Hosted owner and device ports are valid and distinct');
+    add(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(env.CF_ACCESS_TEAM??'') ? 'PASS':'FAIL',
+      'Hosted Access team uses a team slug');
+    if(env.FLEET_CONNECT_ARCHIVE_URL || env.FLEET_CONNECT_ARCHIVE_SHA256 || env.FLEET_CONNECT_ARCHIVE_SUPPORTS_EDITS) {
+      let valid=false;
+      try {
+        const archive=new URL(env.FLEET_CONNECT_ARCHIVE_URL);
+        valid=archive.origin===origins[1] && !archive.username && !archive.password && !archive.search && !archive.hash &&
+          /^[a-f0-9]{64}$/.test(env.FLEET_CONNECT_ARCHIVE_SHA256??'') &&
+          ['', '1'].includes(env.FLEET_CONNECT_ARCHIVE_SUPPORTS_EDITS??'');
+      }catch{}
+      add(valid?'PASS':'FAIL','Connector archive uses a pinned SHA-256 and the device origin');
+    }
     group('Hosted voice credentials and internal signaling present; configure LiveKit and local Whisper', ['LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'LIVEKIT_INTERNAL_URL']);
     add(reachableOrigin(env.LIVEKIT_URL, 'wss:') && (secureOrigin(env.LIVEKIT_INTERNAL_URL, 'ws:') || secureOrigin(env.LIVEKIT_INTERNAL_URL, 'wss:')) && env.FLEET_LOCAL_STT === '1' ? 'PASS' : 'FAIL', 'Hosted WSS signaling and local transcription enabled');
     add('MANUAL', 'Verify the local Whisper model and hosted voice-agent health using docs/HOSTED.md');

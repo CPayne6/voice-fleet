@@ -4,7 +4,7 @@ const {pathToFileURL}=require('node:url');
 const {createRequire}=require('node:module');
 
 // Dev server only. Mount after the hosted API's owner verification, JSON and origin checks.
-async function mount(app,brokers,authenticated,req) {
+async function mount(app,brokers,authenticated,req,{voice=false,demo=false}={}) {
   const root=path.resolve(__dirname,'../../apps/client');
   const client=createRequire(path.join(root,'package.json'));
   const {build}=await import(pathToFileURL(client.resolve('vite')).href);
@@ -16,10 +16,11 @@ async function mount(app,brokers,authenticated,req) {
   const css=output.find(asset=>asset.fileName.endsWith('.css'))?.source;
   if(!code||!css) throw Error('Missing manager assets');
   app.get('/dev/manager',(_q,r)=>r.type('html').send(
-    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><title>Fleet · Local manager</title><link rel="stylesheet" href="/dev/manager.css"><div id="root"></div><script type="module" src="/dev/manager.js"></script></html>'));
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><title>Fleet · Local manager</title><link rel="stylesheet" href="/dev/manager.css"><div id="root" data-voice="'+voice+'" data-demo="'+demo+'"></div><script type="module" src="/dev/manager.js"></script></html>'));
   app.get('/dev/manager.js',(_q,r)=>r.type('js').send(code));
   app.get('/dev/manager.css',(_q,r)=>r.type('css').send(css));
 
+  if(voice)app.get('/dev/manager/capture.js',(_q,r)=>r.sendFile(path.join(__dirname,'capture.js')));
   const {managerVoice}=req('./manager-voice');
   const {ManualCommand}=req('@fleet/voice/dist/manual-command');
   const {handleTranscript}=req('@fleet/voice/dist/commands');

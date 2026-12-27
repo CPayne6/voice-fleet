@@ -48,6 +48,8 @@ jobs:
           fixture_status=0
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
             -v "$GITHUB_WORKSPACE/apps/runner/dist:/test/apps/runner/dist:ro" \
+            -v "$GITHUB_WORKSPACE/packages/agent-sdk/package.json:/test/node_modules/@fleet/agent-sdk/package.json:ro" \
+            -v "$GITHUB_WORKSPACE/packages/agent-sdk/index.cjs:/test/node_modules/@fleet/agent-sdk/index.cjs:ro" \
             -v "$GITHUB_WORKSPACE/infra/check-worker:/test/infra/check-worker:ro" \
             -v "$GITHUB_WORKSPACE/infra/gateway/server.js:/test/infra/gateway/server.js:ro" \
             fleet-worker:ci node /test/infra/check-worker/clients.cjs || fixture_status=$?

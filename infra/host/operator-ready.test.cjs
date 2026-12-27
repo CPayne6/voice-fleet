@@ -28,6 +28,21 @@ test('hosted validates distinct origins and local speech opt-in', () => {
   assert.ok(checklist('hosted', { ...hosted, LIVEKIT_INTERNAL_URL: 'http://invalid' }, host).some(r => r.status === 'FAIL'));
   assert.ok(checklist('hosted', { ...hosted, LIVEKIT_API_KEY: '' }, host).some(r => r.status === 'FAIL'));
 });
+test('hosted preflight catches invalid startup settings without echoing installer secrets',()=>{
+  const pinned={...hosted,FLEET_CONNECT_ARCHIVE_URL:hosted.FLEET_HOSTED_DEVICE_ORIGIN+'/fleet.tgz',FLEET_CONNECT_ARCHIVE_SHA256:'1'.repeat(64)};
+  assert.ok(!checklist('hosted',pinned,host).some(row=>row.status==='FAIL'));
+  for(const patch of [
+    {CF_ACCESS_TEAM:'team.cloudflareaccess.com'},{FLEET_HOSTED_DEVICE_ORIGIN:'https://device.invalid.test/'},
+    {FLEET_HOSTED_DEVICE_PORT:'03210'},{FLEET_HOSTED_OWNER_PORT:'65536'},{FLEET_HOSTED_DEVICE_PORT:'0'},
+    {FLEET_CONNECT_ARCHIVE_URL:hosted.FLEET_HOSTED_OWNER_ORIGIN+'/fleet.tgz'},
+    {FLEET_CONNECT_ARCHIVE_URL:pinned.FLEET_CONNECT_ARCHIVE_URL+'?secret=privatefixture'},
+    {FLEET_CONNECT_ARCHIVE_SHA256:''},{FLEET_CONNECT_ARCHIVE_SUPPORTS_EDITS:'true'},
+  ]){
+    const rows=checklist('hosted',{...pinned,...patch},host);
+    assert.ok(rows.some(row=>row.status==='FAIL'));
+    assert.doesNotMatch(JSON.stringify(rows),/privatefixture/);
+  }
+});
 test('loopback probes are explicit and report bounded labels', async () => {
   assert.equal((await localProbe('hosted', hosted, { hostedCheck: async () => {} })).status, 'PASS');
   assert.equal((await localProbe('hosted', hosted, { hostedCheck: async () => { throw Error('privatefixture'); } })).status, 'UNKNOWN');

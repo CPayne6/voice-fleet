@@ -17,6 +17,10 @@ async function check(provider,image,bundle) {
   try {
     const mounts = ['apps/runner/dist','infra/check-worker','infra/gateway/server.js']
       .flatMap(path=>['-v',resolve(path)+':/test/'+path+':ro']);
+    // worker.js imports the SDK even for scripted fixtures. Mount only its runtime entry points.
+    for(const file of ['package.json','index.cjs']) {
+      mounts.push('-v',resolve('packages/agent-sdk',file)+':/test/node_modules/@fleet/agent-sdk/'+file+':ro');
+    }
     docker('run','-d','--name',gateway,'--network',network,'--network-alias','fleet-gateway',
       '--cap-drop','ALL','--security-opt','no-new-privileges',...mounts,image,
       'node','/test/infra/check-worker/clients.cjs','--fixture-gateway',provider);

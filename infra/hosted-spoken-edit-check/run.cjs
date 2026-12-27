@@ -15,17 +15,20 @@ function exactCommand(transcript){
 }
 async function free(port){await new Promise((resolve,reject)=>{const server=net.createServer();server.once('error',reject);server.listen(port,'127.0.0.1',()=>server.close(resolve));});}
 async function ready(url,child){for(let n=0;n<240;n++){if(child.exitCode!==null||child.fixtureFailed)throw Error('Local service exited');try{const response=await fetch(url,{signal:AbortSignal.timeout(500),redirect:'error'});await response.body?.cancel();if(response.ok)return;}catch{}await new Promise(r=>setTimeout(r,250));}throw Error('Local service unavailable');}
-async function startServices(root){
+async function startServices(root,lifetimeSeconds=180){
+ if(!Number.isInteger(lifetimeSeconds)||lifetimeSeconds<1||lifetimeSeconds>1200)throw Error('Invalid service lifetime');
+ const lifetime=String(lifetimeSeconds);
  phase='runtime paths';const binary=process.env.FLEET_SPOKEN_WHISPER_BIN,model=process.env.FLEET_SPOKEN_WHISPER_MODEL,needKokoro=process.env.FLEET_SPOKEN_KOKORO==='1',python=process.env.FLEET_SPOKEN_KOKORO_PYTHON,models=process.env.FLEET_SPOKEN_KOKORO_MODELS;
  if(!binary||!model||(needKokoro&&(!python?.startsWith('/')||!models?.startsWith('/'))))throw Error('Local runtime paths required');
  phase='asset verification';for(const [file,expected] of [[binary,'214418f6705775f8a10fa21f9e4c76f1cd64b3446253cb4d6d9ce0d7c54e9292'],[model,'a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002']])if(createHash('sha256').update(readFileSync(file)).digest('hex')!==expected)throw Error('Local Whisper asset mismatch');
  phase='loopback port check';await free(8080);if(needKokoro)await free(8880);
- phase='service startup';const whisper=spawn(process.execPath,[join(__dirname,'whisper-guard.cjs'),binary,model],{stdio:['pipe','ignore','ignore'],windowsHide:true});
- const engine=needKokoro?spawn('wsl.exe',['--exec','/usr/bin/timeout','180s','/usr/bin/env','FLEET_KOKORO_MODEL_DIR='+models,'FLEET_KOKORO_THREADS=4',python,'-I',root+'/infra/hosted-spoken-edit-check/kokoro-guard.py',root+'/infra/kokoro/server.py'],{stdio:['pipe','ignore','ignore'],windowsHide:true}):null;
+ phase='service startup';const whisper=spawn(process.execPath,[join(__dirname,'whisper-guard.cjs'),binary,model,lifetime],{stdio:['pipe','ignore','ignore'],windowsHide:true});
+ const engine=needKokoro?spawn('wsl.exe',['--exec','/usr/bin/timeout',lifetime+'s','/usr/bin/env','FLEET_KOKORO_MODEL_DIR='+models,'FLEET_KOKORO_THREADS=4',python,'-I',root+'/infra/hosted-spoken-edit-check/kokoro-guard.py',root+'/infra/kokoro/server.py',lifetime],{stdio:['pipe','ignore','ignore'],windowsHide:true}):null;
  const done=child=>new Promise(resolve=>{child.once('error',()=>{child.fixtureFailed=true;});child.once('close',resolve);});
  const whisperDone=done(whisper),engineDone=engine?done(engine):Promise.resolve();
  let stopped=false;const stop=async()=>{if(stopped)return;stopped=true;clearTimeout(watchdog);if(engine&&!engine.stdin.destroyed)engine.stdin.end();if(!whisper.stdin.destroyed)whisper.stdin.end();await Promise.all([engineDone,whisperDone]);};
- const watchdog=setTimeout(()=>{void stop();},180000);watchdog.unref();
+ const watchdog=setTimeout(()=>{void stop();},lifetimeSeconds*1000);watchdog.unref();
+ stop.running=()=>!stopped&&[whisper,engine].every(proc=>!proc||(proc.exitCode===null&&proc.signalCode===null&&!proc.fixtureFailed));
  try{phase='whisper readiness';await ready('http://127.0.0.1:8080/',whisper);if(engine){phase='speech engine readiness';await ready('http://127.0.0.1:8880/health',engine);}return stop;}catch(error){await stop();throw error;}
 }
 async function main(){

@@ -11,8 +11,8 @@ const speech = createSpeechService(true);
 const expected = ['Fleet, ask Atlas and Beacon to check their tests.', 'Fleet, ask Atlas to check the login form.'];
 let stage = 'configuration';
 
-async function recognize(text) {
-  const wav = await speech('fixture', {text});
+async function recognize(text, synthesize=message=>speech('fixture',{text:message})) {
+  const wav = await synthesize(text);
   // The pinned Kokoro writes canonical mono PCM16 at 24 kHz. Whisper expects 16 kHz.
   if (!validSpeechWav(wav) || wav.toString('ascii',36,40) !== 'data') throw Error('Unexpected WAV');
   const samples = new Int16Array(Math.floor((wav.length-44)/3)+9600);
@@ -21,7 +21,7 @@ async function recognize(text) {
     const pos=out*1.5;
     samples[out+4800]=Number.isInteger(pos)?at(pos):(at(Math.floor(pos))+at(Math.ceil(pos)))/2;
   }
-  return transcribe(samples,(url,init)=>fetch(url,{...init,redirect:'error'}));
+  return transcribe(samples,(url,init)=>fetch(url,{...init,redirect:'error'}),20000);
 }
 
 async function main() {
@@ -63,3 +63,4 @@ if (require.main === module) main().catch(error=>{
   console.error('Manager rehearsal failed at '+stage+detail+'. No automatic retry.');
   process.exitCode=1;
 });
+module.exports={recognize};
