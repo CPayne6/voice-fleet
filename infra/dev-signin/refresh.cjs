@@ -14,4 +14,6 @@ if (path.basename(catalog) !== 'catalog' || !/^fleet-local-dev-[a-zA-Z0-9]{6}$/.
 const manifest = JSON.parse(fs.readFileSync(path.join(catalog, 'packages', 'fleet-connect', 'mcp.json')));
 const env = manifest.mcpServers['fleet-connect'].env;
 if (path.relative(path.join(dir, 'cert.pem'), env.NODE_EXTRA_CA_CERTS) !== '') throw Error('Unexpected certificate path');
-console.log('Refreshed catalog:', generateCatalog(dir, env.FLEET_DEVICE_ORIGIN, true));
+const {ownerOrigin} = JSON.parse(fs.readFileSync(path.join(catalog, 'packages', 'fleet-connect', 'dev-browser.json')));
+if (!ownerOrigin) throw Error('Start a new development server to enable direct approval');
+console.log('Refreshed catalog:', generateCatalog(dir, env.FLEET_DEVICE_ORIGIN, ownerOrigin, true));

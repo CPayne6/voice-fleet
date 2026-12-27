@@ -3,12 +3,17 @@
 This opt-in local check drives the real plugin setup page through review and
 confirmation. The first connection discovers and confirms the owner origin
 from a disposable hosted TLS device endpoint; reconnect uses manual entry.
-The fixture follows the owner handoff returned in the setup response and
+The managed and explicit self-host flows follow the handoff from setup. A
+configured existing chat opens only the owner grant. The fixture
 rejects any second browser launch. A previously approved connection reuses
 its original grant. It uses PGlite, a synthetic signed identity and a copied
 plugin installation.
 
-For a real Chrome navigation check, run the following in PowerShell. It drives
+For a disposable HTTPS development server, configured plugin and Chrome
+check of a direct grant, run `node --test infra/dev-signin/direct-browser.test.cjs`
+after building the control app. This requires Chrome, Playwright and OpenSSL.
+
+For the manual Chrome navigation check, run the following in PowerShell. It drives
 the loopback plugin form, intercepts the synthetic owner page, and checks
 that the same tab receives approval without sending setup data or a referrer.
 

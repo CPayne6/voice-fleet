@@ -18,19 +18,46 @@ async function main(){
   execFileSync(ssl,['req','-x509','-newkey','rsa:2048','-nodes','-keyout',path.join(dir,'key.pem'),'-out',path.join(dir,'cert.pem'),'-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1'],{stdio:'ignore'});
   const key=fs.readFileSync(path.join(dir,'key.pem')),cert=fs.readFileSync(path.join(dir,'cert.pem'));
   db=new PGlite();await migrate((sql,params)=>db.query(sql,params));
-  let ownerApp,deviceApp,ownerOrigin,deviceOrigin;const sessions=new Map(),assertion=crypto.randomBytes(32).toString('base64url');
+  const localOwner={issuer:'fleet-local-dev',subject:'local-pc'};
+  let ownerApp,deviceApp,ownerOrigin,deviceOrigin,store;const sessions=new Map(),assertion=crypto.randomBytes(32).toString('base64url');
 
-  ownerServer=https.createServer({key,cert},(q,r)=>{if(!ownerOrigin||q.headers.host!==new URL(ownerOrigin).host)return deny(r);r.setHeader('Cache-Control','no-store');r.setHeader('X-Content-Type-Options','nosniff');r.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  ownerServer=https.createServer({key,cert},(q,r)=>{if(!ownerOrigin||q.headers.host!==new URL(ownerOrigin).host)return deny(r);r.setHeader('Referrer-Policy','no-referrer');r.setHeader('Cache-Control','no-store');r.setHeader('X-Content-Type-Options','nosniff');r.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     if(q.method==='GET'&&q.url?.split('?')[0]==='/owner.css'){r.writeHead(200,{'content-type':'text/css; charset=utf-8'});return r.end(fs.readFileSync(path.join(__dirname,'owner.css')))}
     if(q.method==='GET'&&q.url?.split('?')[0]==='/dev.js'){r.writeHead(200,{'content-type':'application/javascript; charset=utf-8'});return r.end(ownerJs)}
     if(q.method==='GET'&&['/','/device'].includes(q.url?.split('?')[0])){r.writeHead(200,{'content-type':'text/html; charset=utf-8'});return r.end(ownerHtml)}
-    if(q.url==='/dev/session'&&q.method==='POST'){if(!sameOrigin(q,ownerOrigin))return deny(r);let body='';q.on('data',c=>{body+=c;if(body.length>1024)q.destroy()});q.on('end',()=>{if(body!=='{}')return deny(r);const session=crypto.randomBytes(32).toString('base64url');sessions.set(session,Date.now()+900000);r.writeHead(204,{'Set-Cookie':'fleet_dev_session='+session+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=900'});r.end()});return;}
+    if (q.url === '/dev/preview' || q.url === '/dev/approve') {
+      if (q.method !== 'POST' || !sameOrigin(q, ownerOrigin)) return deny(r);
+      let body = '';
+      q.on('data', chunk => {body += chunk; if (body.length > 1024) q.destroy();});
+      q.on('end', async () => {
+        try {
+          const input = JSON.parse(body);
+          const preview = q.url === '/dev/preview';
+          if (Object.keys(input).sort().join(',') !== (preview ? 'code' : 'code,grant,id') ||
+              typeof input.code !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{8}){3}$/.test(input.code))
+            return deny(r, 400);
+          // A preview alone never grants access or sets a session cookie.
+          const {id, bindings, expiresAt} = await store.preview(localOwner, input.code);
+          if (preview) {
+            r.writeHead(200, {'Content-Type':'application/json'});
+            return r.end(JSON.stringify({id, expiresAt, bindings:bindings.map(({provider,displayName})=>({provider,displayName}))}));
+          }
+          if (input.id !== id || !['read','followup'].includes(input.grant)) return deny(r);
+          await store.approve(localOwner, id, input.grant);
+          const token = crypto.randomBytes(32).toString('base64url');
+          sessions.set(token, Date.now()+900000);
+          r.writeHead(204, {'Set-Cookie':'fleet_dev_session='+token+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=900'});
+          r.end();
+        } catch { deny(r, 400); }
+      });
+      return;
+    }
     if(!cookie(q,sessions))return deny(r,401);delete q.headers['cf-access-jwt-assertion'];q.headers['cf-access-jwt-assertion']=assertion;ownerApp(q,r);
   });
   deviceServer=https.createServer({key,cert},(q,r)=>{if(!deviceOrigin||q.headers.host!==new URL(deviceOrigin).host)return deny(r);deviceApp(q,r)});
   const op=await listen(ownerServer),dp=await listen(deviceServer);ownerOrigin='https://127.0.0.1:'+op;deviceOrigin='https://127.0.0.1:'+dp;
-  const store=new HostedDevices(db,ownerOrigin),brokers=new HostedBrokers(store),events=new HostedEvents(db);const apps=createHostedHttp(store,async token=>{if(token!==assertion)throw Error('denied');return {issuer:'fleet-local-dev',subject:'local-pc'}},ownerOrigin,brokers,events,undefined,undefined,{deviceOrigin});ownerApp=apps.owner;deviceApp=apps.device;
-  const catalog=generateCatalog(dir,deviceOrigin);
+  store=new HostedDevices(db,ownerOrigin);const brokers=new HostedBrokers(store),events=new HostedEvents(db);const apps=createHostedHttp(store,async token=>{if(token!==assertion)throw Error('denied');return localOwner},ownerOrigin,brokers,events,undefined,undefined,{deviceOrigin});ownerApp=apps.owner;deviceApp=apps.device;
+  const catalog=generateCatalog(dir,deviceOrigin,ownerOrigin);
   console.log('Local Fleet development service is ready. Data and local PC sign-in expire when it stops.');console.log('Temporary catalog:',catalog);console.log('Codex: codex plugin marketplace add "'+catalog+'" then codex plugin add fleet-connect@fleet');console.log('Claude: claude plugin marketplace add "'+catalog+'" then claude plugin install fleet-connect@fleet');console.log('Start a new plugin session after installation. Press Ctrl+C to stop.');
 }
 async function close(){await Promise.all([stop(ownerServer),stop(deviceServer)]);await db?.close();try{fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100})}catch{console.error('Temporary browser profile could not be removed; close the local browser and remove its temporary directory.') }}

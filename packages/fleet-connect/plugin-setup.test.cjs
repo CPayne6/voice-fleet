@@ -200,7 +200,7 @@ test('unconfigured setup offers explicit self-hosted fallback', {skip:process.en
  await assert.rejects(setup,/cancelled/);
 });
 
-test('a configured existing chat reaches approval in the original Chrome tab without a referrer', {
+test('a configured existing chat opens only the approval page in Chrome without a referrer', {
   skip: process.env.FLEET_SETUP_BROWSER_CHECK !== '1',
   timeout: 30000,
 }, async t => {
@@ -244,7 +244,7 @@ test('a configured existing chat reaches approval in the original Chrome tab wit
     requestSetup: options => requestSetup({
       ...options, serviceOrigin: deviceOrigin, fetcher: async () => Response.json({deviceOrigin, ownerOrigin}),
     }),
-    browser: url => { launches++; onOpen(url); },
+    browser: (url, kind) => { launches++; onOpen({url,kind}); },
   });
   t.after(async () => {
     await plugin.close();
@@ -252,20 +252,18 @@ test('a configured existing chat reaches approval in the original Chrome tab wit
     fs.rmSync(dir, { recursive: true, force: true });
   });
   assert.equal((await plugin.call('link_this_chat', {})).state, 'pending');
-  const url = await opened;
-  // Intercept only the owner site. The browser drives the real loopback form and navigation.
+  const {url,kind} = await opened;
+  assert.equal(kind, 'owner');
+  assert.equal(url, verificationUri);
+  assert.equal(descriptor.displayName.startsWith('chat-'), true);
+  assert.deepEqual(Object.keys(descriptor).sort(), ['displayName','generation','provider','sessionId']);
   await context.route('**/*', async route => {
     const req = route.request();
-    if (new URL(req.url()).origin === new URL(url).origin) return route.continue();
     if (req.url() !== verificationUri) return route.abort();
     approvals.push({ method: req.method(), headers: await req.allHeaders(), body: req.postData() });
     return route.fulfill({ contentType: 'text/html', body: '<h1>Review device access</h1><button>Approve fixture</button>' });
   });
   await page.goto(url);
-  await page.getByRole('button', { name: 'Continue to Fleet' }).click();
-  await page.getByRole('heading', { name: 'Review connection' }).waitFor();
-  assert.equal(approvals.length, 0);
-  await page.getByRole('button', { name: 'Sign in with Fleet' }).click();
   await page.getByRole('heading', { name: 'Review device access' }).waitFor();
   assert.equal(page.url(), verificationUri);
   assert.equal(approvals.length, 1);
@@ -318,4 +316,37 @@ test('same-tab handoff rejects destinations outside the reviewed owner and exact
     assert.equal(failure.headers.get('location'), null);
     assert.doesNotMatch(await failure.text(), /http-equiv="refresh"|evil\.invalid|code=1234/);
   }
+});
+
+test('configured current-chat linking needs only a verified owner grant and refuses bad discovery', async () => {
+  const deviceOrigin = 'https://device.invalid', ownerOrigin = 'https://owner.invalid';
+  const approvals = [];
+  const options = {
+    provider: 'claude', mode: 'existing', workspace: __dirname,
+    sameTab: true, defaultAlias: 'chat-123', serviceOrigin: deviceOrigin,
+    openBrowser: (url, kind) => approvals.push({url, kind}),
+    fetcher: async () => Response.json({deviceOrigin, ownerOrigin}),
+  };
+  await assert.rejects(requestSetup({...options, fetcher: async () =>
+    Response.json({deviceOrigin: 'https://different.invalid', ownerOrigin})}), /Discovery unavailable/);
+  const controller = new AbortController();
+  const cancelled = await requestSetup({...options, signal:controller.signal});
+  controller.abort();
+  assert.throws(() => cancelled.openApproval(ownerOrigin+'/device?code=abcd'), /unavailable/);
+  const setup = await requestSetup(options);
+  assert.equal(setup.workspace, fs.realpathSync(__dirname));
+  assert.equal(setup.alias, 'chat-123');
+  assert.equal(setup.shareAnswers, false);
+  for (const url of [
+    'https://elsewhere.invalid/device?code=abcd',
+    'https://owner.invalid/device?code=abcd&extra=1',
+    'https://owner.invalid/device?code=abcd#fragment',
+    'https://owner.invalid/other?code=abcd',
+    'https://user@owner.invalid/device?code=abcd',
+  ]) assert.throws(() => setup.openApproval(url), /Invalid approval destination/);
+  assert.equal(approvals.length, 0);
+  const url = ownerOrigin + '/device?code=abcd';
+  await setup.openApproval(url);
+  assert.throws(() => setup.openApproval(url), /unavailable/);
+  assert.deepEqual(approvals, [{url, kind:'owner'}]);
 });
