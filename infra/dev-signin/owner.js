@@ -26,7 +26,7 @@ async function loadPreview(){
       text.append(name,provider);item.append(icon,text);sessions.append(item);
     }
     id=value.id;expiry.textContent='This request expires at '+new Date(value.expiresAt).toLocaleTimeString()+'.';
-    review.hidden=false;document.querySelector('#review-title').focus();
+    review.hidden=false;
   } catch { fail('Could not load this request. Return to your chat and open a fresh link.'); }
   finally {loading.hidden=true;}
 }
