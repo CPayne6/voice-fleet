@@ -80,7 +80,9 @@ async function requestSetup({ provider, openBrowser, signal, fetcher = fetch, mo
   if (requireConfigured && !configured) throw Error('Fleet service is not configured');
   // A configured chat already has a trusted workspace and destination. Only
   // the owner grant needs a browser. Reusing a matching grant opens nothing.
-  if (configured && mode === 'existing' && sameTab) {
+  // A dev catalog can explicitly request the sharing review. The checkbox is
+  // always off until selected, and this never changes the configured origin.
+  if (configured && mode === 'existing' && sameTab && process.env.FLEET_REVIEW_SHARING !== '1') {
     const ownerOrigin = await discover(configured, fetcher, signal ?? new AbortController().signal);
     if (signal?.aborted) throw Error('Setup cancelled');
     let opened = false;

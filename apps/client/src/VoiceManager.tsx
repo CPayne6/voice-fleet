@@ -8,7 +8,8 @@ const same = (a:Snapshot,b:Snapshot) => a.id===b.id && a.deviceId===b.deviceId &
   a.sessionId===b.sessionId && a.generation===b.generation
 const snapshot = ({id,deviceId,sessionId,generation}:Device):Snapshot => ({id,deviceId,sessionId,generation})
 
-export function VoiceManager({devices,request,refresh}:{
+export function VoiceManager({devices,request,refresh,local=false}:{
+  local?:boolean
   devices:Device[]
   request:<T>(path:string,body?:object)=>Promise<T>
   refresh:()=>Promise<unknown>
@@ -32,7 +33,7 @@ export function VoiceManager({devices,request,refresh}:{
       setNotice('')
       try {
         await request('/api/manager',{version:grant.version,bindings})
-        setNotice(bindings.length?'Saved. Reconnect your headset call to use the manager.':'Voice manager disabled.')
+        setNotice(bindings.length?local?'Saved. Send a message below.':'Saved. Reconnect your headset call to use the manager.':'Voice manager disabled.')
       } catch { setNotice('Could not save. Review the current settings and try again.') }
       finally { await refresh();setSaving(false) }
     }} />
