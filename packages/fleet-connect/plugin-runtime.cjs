@@ -51,7 +51,7 @@ function createRuntime(options = {}) {
       input.alias.length > 32 ||
       !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(input.alias) ||
       typeof input.workspace !== 'string' ||
-      typeof options.openBrowser !== 'function' ||
+      typeof (input.openApproval ?? options.openBrowser) !== 'function' ||
       (input.shareAnswers !== undefined && typeof input.shareAnswers !== 'boolean')
     )
       throw Error('Invalid connection');
@@ -113,7 +113,7 @@ function createRuntime(options = {}) {
           show: () => {},
           qr: (url) => {
             if (controller.signal.aborted) throw Error('Stopped');
-            opened = Promise.resolve(options.openBrowser(url));
+            opened = Promise.resolve((input.openApproval ?? options.openBrowser)(url));
             opened.catch(() => {
               controller?.abort();
             });

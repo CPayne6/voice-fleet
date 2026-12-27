@@ -69,7 +69,7 @@ function setupForm(provider, route, form, message = '', mode='managed', trustedW
   return `${message ? `<p role="alert">${escape(message)}</p>` : ''}<p>${sentence}</p><form method="post" action="${route}">${server}</form>`;
 }
 
-async function requestSetup({ provider, openBrowser, signal, fetcher = fetch, mode='managed', workspace, defaultAlias='chat', serviceOrigin }) {
+async function requestSetup({ provider, openBrowser, signal, fetcher = fetch, mode='managed', workspace, defaultAlias='chat', serviceOrigin, sameTab = false }) {
   if(!['managed','existing'].includes(mode))throw Error('Invalid setup');
   let trustedWorkspace;
   if(mode==='existing'){if(typeof workspace!=='string'||!path.isAbsolute(workspace)||/[\0\r\n]/.test(workspace))throw Error('Invalid workspace');trustedWorkspace=fs.realpathSync(workspace);if(!fs.statSync(trustedWorkspace).isDirectory())throw Error('Invalid workspace');}
@@ -89,8 +89,8 @@ async function requestSetup({ provider, openBrowser, signal, fetcher = fetch, mo
       error ? reject(error) : resolve(result);
     }
     const abort = () => finish(Error('Setup cancelled'));
-    const response = (res, status, body) => {
-      res.writeHead(status, { 'content-type':'text/html; charset=utf-8', 'cache-control':'no-store', 'x-content-type-options':'nosniff', 'x-frame-options':'DENY', 'referrer-policy':'strict-origin', 'content-security-policy':`default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'` });
+    const response = (res, status, body, referrer = 'strict-origin') => {
+      res.writeHead(status, { 'content-type':'text/html; charset=utf-8', 'cache-control':'no-store', 'x-content-type-options':'nosniff', 'x-frame-options':'DENY', 'referrer-policy':referrer, 'content-security-policy':`default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'` });
       res.end(body);
     };
     server = http.createServer((req, res) => {
@@ -105,6 +105,7 @@ async function requestSetup({ provider, openBrowser, signal, fetcher = fetch, mo
       req.on('error', () => {});
       req.on('end', async () => {
         if (failed || settled) return;
+        if (confirming) return response(res, 409, 'Unavailable');
         let form, action, ticket;
         try {
           form = new URLSearchParams(new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(chunks)));
@@ -128,6 +129,42 @@ async function requestSetup({ provider, openBrowser, signal, fetcher = fetch, mo
           }
           if (action !== 'confirm' || !reviewed || reviewed !== JSON.stringify(result)) throw Error('Invalid request');
           confirming = true;
+          if (sameTab) {
+            // Release the reviewed settings to the runtime but keep this POST open
+            // until enrollment supplies its verified URL or reuses an existing grant.
+            clearTimeout(timer);
+            const available = () => !settled && !res.destroyed && !res.writableEnded;
+            const complete = (status, html) => {
+              if (!available()) return;
+              res.once('finish', () => finish());
+              response(res, status, html, 'no-referrer');
+            };
+            const fail = () => complete(502, render('Could not connect',
+              '<p>Return to your chat and try Fleet Connect again.</p>', nonce));
+            const approvalPage = {
+              open(url) {
+                if (!available()) throw Error('Approval page unavailable');
+                const target = new URL(url);
+                if (target.origin !== result.ownerOrigin || target.protocol !== 'https:' ||
+                    target.pathname !== '/device' || target.username || target.password || target.hash ||
+                    !/^\?code=[A-Za-z0-9_-]{4,128}$/.test(target.search)) {
+                  fail();
+                  throw Error('Invalid approval destination');
+                }
+                const href = escape(target.href);
+                const html = render('Continue to Fleet',
+                  '<p><a rel="noreferrer" href="' + href + '">Review access in Fleet</a></p>', nonce);
+                complete(200, html.replace('</head>', '<meta http-equiv="refresh" content="0;url=' + href + '"></head>'));
+              },
+              linked: () => complete(200, render('Session linked',
+                '<p>Fleet reused your existing approval. Return to your chat.</p>', nonce)),
+              fail,
+            };
+            timer = setTimeout(fail, 30000);
+            res.once('close', () => finish());
+            resolve({ ...result, provider, approvalPage });
+            return;
+          }
           response(res, 200, render('Settings confirmed', '<p>Continue in your browser to review owner approval. A connection is not active until approval succeeds.</p>', nonce));
           res.once('finish', () => finish(null, { ...result, provider }));
         } catch {

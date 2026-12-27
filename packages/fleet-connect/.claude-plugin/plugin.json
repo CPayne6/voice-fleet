@@ -1,5 +1,5 @@
 {
   "name": "fleet-connect",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Connect a Fleet-managed session or explicitly link this chat"
 }
