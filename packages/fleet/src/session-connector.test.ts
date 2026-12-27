@@ -190,3 +190,77 @@ test('generation checks never fall back to ordinary writes or accept an unbound 
   await assert.rejects(client.sendFollowUp(opaqueId, command), errorCode('invalid-response'));
   assert.deepEqual(paths, Array(3).fill('/v1/sessions/guarded-follow-ups'));
 });
+
+test('environment HTTP binds the project, name and key to a start receipt without retrying', async t => {
+  const projects = ['atlas'];
+  const environment = { projects, canStart: true, canFollowUp: false };
+  const request = { project: 'atlas', name: 'build', message: 'Run checks', idempotencyKey: 'start-1' };
+  const receipt = { sessionId: 'worker-1', requestId: 'accepted-1', idempotencyKey: 'start-1' };
+  let mismatch = {};
+  let calls = 0;
+  const baseUrl = await serve(t, (req, res) => {
+    calls++;
+    assert.equal(req.method, 'POST');
+    assert.equal(req.url, '/fleet/v1/sessions');
+    assert.equal(req.headers.authorization, 'Bearer ' + token);
+    assert.equal(req.headers['idempotency-key'], request.idempotencyKey);
+    let body = '';
+    req.setEncoding('utf8').on('data', part => { body += part; });
+    req.on('end', () => {
+      assert.deepEqual(JSON.parse(body), { project:'atlas', name:'build', message:'Run checks' });
+      json(res, 202, { ...receipt, project:'atlas', name:'build', ...mismatch });
+    });
+  }) + '/fleet';
+  const client = new HttpSessionConnector({ token, baseUrl, environment });
+  projects.push('other');
+  environment.canFollowUp = true;
+  assert.deepEqual(client.capabilities, { projects:['atlas'], canStart:true, canFollowUp:false });
+  await assert.rejects(new HttpSessionConnector({ token, baseUrl }).startSession(request), errorCode('denied'));
+  await assert.rejects(client.startSession({ ...request, project:'other' }), errorCode('denied'));
+  for (const bad of [{name:'../bad'}, {message:' '}, {idempotencyKey:'bad key'}]) {
+    await assert.rejects(client.startSession({ ...request, ...bad }), errorCode('invalid-request'));
+  }
+  await assert.rejects(client.startSession(request, {signal:AbortSignal.abort()}), errorCode('aborted'));
+  assert.equal(calls, 0);
+  assert.deepEqual(await client.startSession(request), receipt);
+  for (mismatch of [{project:'other'}, {name:'other'}, {sessionId:''}, {requestId:''}, {idempotencyKey:'bad'}]) {
+    await assert.rejects(client.startSession(request), errorCode('invalid-response'));
+  }
+  assert.equal(calls, 6);
+});
+
+test('environment HTTP restricts discovery, progress and guarded writes to current authorized generations', async t => {
+  const row = { id:'visible', project:'atlas', generation:'g1', name:'build', state:'running', canFollowUp:true };
+  let current = { ...row };
+  let posts = 0;
+  const baseUrl = await serve(t, (req, res) => {
+    if (req.url === '/v1/sessions') return json(res, 200, {sessions:[
+      row, {...row,id:'hidden',project:'private'}, {...row,id:'legacy',project:undefined},
+    ]});
+    if (req.url === '/v1/sessions/progress?sessionId=visible') return json(res, 200, { ...current, sessionId:'visible' });
+    assert.equal(req.url, '/v1/sessions/guarded-follow-ups');
+    assert.equal(req.method, 'POST');
+    posts++;
+    let body = '';
+    req.setEncoding('utf8').on('data', part => { body += part; });
+    req.on('end', () => {
+      assert.deepEqual(JSON.parse(body), {sessionId:'visible', message:'check', expectedGeneration:'g1'});
+      json(res, 202, { sessionId:'visible', generation:'g1', requestId:'r', idempotencyKey:'key' });
+    });
+  });
+  const environment = { projects:['atlas'], canStart:false, canFollowUp:true };
+  const client = new HttpSessionConnector({ baseUrl, token, environment });
+  assert.deepEqual(await client.listSessions(), [row]);
+  const request = { message:'check', idempotencyKey:'key', expectedGeneration:'g1' };
+  await assert.rejects(client.sendFollowUp(row.id,{...request,expectedGeneration:undefined}), errorCode('denied'));
+  for (const change of [{project:'other'}, {generation:'g2'}, {state:'waiting'}, {canFollowUp:false}]) {
+    current = { ...row, ...change };
+    await assert.rejects(client.sendFollowUp(row.id, request), errorCode('denied'));
+  }
+  current = { ...row, generation:'' };
+  await assert.rejects(client.inspectProgress(row.id), errorCode('invalid-response'));
+  assert.equal(posts, 0);
+  current = row;
+  assert.equal((await client.sendFollowUp(row.id, request)).requestId, 'r');
+  assert.equal(posts, 1);
+});

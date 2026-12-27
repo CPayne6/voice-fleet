@@ -107,11 +107,15 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
   if (process.env.FLEET_HOSTED_MODE) throw Error('Hosted mode is not yet available; refusing single-owner startup');
   if (!store && mode !== 'disabled') throw Error('Workers require a database');
   const connectors = loadConnectors();
+  const hasEnvironment = Array.from(connectors.values()).some(connector => connector.capabilities !== undefined);
   const catalog = loadPlugins();
   const owner = process.env.FLEET_PLUGIN_OWNER_SUB;
   const accountEmail = process.env.CF_ACCESS_OWNER;
   const team = process.env.CF_ACCESS_TEAM;
   const issuer = team && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(team) ? 'https://'+team+'.cloudflareaccess.com' : undefined;
+  if (hasEnvironment && (!verify || !issuer || !owner?.trim())) {
+    throw Error('Management environments require an authenticated pinned owner');
+  }
   const verifiedOwners = new WeakMap<Request,string>();
   let plugins: LinkedPlugins | undefined;
   if (verifyAgent && (!verify || !pluginDb || !team || !owner)) throw Error('Paired agents require authenticated owner and database');
@@ -124,10 +128,10 @@ export async function createApp(store?: JobStore, verify?: (token: string) => Pr
     }
     plugins = new LinkedPlugins(catalog, new PluginLinks(pluginDb, 'https://'+team+'.cloudflareaccess.com', owner));
   }
-  // Fleet has one room per installation. Only its pinned owner may enter when plugins are configured.
+  // Only the pinned owner can enter a single-owner room with external agent access.
   const verifyOwner = verify && (async (token: string) => {
     const subject = await verify(token);
-    if ((plugins || pairing) && subject !== owner) throw new ForbiddenException();
+    if ((plugins || pairing || hasEnvironment) && subject !== owner) throw new ForbiddenException();
     return subject;
   });
   const copilotValues=[process.env.FLEET_COPILOT_ORIGIN,process.env.FLEET_COPILOT_CLIENT_ID,process.env.FLEET_COPILOT_CLIENT_SECRET,process.env.FLEET_COPILOT_KEY];

@@ -1,6 +1,6 @@
 # External session connector v1
 
-Fleet can query existing sessions through a trusted backend adapter. The adapter owns the session, history, workspace and execution. This connector can list sessions, read progress and submit a follow-up to an existing session. Creating or reviving a session is outside this contract.
+Fleet can query sessions through a trusted backend adapter. The adapter owns the session, history, workspace and execution. The original `http` and `aoe` drivers keep their fixed session allowlists. [Management environments](#management-environments) opt into project discovery and can separately authorize starting an agent and sending a follow-up.
 
 Construct `HttpSessionConnector({ baseUrl, token, timeoutMs })` in a trusted server process from operator-controlled configuration. Keep the bearer token server-side and restrict it to the allowed account and sessions. The configured URL may include a deployment path prefix. Fleet uses normal HTTPS certificate validation. Plain HTTP is limited to the literal loopback addresses `127.0.0.1` and `[::1]`. User input and backend responses must never supply the backend URL or token.
 
@@ -43,7 +43,7 @@ For providers that support guarded reads, add the exact provider-issued generati
 
 Enable `requireGeneration: true` in the corresponding [example adapter grant](../examples/http-adapter/README.md) first. The grant supplies the read echo and rejects ordinary writes. Change the private Fleet setting and restart control. To enable guarded writes, explicitly opt in on both sides and use an adapter that supports guarded follow-ups. Until both ends agree, writes fail closed. Updating a pin for a replacement is an explicit operator action. Keep old requests bound to their original generation.
 
-For pinned entries Fleet also requires an exact generation echo in both list and progress responses. A missing or different echo hides the alias from the list or makes its status unavailable. Reconnecting preserves the configured pin. Fleet speaks only configured aliases and fixed state labels. Update the adapter to provide both read echoes before using a pin. Unpinned entries keep ordinary v1 reads and writes. Use unpinned writes only when the provider guarantees immutable targets. AoE remains read-only.
+For pinned entries Fleet also requires an exact generation echo in both list and progress responses. A missing or different echo hides the alias from the list or makes its status unavailable. Reconnecting preserves the configured pin. Fleet speaks only configured aliases and fixed state labels. Update the adapter to provide both read echoes before using a pin. Unpinned entries keep ordinary v1 reads and writes. Use unpinned writes only when the provider guarantees immutable targets. The original `aoe` driver remains read-only.
 
 ### Compose
 
@@ -81,6 +81,74 @@ Use the `aoe` driver with the Agent of Empires v1.30.0 Unix API only when the co
 Keep the raw AoE daemon socket out of publicly reachable containers, including control behind a public Access hostname. A read-only file mount does not restrict requests through a Unix socket. For a containerized or public-facing control service, use a trusted, separately hosted HTTP adapter that exposes only the intended session operations. The bundled deployment adds no connector or daemon socket mounts.
 
 With a configured connector, say “list sessions on work” or “check session review on work” using the configured names. “Tell session build on work to check the tests” requires an opted-in, running HTTP session.
+
+## Management environments
+
+An environment is a backend that can manage more than one agent. Its name is the voice destination. Use the same private file as above on the single-owner server. Environments require a configured Access verifier and a pinned `FLEET_PLUGIN_OWNER_SUB` matching the verified account subject. Hosted accounts do not inherit this machine's configuration. The name `paired` is reserved. Continue to use the ordinary plugin for a single linked conversation.
+
+Each entry below is independent. Use only the entry for your backend. Both write switches default to false. The example explicitly allows starts on the HTTP service and leaves AoE read-only. Grant writes only to projects with a suitable execution sandbox and independent tool permissions.
+
+```json
+{
+  "connectors": [
+    {
+      "name": "lab",
+      "driver": "http-environment",
+      "baseUrl": "https://backend.example.invalid/fleet",
+      "token": "<project-scoped-bearer-token>",
+      "projects": ["atlas"],
+      "allowStart": true,
+      "allowFollowUp": false
+    },
+    {
+      "name": "local",
+      "driver": "aoe-environment",
+      "socketPath": "/run/user/1000/aoe/api.sock",
+      "stateDirectory": "/home/operator/.local/state/fleet/aoe",
+      "profile": "default",
+      "projects": [{"name":"atlas","path":"/home/operator/work/atlas","tool":"codex"}]
+    }
+  ]
+}
+```
+
+For [Agent of Empires](https://github.com/njbrake/agent-of-empires) use a private Linux process with the same socket restrictions described above. Provision a separate owner-only state directory with mode 700 for request records. Map each project to a trusted directory and a provider that supports structured ACP operations. The server sets the profile, directory and tool. Voice input supplies only the project alias, session name and instruction. A generation check can detect a changed session before dispatch, but cannot make a separate daemon state change atomic.
+
+1. Say “Fleet, list environments” and “Fleet, describe environment lab.”
+2. Say “Fleet, start agent build on lab for project atlas to check the tests.”
+3. Within 30 seconds, from the same phone, say “Fleet, confirm start build on lab.”
+4. Say “Fleet, list sessions on lab” or “Fleet, check session build on lab.” If a start is unconfirmed, check before trying again.
+5. With follow-ups explicitly enabled and the target accepting them, say “Fleet, tell session build on lab to check the login flow.”
+
+### Implement another environment
+
+Implement [SessionConnector](../packages/fleet/src/session-connector.ts) or expose its HTTP mapping below. The connector's `capabilities` contain a read-only list of allowed project aliases, `canStart` and `canFollowUp`. Fleet derives this ceiling from trusted settings, never from a reply. `listSessions()` discovers eligible sessions, `inspectProgress(id)` reads state, and `sendFollowUp(id, {message, idempotencyKey, expectedGeneration})` targets one generation. `startSession({project, name, message, idempotencyKey})` returns `{sessionId, requestId, idempotencyKey}`. Every method accepts an optional final `{signal}`.
+
+Use an HTTP bearer grant bound to one account and the exact approved projects. The environment extends the v1 routes below with the following requirements.
+
+- Include `project` and a nonempty `generation` in each session row and progress reply. The session name and project must be lowercase aliases as defined above. Never expose private titles or directory paths. Out-of-scope projects are hidden from discovery. Progress outside the grant is denied.
+- For starts, accept only an authorized project, a fresh session name and a message. Resolve the workspace and tool from trusted backend configuration. Atomically reserve the name and bind the key to the grant, operation, project, name and message. Return the original receipt on identical replay. Reject conflicts with 409. Never launch the job twice.
+- Support only guarded follow-ups in environment mode. The HTTP client rechecks progress, requires a running session and checks the expected generation. The backend must atomically enforce the grant, live project, session ID, immutable generation and writable state at acceptance. Rotate the generation when the workspace, project or conversation changes.
+
+Example start exchange for `lab` after voice confirmation, relative to the configured prefix. A 202 means accepted. Execution and completion are separate.
+
+```http
+POST /v1/sessions HTTP/1.1
+Authorization: Bearer <project-scoped-bearer-token>
+Content-Type: application/json
+Idempotency-Key: turn-42
+
+{"project":"atlas","name":"build","message":"check the tests"}
+```
+
+```http
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+
+{"project":"atlas","name":"build","sessionId":"s1","requestId":"r1","idempotencyKey":"turn-42"}
+```
+
+The response must echo the exact project, name and key. The [loopback provider tests](../packages/fleet/src/session-connector.test.ts) exercise this exchange, mismatched receipts, guarded writes and denied projects using [Node's built-in fetch](https://nodejs.org/api/globals.html#fetch). The fixed-session example does not enable starts.
 
 ## Wire protocol
 

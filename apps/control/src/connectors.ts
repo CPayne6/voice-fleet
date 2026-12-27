@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { AoeSessionConnector } from '@fleet/core/dist/aoe-connector';
+import { AoeEnvironment } from '@fleet/core/dist/aoe-environment';
 import {
   HttpSessionConnector, SessionConnectorError, type ConnectorRequestOptions, type SessionConnector,
 } from '@fleet/core/dist/session-connector';
@@ -116,6 +117,53 @@ function scoped(connector: SessionConnector, byId: ReadonlyMap<string, SessionSc
   };
 }
 
+/** Both environment providers pass the same control-side intent safeguards. */
+function managed(connector: SessionConnector): SessionConnector {
+  const capabilities = connector.capabilities;
+  if (!capabilities || !connector.startSession) invalidConfig();
+  return {
+    capabilities,
+    listSessions: options => connector.listSessions(options),
+    inspectProgress: (id, options) => connector.inspectProgress(id, options),
+    async startSession(request, options) {
+      const { project, name, message, idempotencyKey } = request;
+      if (!capabilities.canStart || !capabilities.projects.includes(project) || !slug(name) ||
+          typeof message !== 'string' || approvalSensitive(message)) throw new SessionConnectorError('denied');
+      return connector.startSession!({ project, name, message, idempotencyKey }, options);
+    },
+    async sendFollowUp(id, request, options) {
+      const { expectedGeneration, message, idempotencyKey } = request;
+      if (!capabilities.canFollowUp || !expectedGeneration ||
+          typeof message !== 'string' || approvalSensitive(message)) throw new SessionConnectorError('denied');
+      return connector.sendFollowUp(id, { expectedGeneration, message, idempotencyKey }, options);
+    },
+  };
+}
+
+function environment(entry: Record<string, unknown>): SessionConnector {
+  const fields = ['name', 'driver', 'timeoutMs', 'allowStart', 'allowFollowUp', 'projects'];
+  const { allowStart = false, allowFollowUp = false, projects, timeoutMs } = entry;
+  if (typeof allowStart !== 'boolean' || typeof allowFollowUp !== 'boolean' ||
+      !Array.isArray(projects) || !projects.length || projects.length > 1000 ||
+      (timeoutMs !== undefined && typeof timeoutMs !== 'number')) invalidConfig();
+  if (entry.driver === 'http-environment') {
+    const { baseUrl, token } = settings(entry, [...fields, 'baseUrl', 'token']);
+    if (typeof baseUrl !== 'string' || typeof token !== 'string' || !projects.every(slug)) invalidConfig();
+    return managed(new HttpSessionConnector({ baseUrl, token, timeoutMs,
+      environment: { projects, canStart: allowStart, canFollowUp: allowFollowUp } }));
+  }
+  const { socketPath, profile, stateDirectory } = settings(entry, [...fields, 'socketPath', 'profile', 'stateDirectory']);
+  if (typeof socketPath !== 'string' || typeof profile !== 'string' || typeof stateDirectory !== 'string') invalidConfig();
+  const targets = projects.map(project => {
+    const { name, path, tool } = settings(project, ['name', 'path', 'tool']);
+    if (!slug(name) || typeof path !== 'string' || typeof tool !== 'string') invalidConfig();
+    return { name, path, tool };
+  });
+  return managed(new AoeEnvironment({
+    socketPath, profile, stateDirectory, projects: targets, timeoutMs, allowStart, allowFollowUp,
+  }));
+}
+
 /** Read only operator-controlled settings. An unset path leaves connectors disabled. */
 export function loadConnectors(): ReadonlyMap<string, SessionConnector> {
   const file = process.env.FLEET_CONNECTORS_FILE;
@@ -134,6 +182,11 @@ export function connectorsFromSettings(input: unknown): ReadonlyMap<string, Sess
     const { connectors } = settings(input, ['connectors']);
     if (!Array.isArray(connectors)) invalidConfig();
     for (const entry of connectors) {
+      if (entry?.driver === 'http-environment' || entry?.driver === 'aoe-environment') {
+        if (!slug(entry.name) || result.has(entry.name) || entry.name === 'paired') invalidConfig();
+        result.set(entry.name, environment(entry));
+        continue;
+      }
       const config = settings(entry, [
         'name', 'driver', 'baseUrl', 'token', 'socketPath', 'timeoutMs', 'sessions',
       ]);
