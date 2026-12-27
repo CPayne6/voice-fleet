@@ -3,23 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Sign in to Fleet</title>
+  <title>Connect to Fleet</title>
   <link rel="stylesheet" href="/owner.css">
 </head>
 <body>
   <main class="card">
     <div class="brand"><span class="mark" aria-hidden="true">F</span> VOICE FLEET</div>
-    <section id="welcome" aria-labelledby="welcome-title">
-      <p class="eyebrow">LOCAL DEVELOPMENT</p>
-      <h1 id="welcome-title">Sign in to Fleet</h1>
-      <p>This temporary development session trusts the person using this PC. It is not a verified Fleet account.</p>
-      <button id="signin" type="button">Continue on this PC</button>
-      <p class="hint">Only continue if you started this connection.</p>
-    </section>
+    <p id="loading" role="status">Loading connection request…</p>
     <section id="review" hidden aria-labelledby="review-title">
-      <p class="eyebrow">CONNECTION REQUEST</p>
+      <p class="eyebrow">LOCAL DEVELOPMENT</p>
       <h1 id="review-title" tabindex="-1">Connect this chat?</h1>
-      <p>Check the chat and choose what Fleet can do.</p>
+      <p>This session trusts the person using this PC. Only approve a chat you recognize.</p>
       <ul id="sessions" class="sessions" aria-label="Requested chats"></ul>
       <fieldset>
         <legend>Access</legend>

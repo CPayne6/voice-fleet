@@ -5,10 +5,13 @@ const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const repo = path.resolve(__dirname, '../..');
 
-function generateCatalog(dir, deviceOrigin, refresh = false) {
+function generateCatalog(dir, deviceOrigin, ownerOrigin, refresh = false) {
   const url = new URL(deviceOrigin);
   if (url.protocol !== 'https:' || url.hostname !== '127.0.0.1' || !url.port || url.origin !== deviceOrigin)
     throw Error('Expected a local Fleet device origin');
+  const owner = new URL(ownerOrigin);
+  if (owner.protocol !== 'https:' || owner.hostname !== '127.0.0.1' || !owner.port || owner.origin !== ownerOrigin || ownerOrigin === deviceOrigin)
+    throw Error('Expected a separate local Fleet owner origin');
   const certPath = path.join(dir, 'cert.pem');
   if (!fs.lstatSync(certPath).isFile()) throw Error('Invalid local certificate');
   const cert = new crypto.X509Certificate(fs.readFileSync(certPath));
@@ -46,7 +49,7 @@ function generateCatalog(dir, deviceOrigin, refresh = false) {
   fs.copyFileSync(path.join(__dirname, 'dev-browser.cjs'), path.join(plugin, 'dev-browser.cjs'));
   write('dev-browser.json', {
     chrome: process.env.FLEET_DEV_CHROME || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome'),
-    profile: path.join(dir, 'chrome-profile'), spki
+    profile: path.join(dir, 'chrome-profile'), spki, ownerOrigin
   });
   for (const name of ['mcp.json', '.mcp.json']) {
     const manifest = read(name);

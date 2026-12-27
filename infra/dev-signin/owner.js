@@ -1,9 +1,9 @@
 'use strict';
-const welcome=document.querySelector('#welcome'), review=document.querySelector('#review'), complete=document.querySelector('#complete');
-const signin=document.querySelector('#signin'), approve=document.querySelector('#approve'), sessions=document.querySelector('#sessions');
+const loading=document.querySelector('#loading'), review=document.querySelector('#review'), complete=document.querySelector('#complete');
+const approve=document.querySelector('#approve'), sessions=document.querySelector('#sessions');
 const error=document.querySelector('#error'), expiry=document.querySelector('#expiry');
 const params=new URLSearchParams(location.search), codes=params.getAll('code');
-const code=codes.length===1 && /^[a-f0-9-]{1,128}$/i.test(codes[0]) ? codes[0] : '';
+const code=codes.length===1 && [...params.keys()].length===1 && /^[a-f0-9]{8}(?:-[a-f0-9]{8}){3}$/i.test(codes[0]) ? codes[0] : '';
 history.replaceState(null,'',location.pathname);
 let id, busy=false;
 function fail(message){error.textContent=message;error.hidden=false;}
@@ -12,12 +12,10 @@ async function request(url,body){
   if(!response.ok)throw Error('Unavailable');
   return response.status===204?null:response.json();
 }
-signin.addEventListener('click',async()=>{
-  if(busy)return;busy=true;signin.disabled=true;error.hidden=true;
+async function loadPreview(){
   try {
     if(!code)throw Error('Missing request');
-    await request('/dev/session',{});
-    const value=await request('/api/devices/preview',{code});
+    const value=await request('/dev/preview',{code});
     if(!value || typeof value.id!=='string' || !/^[a-f0-9-]{36}$/i.test(value.id) || !Array.isArray(value.bindings) || value.bindings.length<1 || value.bindings.length>10 || !Number.isFinite(Date.parse(value.expiresAt)))throw Error('Invalid request');
     sessions.replaceChildren();
     for(const binding of value.bindings){
@@ -28,15 +26,16 @@ signin.addEventListener('click',async()=>{
       text.append(name,provider);item.append(icon,text);sessions.append(item);
     }
     id=value.id;expiry.textContent='This request expires at '+new Date(value.expiresAt).toLocaleTimeString()+'.';
-    welcome.hidden=true;review.hidden=false;document.querySelector('#review-title').focus();
+    review.hidden=false;document.querySelector('#review-title').focus();
   } catch { fail('Could not load this request. Return to your chat and open a fresh link.'); }
-  finally {busy=false;signin.disabled=false;}
-});
+  finally {loading.hidden=true;}
+}
+void loadPreview();
 approve.addEventListener('click',async()=>{
   if(busy||!id)return;const grant=document.querySelector('input[name="grant"]:checked')?.value;
   if(!['read','followup'].includes(grant))return;
   busy=true;approve.disabled=true;error.hidden=true;
-  try {await request('/api/devices/'+encodeURIComponent(id)+'/approve',{grant});id=undefined;review.hidden=true;complete.hidden=false;document.querySelector('#complete-title').focus();}
+  try {await request('/dev/approve',{id,code,grant});id=undefined;review.hidden=true;complete.hidden=false;document.querySelector('#complete-title').focus();}
   catch {fail('Could not grant access. Return to your chat and try again.');}
   finally {busy=false;approve.disabled=false;}
 });
