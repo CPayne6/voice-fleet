@@ -69,7 +69,7 @@ function setupForm(provider, route, form, message = '', mode='managed', trustedW
   return `${message ? `<p role="alert">${escape(message)}</p>` : ''}<p>${sentence}</p><form method="post" action="${route}">${server}</form>`;
 }
 
-async function requestSetup({ provider, openBrowser, signal, fetcher = fetch, mode='managed', workspace, defaultAlias='chat', serviceOrigin, sameTab = false }) {
+async function requestSetup({ provider, openBrowser, signal, fetcher = fetch, mode='managed', workspace, defaultAlias='chat', serviceOrigin, sameTab = false, requireConfigured = false }) {
   if(!['managed','existing'].includes(mode))throw Error('Invalid setup');
   let trustedWorkspace;
   if(mode==='existing'){if(typeof workspace!=='string'||!path.isAbsolute(workspace)||/[\0\r\n]/.test(workspace))throw Error('Invalid workspace');trustedWorkspace=fs.realpathSync(workspace);if(!fs.statSync(trustedWorkspace).isDirectory())throw Error('Invalid workspace');}
@@ -77,6 +77,7 @@ async function requestSetup({ provider, openBrowser, signal, fetcher = fetch, mo
   if (typeof defaultAlias!=='string' || defaultAlias.length>32 || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(defaultAlias)) throw Error('Invalid setup');
   if (signal?.aborted) throw Error('Setup cancelled');
   const configured = configuredDevice(serviceOrigin);
+  if (requireConfigured && !configured) throw Error('Fleet service is not configured');
   // A configured chat already has a trusted workspace and destination. Only
   // the owner grant needs a browser. Reusing a matching grant opens nothing.
   if (configured && mode === 'existing' && sameTab) {

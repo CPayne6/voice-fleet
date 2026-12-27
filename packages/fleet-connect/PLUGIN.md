@@ -4,7 +4,7 @@
 
 Install `fleet-connect@fleet` from the repository marketplace in Claude Code or Codex. Reload the plugin or reopen your client. This beta requires Node.js 22 and a compatible local client.
 
-Ask Fleet Connect to link the current chat. On a configured installation, Fleet opens the access request directly. Review the provider and generated chat name and choose read-only access or permission to send instructions. A hosted service may first ask you to sign in. Development uses a dedicated Chrome profile that trusts only the temporary development certificate in addition to normal browser trust.
+Ask Fleet Connect to link the current chat. Fleet opens the access request directly. Operators must set the device HTTPS origin through the plugin environment (`FLEET_DEVICE_ORIGIN`) or package a pinned `fleet-service.json` with a `deviceOrigin` field. If configuration or discovery fails, the chat reports an error and no browser opens. Review the provider and generated chat name and choose read-only access or permission to send instructions. A hosted service may first ask you to sign in. Development uses a dedicated Chrome profile that trusts only the temporary development certificate in addition to normal browser trust.
 
 The enrollment identifies the provider and a stable generated chat name. Fleet keeps the workspace path and native conversation ID on the computer. Direct linking leaves answer sharing off. An existing matching grant can reconnect without opening the browser. Check status to confirm the link. A pending or interrupted status does not mean the chat is connected.
 
@@ -12,7 +12,7 @@ Explicitly ask the chat to wait for one phone instruction. It waits for a bounde
 
 ## Manual setup and new sessions
 
-For an unconfigured plugin, choose **Use your own Fleet server** and enter a trusted device HTTPS address. To start a **new Fleet-managed session**, choose Connect. These flows keep local setup and approval in one tab. Review connection settings, workspace and exact origins before continuing. You can opt into answer sharing here. Approval is still required for a new grant.
+To start a **new Fleet-managed session**, choose Connect and explicitly select the workspace. In an unconfigured installation this advanced flow offers **Use your own Fleet server** for entering a trusted device HTTPS address. These flows keep local setup and approval in one tab. Review connection settings, workspace and exact origins before continuing. You can opt into answer sharing here. Approval is still required for a new grant.
 
 An existing chat retains its own normal workspace and tool permissions. Phone requests do not approve tools, grant permissions, or authorize destructive operations; the chat must follow its ordinary approval and safety rules. The plugin does not execute phone-supplied shell commands. Claude Code's local hook binds each operation to its current session and workspace; Codex requires a host-provided thread ID. If host identity is unavailable, linking fails closed. An interrupted or uncertain result must be checked before reconnecting; it is not replayed automatically. Answers are shared only if selected in local setup, and may contain sensitive material.
 

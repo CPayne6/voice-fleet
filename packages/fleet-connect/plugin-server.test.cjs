@@ -394,3 +394,23 @@ test('Codex explains missing host identity without accepting argument IDs or exp
     assert.deepEqual(await server.call('status',{}),{state:'idle'});
   } finally { input.end(); }
 });
+
+test('missing or unreachable configured service interrupts linking without server fields or enrollment', async () => {
+  const { requestSetup } = require('./plugin-setup.cjs');
+  for (const serviceOrigin of [null, 'https://device.invalid']) {
+    let launches = 0, starts = 0;
+    const server = createServer({
+      provider:'claude', identify:()=>({localIdentity:'chat-a',workspace:__dirname}),
+      browser:()=>{launches++;},
+      requestSetup:options=>requestSetup({...options, serviceOrigin, fetcher:async()=>{throw Error('private network details');}}),
+      runtime:{status:()=>({state:'idle'}),linkExisting:()=>{starts++;},close:async()=>{}},
+    });
+    const outcome = await server.call('link_this_chat',{});
+    assert.equal(outcome.state,'interrupted');
+    assert.match(outcome.notice,/operator/);
+    assert.doesNotMatch(outcome.notice,/private network details/);
+    assert.equal(launches,0);
+    assert.equal(starts,0);
+    await server.close();
+  }
+});

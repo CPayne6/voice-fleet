@@ -225,14 +225,26 @@ function createServer({
     if(caller) existingOwner=caller.localIdentity;
     failed = false;
     phase = 'setup';
+    let prepared;
     try {
-      if(name==='connect') await preflight(provider, { signal: controller.signal });
+      if (caller) {
+        const defaultAlias = 'chat-' + createHash('sha256').update(caller.localIdentity).digest('hex').slice(0,16);
+        prepared = await requestSetup({
+          provider, mode:'existing', workspace:caller.workspace, defaultAlias,
+          sameTab:true, requireConfigured:true, openBrowser:browser, signal:controller.signal,
+        });
+      } else await preflight(provider, { signal: controller.signal });
     } catch (_) {
       if (current !== epoch || closed || controller.signal.aborted)
         return { state: 'idle', notice: 'Setup cancelled.' };
       pending = undefined;
       phase = 'idle';
       failed = true;
+      existingOwner = undefined;
+      if (caller) return {
+        state: 'interrupted',
+        notice: 'Fleet sign-in is unavailable. Ask your operator to check the configured Fleet service for this installation.',
+      };
       return {
         state: 'interrupted',
         notice: `${provider === 'claude' ? 'Claude Code' : 'Codex'} CLI unavailable. Install it locally and try Connect again.`,
@@ -243,8 +255,9 @@ function createServer({
     void (async () => {
       let setup;
       try {
-        const defaultAlias=caller ? 'chat-'+createHash('sha256').update(caller.localIdentity).digest('hex').slice(0,16) : 'new-chat';
-        setup = await requestSetup({ provider, sameTab:true, openBrowser: browser, signal: controller.signal,defaultAlias,...(caller?{mode:'existing',workspace:caller.workspace}:{}) });
+        setup = caller ? prepared : await requestSetup({
+          provider, sameTab:true, openBrowser:browser, signal:controller.signal, defaultAlias:'new-chat',
+        });
         if (closed || current !== epoch || controller.signal.aborted) return;
         phase = 'runtime';
         const { approvalPage, ...settings } = setup;
