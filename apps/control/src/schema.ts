@@ -109,7 +109,17 @@ export const pairedEventLimits = identity.table('paired_event_limits', {
   pairingId: uuid('pairing_id').primaryKey().references(()=>pairings.id),
   windowStart: timestamp('window_start',{withTimezone:true}).notNull(), attempts: integer('attempts').notNull(),
 });
+export const launcherGrants = identity.table('launcher_grants', {
+  issuer:text('issuer').notNull(),subject:text('subject').notNull(),project:text('project').notNull(),provider:text('provider').notNull(),
+  version:uuid('version').notNull().defaultRandom().unique(),catalogHash:text('catalog_hash').notNull(),
+  managerVersion:uuid('manager_version'),shareAnswers:boolean('share_answers').notNull().default(false),
+},table=>[primaryKey({columns:[table.issuer,table.subject,table.project,table.provider]})]);
+export const launcherTickets = identity.table('launcher_tickets', {
+  ticketHash:text('ticket_hash').primaryKey(),proofHash:text('proof_hash').notNull().unique(),
+  grantVersion:uuid('grant_version').notNull(),expiresAt:timestamp('expires_at',{withTimezone:true}).notNull(),
+});
 export const hostedDevices = identity.table('hosted_devices', {
+  launcherVersion:uuid('launcher_version'),
   id:uuid('id').primaryKey().defaultRandom(), proofHash:text('proof_hash').notNull(), codeHash:text('code_hash').notNull().unique(),
   descriptors:jsonb('descriptors').notNull(), status:text('status').notNull().default('pending'), issuer:text('issuer'), subject:text('subject'), grantKind:text('grant_kind'),
   createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(), expiresAt:timestamp('expires_at',{withTimezone:true}).notNull(),
@@ -147,4 +157,4 @@ export const hostedManagers = identity.table('hosted_managers', {
   issuer:text('issuer').notNull(), subject:text('subject').notNull(),
   version:uuid('version').notNull().defaultRandom(), bindings:jsonb('bindings'),
 },table=>[primaryKey({columns:[table.issuer,table.subject]})]);
-export const schema = { hostedManagers, hostedProvisionRequests, hostedEnvironmentGrants, hostedInstructionRequests, pairedInstructionRequests, hostedEvents, hostedEventLimits, hostedDevices, hostedPreviews, hostedBindings, hostedThrottle, pairedEvents, pairedEventLimits, pairings, pairingAttempts, jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };
+export const schema = { launcherGrants, launcherTickets, hostedManagers, hostedProvisionRequests, hostedEnvironmentGrants, hostedInstructionRequests, pairedInstructionRequests, hostedEvents, hostedEventLimits, hostedDevices, hostedPreviews, hostedBindings, hostedThrottle, pairedEvents, pairedEventLimits, pairings, pairingAttempts, jobs, sessions, session_limits: sessionLimits, events, approvals, runners, migrations };
