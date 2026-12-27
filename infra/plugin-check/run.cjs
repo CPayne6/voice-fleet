@@ -294,16 +294,7 @@ function stream(res, text) {
       createRuntime({
         stateDirectory: stateDir,
         pollIntervalMs: 100,
-        openBrowser: async (url) => {
-          const code = new URL(url).searchParams.get('code'),
-            response = await ownerRequest('/api/devices/preview', { code });
-          assert.equal(response.status, 200);
-          const preview = await response.json();
-          assert.equal(
-            (await ownerRequest('/api/devices/' + preview.id + '/approve', { grant: 'followup' })).status,
-            204,
-          );
-        },
+        openBrowser: () => assert.fail('Runtime attempted a second browser launch'),
         runOnce: (file, id, _a, _b, guard) =>
           runOnce(
             file,
@@ -314,7 +305,7 @@ function stream(res, text) {
             guard,
           ),
       });
-    let setupCount = 0, setupInvocations = 0;
+    let setupCount = 0, setupInvocations = 0, approvals = 0;
     const fixtureSetup = options => requestSetup({...options,serviceOrigin:setupInvocations++===0?deviceOrigin:null});
     const browser = async (url, alias = 'atlas') => {
       const discover = setupCount++ === 0;
@@ -345,7 +336,28 @@ function stream(res, text) {
       assert.equal(discoveries, 1, 'discovery runs once; restart uses manual origin');
       form.set('ownerOrigin', ownerOrigin);
       form.set('action', 'confirm');
-      assert.equal((await send()).status, 200);
+      const confirmation = await send();
+      assert.equal(confirmation.status, 200);
+      const content = await confirmation.text();
+      const redirect = content.match(/<meta http-equiv="refresh" content="0;url=([^"]+)"/i);
+      if (!redirect) {
+        assert.match(content, /Session linked/i, 'reconnect should reuse its previous grant');
+        return;
+      }
+      assert.equal(confirmation.headers.get('referrer-policy'), 'no-referrer');
+      const approval = new URL(redirect[1]);
+      assert.equal(approval.origin, ownerOrigin);
+      assert.equal(approval.pathname, '/device');
+      assert.deepEqual([...approval.searchParams.keys()], ['code']);
+      const response = await ownerRequest('/api/devices/preview', { code: approval.searchParams.get('code') });
+      assert.equal(response.status, 200);
+      const preview = await response.json();
+      assert.equal(preview.bindings[0].displayName, alias);
+      assert.equal(
+        (await ownerRequest('/api/devices/' + preview.id + '/approve', { grant: 'followup' })).status,
+        204,
+      );
+      approvals++;
     };
     const start = () =>
       createServer({
@@ -435,14 +447,7 @@ function stream(res, text) {
       createRuntime({
         stateDirectory: stateDir,
         pollIntervalMs: 100,
-        openBrowser: async (url) => {
-          const code = new URL(url).searchParams.get('code');
-          const preview = await (await ownerRequest('/api/devices/preview', { code })).json();
-          assert.equal(
-            (await ownerRequest('/api/devices/' + preview.id + '/approve', { grant: 'followup' })).status,
-            204,
-          );
-        },
+        openBrowser: () => assert.fail('Runtime attempted a second browser launch'),
       });
     const aRuntime = optionsForExisting(),
       bRuntime = optionsForExisting();
@@ -527,6 +532,8 @@ function stream(res, text) {
     cancel.abort();
     assert.equal((await waitB).state, 'waiting');
     assert.equal(calls, 2);
+    assert.equal(setupCount, 4, 'one browser launch per setup');
+    assert.equal(approvals, 3, 'reconnect reuses the previous grant');
     console.log('PASS: ' + provider + ' existing chat targeted receipt, answer, replay and revocation');
     console.log('PASS: ' + provider + ' plugin setup, hosted consent, scripted continuity and revocation');
   } finally {

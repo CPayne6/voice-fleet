@@ -3,7 +3,19 @@
 This opt-in local check drives the real plugin setup page through review and
 confirmation. The first connection discovers and confirms the owner origin
 from a disposable hosted TLS device endpoint; reconnect uses manual entry.
-It uses PGlite, a synthetic signed identity, and a copied plugin installation.
+The fixture follows the owner handoff returned in the setup response and
+rejects any second browser launch. A previously approved connection reuses
+its original grant. It uses PGlite, a synthetic signed identity and a copied
+plugin installation.
+
+For a real Chrome navigation check, run the following in PowerShell. It drives
+the loopback plugin form, intercepts the synthetic owner page, and checks
+that the same tab receives approval without sending setup data or a referrer.
+
+```powershell
+$env:FLEET_SETUP_BROWSER_CHECK='1'
+node --test packages/fleet-connect/plugin-setup.test.cjs
+```
 
 Two typed instructions each pass through installed Codex and Claude Code
 CLIs configured with scripted loopback-only responses. The check verifies
