@@ -333,7 +333,7 @@ function stream(res, text) {
         html.includes('name="ownerOrigin" value="' + ownerOrigin + '"'),
         'review must confirm the expected owner origin',
       );
-      assert.equal(discoveries, 1, 'discovery runs once; restart uses manual origin');
+      if (alias === 'atlas') assert.equal(discoveries, 1, 'restart uses manual origin');
       form.set('ownerOrigin', ownerOrigin);
       form.set('action', 'confirm');
       const confirmation = await send();
@@ -345,7 +345,9 @@ function stream(res, text) {
         return;
       }
       assert.equal(confirmation.headers.get('referrer-policy'), 'no-referrer');
-      const approval = new URL(redirect[1]);
+      await approve(new URL(redirect[1]), alias);
+    };
+    const approve = async (approval, alias) => {
       assert.equal(approval.origin, ownerOrigin);
       assert.equal(approval.pathname, '/device');
       assert.deepEqual([...approval.searchParams.keys()], ['code']);
@@ -453,9 +455,28 @@ function stream(res, text) {
       bRuntime = optionsForExisting();
     const identify = async ({ params }) => ({ localIdentity: params?._meta?.threadId, workspace: repo });
     const existingServer = (runtime, alias) =>
-      createServer({ provider, requestSetup: fixtureSetup, runtime, identify, browser: (url) => browser(url, alias) });
+      createServer({
+        provider,
+        // Test only the explicit advanced self-host form here. Native chat B uses the default direct policy.
+        requestSetup: options => requestSetup({ ...options, requireConfigured: false, serviceOrigin: null }),
+        runtime,
+        identify,
+        browser: (url) => browser(url, alias),
+      });
+    // Keep manual setup for A to exercise opt-in answers. Configured B must open approval directly.
+    let direct = 0;
     const a = existingServer(aRuntime, 'chat-a'),
-      b = existingServer(bRuntime, 'chat-b');
+      b = createServer({
+        provider,
+        runtime: bRuntime,
+        identify,
+        requestSetup: options => requestSetup({ ...options, serviceOrigin: deviceOrigin, defaultAlias: 'chat-b' }),
+        browser: async (url, kind) => {
+          direct++;
+          assert.equal(kind, 'owner');
+          await approve(new URL(url), 'chat-b');
+        },
+      });
     existingRuntimes.push(a, b);
     const params = (id) => ({ _meta: { threadId: id } }),
       pa = params('local-chat-a'),
@@ -532,7 +553,8 @@ function stream(res, text) {
     cancel.abort();
     assert.equal((await waitB).state, 'waiting');
     assert.equal(calls, 2);
-    assert.equal(setupCount, 4, 'one browser launch per setup');
+    assert.equal(setupCount, 3, 'managed and manual setup each launch once');
+    assert.equal(direct, 1, 'configured existing chat opens only owner approval');
     assert.equal(approvals, 3, 'reconnect reuses the previous grant');
     console.log('PASS: ' + provider + ' existing chat targeted receipt, answer, replay and revocation');
     console.log('PASS: ' + provider + ' plugin setup, hosted consent, scripted continuity and revocation');
