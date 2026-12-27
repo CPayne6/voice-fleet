@@ -1,8 +1,9 @@
 import {useEffect, useState} from 'react'
 
 type Snapshot = {id:string; deviceId:string; sessionId:string; generation:string}
-type Device = Snapshot & {provider:string; displayName:string; status:string; grant:string}
-type Grant = {version:string|null; bindings:Snapshot[]}
+type Device = Snapshot & {provider:string; displayName:string; status:string; grant:string; automatic?:boolean}
+type Launcher = {project:string;provider:string;revision:string;version:string|null;active:boolean;shareAnswers:boolean}
+type Grant = {version:string|null; bindings:Snapshot[];launchers?:Launcher[]}
 const same = (a:Snapshot,b:Snapshot) => a.id===b.id && a.deviceId===b.deviceId &&
   a.sessionId===b.sessionId && a.generation===b.generation
 const snapshot = ({id,deviceId,sessionId,generation}:Device):Snapshot => ({id,deviceId,sessionId,generation})
@@ -22,9 +23,9 @@ export function VoiceManager({devices,request,refresh}:{
     }).catch(()=>{if(active) setGrant(null)})
     return ()=>{active=false}
   },[devices,request])
-  const eligible=devices.filter(device=>device.status==='claimed' && device.grant==='followup')
+  const eligible=devices.filter(device=>!device.automatic && device.status==='claimed' && device.grant==='followup')
   if(!grant || !eligible.length) return null
-  return <Options key={grant.version??'off'} grant={grant} eligible={eligible}
+  return <><Options key={grant.version??'off'} grant={grant} eligible={eligible}
     notice={notice} saving={saving}
     save={async bindings=>{
       setSaving(true)
@@ -35,6 +36,42 @@ export function VoiceManager({devices,request,refresh}:{
       } catch { setNotice('Could not save. Review the current settings and try again.') }
       finally { await refresh();setSaving(false) }
     }} />
+    {!!grant.launchers?.length && grant.bindings.length>0 && <section className="pairing-review manager" aria-labelledby="launcher-title">
+      <h3 id="launcher-title">Future agents</h3>
+      <p className="pairing-copy">Let your saved manager instruct new agents from a trusted project launcher.
+        They can read the project and cannot edit files. Changing the saved manager settings disconnects these agents.</p>
+      {grant.launchers.map(scope=><LauncherConsent key={[grant.version,scope.revision,scope.version].join('/')}
+        scope={scope} saving={saving} change={async shareAnswers=>{
+          setSaving(true)
+          setNotice('')
+          try {
+            await request('/api/manager/launchers',{managerVersion:grant.version,revision:scope.revision,
+              version:scope.version,allow:!scope.active,shareAnswers})
+            setNotice(scope.active?'Launcher access revoked.':'Launcher approved.')
+          } catch { setNotice('Could not change launcher access. Review the current settings and try again.') }
+          finally { await refresh();setSaving(false) }
+        }} />)}
+    </section>}
+  </>
+}
+
+function LauncherConsent({scope,saving,change}:{
+  scope:Launcher;saving:boolean;change:(shareAnswers:boolean)=>Promise<void>
+}) {
+  const [share,setShare]=useState(false)
+  return <fieldset disabled={saving}>
+    <legend>{scope.project} · {scope.provider}</legend>
+    {scope.active
+      ? <p className="pairing-copy">Connected agents share {scope.shareAnswers?'answers and status':'status only'}.
+          Revoking disconnects them and prevents new connections.</p>
+      : <label><input type="checkbox" checked={share} onChange={e=>setShare(e.target.checked)} />
+          <span>Share answers with Fleet and my manager</span></label>}
+    <div className="pairing-actions">
+      <button type="button" className={scope.active?'secondary-button':'button'} onClick={()=>change(!scope.active && share)}>
+        {scope.active?'Revoke launcher':'Allow future agents'}
+      </button>
+    </div>
+  </fieldset>
 }
 
 function Options({grant,eligible,saving,save,notice}:{
